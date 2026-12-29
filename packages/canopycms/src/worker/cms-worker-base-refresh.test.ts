@@ -456,6 +456,37 @@ describe('CmsWorker.refreshBaseBranchWorkspace()', () => {
       ).resolves.toBe('{"local":true}')
     })
 
+    it.each([
+      ['a link in its place', '.canopy-meta', 'link'],
+      ['a file in its place', '.canopy-meta', 'file'],
+      ['a branch.json', '.canopy-meta/branch.json', 'file'],
+    ])('takes in no commit that adds %s', async (_what, name, kind) => {
+      const { basePath, baseGit, pushToRemote } = await createBaseWorkspaceSetup(tmpDir, {
+        sparseCone,
+      })
+      const branchJson = path.join(basePath, '.canopy-meta', 'branch.json')
+      const before = await fs.readFile(branchJson, 'utf8')
+      const head = await baseGit.revparse(['HEAD'])
+      const elsewhere = path.join(tmpDir, 'elsewhere')
+      await fs.mkdir(path.join(elsewhere, 'content-write.lock'), { recursive: true })
+      const upstream = path.join(tmpDir, 'upstream', name)
+      await fs.mkdir(path.dirname(upstream), { recursive: true })
+      if (kind === 'link') await fs.symlink(elsewhere, upstream)
+      else await fs.writeFile(upstream, '{"branch":{"name":"other"}}')
+      await pushToRemote({ 'remote-update.txt': 'from origin' })
+
+      const consoleSpy = mockConsole()
+      const report = await refreshBase(makeWorker(tmpDir))
+      expect(consoleSpy).toHaveErrored(/Commits coming into this branch change/)
+      consoleSpy.restore()
+
+      expect(report.outcome).toBe('failed')
+      expect(report.message).toContain(name)
+      expect(await baseGit.revparse(['HEAD'])).toBe(head)
+      expect(await fs.readFile(branchJson, 'utf8')).toBe(before)
+      expect(await fs.readdir(elsewhere)).toEqual(['content-write.lock'])
+    })
+
     it('warns about tracked state once per process, but reports it every cycle', async () => {
       await createBaseWorkspaceSetup(tmpDir, {
         sparseCone,

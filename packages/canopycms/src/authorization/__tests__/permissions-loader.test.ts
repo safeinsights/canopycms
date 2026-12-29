@@ -2,7 +2,13 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { loadPathPermissions, mutatePermissionsFile, ensurePermissionsFile } from '../permissions'
+import { loadGroupsFile } from '../groups'
+import {
+  ensurePermissionsFile,
+  loadPathPermissions,
+  loadPermissionsFile,
+  mutatePermissionsFile,
+} from '../permissions'
 import { unsafeAsPermissionPath } from '../test-utils'
 import { mockConsole } from '../../test-utils/console-spy'
 
@@ -69,9 +75,33 @@ describe('permissions loader', () => {
       await fs.writeFile(path.join(canopyDir, 'permissions.json'), 'invalid json', 'utf-8')
 
       await expect(loadPathPermissions(testRoot, 'prod')).rejects.toThrow(
-        'Invalid permissions file',
+        'The permissions file is not',
       )
-      expect(consoleSpy).toHaveErrored('Failed to parse permissions file')
+      expect(consoleSpy).toHaveErrored('could not read the permissions file')
+      consoleSpy.restore()
+    })
+
+    it.each([
+      ['malformed', () => fs.writeFile(path.join(testRoot, 'permissions.json'), 'SECRET {')],
+      [
+        'the wrong shape',
+        () => fs.writeFile(path.join(testRoot, 'permissions.json'), '["SECRET"]'),
+      ],
+      ['unreadable', () => fs.mkdir(path.join(testRoot, 'permissions.json'))],
+      ['malformed groups', () => fs.writeFile(path.join(testRoot, 'groups.json'), 'SECRET {')],
+      ['unreadable groups', () => fs.mkdir(path.join(testRoot, 'groups.json'))],
+    ])('names neither the path nor the content when %s', async (what, damage) => {
+      const consoleSpy = mockConsole()
+      await damage()
+      const load = what.includes('groups') ? loadGroupsFile : loadPermissionsFile
+      const err = await load(testRoot, 'prod').then(
+        () => new Error('read'),
+        (e: Error) => e,
+      )
+      expect(err.message).toMatch(/^The (groups|permissions) file (is not|could not be read)/)
+      expect(err.message).not.toContain('SECRET')
+      expect(err.message).not.toContain(testRoot)
+      expect(consoleSpy).toHaveErrored('CanopyCMS: could not read')
       consoleSpy.restore()
     })
 
@@ -95,9 +125,9 @@ describe('permissions loader', () => {
       )
 
       await expect(loadPathPermissions(testRoot, 'prod')).rejects.toThrow(
-        'Invalid permissions file',
+        'The permissions file is not',
       )
-      expect(consoleSpy).toHaveErrored('Failed to parse permissions file')
+      expect(consoleSpy).toHaveErrored('could not read the permissions file')
       consoleSpy.restore()
     })
 

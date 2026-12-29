@@ -208,14 +208,10 @@ describe('renderPrCommentsBody', () => {
 
     it.each(['EIO', 'ESTALE', 'EACCES'])('from branch.json (%s)', async (code) => {
       await seedBranch('approved', approved)
-      const realReadFile = fs.readFile.bind(fs)
-      vi.spyOn(fs, 'readFile').mockImplementation(((file: unknown, ...rest: unknown[]) =>
-        String(file).endsWith('branch.json')
-          ? Promise.reject(fault(code))
-          : (realReadFile as (...a: unknown[]) => Promise<unknown>)(
-              file,
-              ...rest,
-            )) as typeof fs.readFile)
+      const open = fs.open
+      vi.spyOn(fs, 'open').mockImplementation((...args) =>
+        String(args[0]).endsWith('branch.json') ? Promise.reject(fault(code)) : open(...args),
+      )
       const warn = vi.fn()
 
       await expect(render(submittedBody, warn)).rejects.toThrow(code)

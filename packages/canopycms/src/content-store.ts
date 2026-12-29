@@ -63,7 +63,9 @@ import { isPlainRecord } from './validation/field-traversal'
 import { bumpContentIndexGeneration, readContentIndexGeneration } from './content-index-generation'
 import { generateId } from './id'
 import { isNodeError } from './utils/error'
-import { filePathExists, readFileWithMtimeIfExists } from './utils/fs'
+import { ContentStoreError } from './content-store-error'
+import { FileMissingError, isUnlinkedWithin, readContainedFile } from './utils/contained-file'
+import { filePathExists } from './utils/fs'
 import { asRecord, getFormatExtension } from './utils/format'
 import {
   entryLogicalPath,
@@ -131,15 +133,7 @@ export type WriteInput =
   | { format: 'json'; data: Record<string, unknown>; expectedVersion?: number | null }
   | { format: 'yaml'; data: Record<string, unknown>; expectedVersion?: number | null }
 
-export type ContentStoreErrorCode = 'NOT_FOUND' | 'NO_SCHEMA_ITEM' | 'FORBIDDEN' | 'VALIDATION'
-
-export class ContentStoreError extends Error {
-  code: ContentStoreErrorCode
-  constructor(message: string, code: ContentStoreErrorCode) {
-    super(message)
-    this.code = code
-  }
-}
+export { ContentStoreError, type ContentStoreErrorCode } from './content-store-error'
 
 /** Why a restore refuses: another entry took the slug after this one was deleted. */
 export const RESTORE_SLUG_TAKEN_MESSAGE =
@@ -897,6 +891,12 @@ export class ContentStore {
         collectionRoot = path.resolve(this.root, schemaItem.logicalPath)
       }
 
+      // Security: no link among the collection's directories. Every read or write addressed by
+      // collection and slug resolves here; listings and the submit-time field fill check themselves.
+      if (!(await isUnlinkedWithin(this.root, collectionRoot))) {
+        throw new ContentStoreError(`Collection not found: ${schemaItem.logicalPath}`, 'NOT_FOUND')
+      }
+
       // Security: Prevent path traversal at collection level
       if (!collectionRoot.startsWith(rootWithSep)) {
         throw new ContentStoreError('Path traversal detected', 'VALIDATION')
@@ -910,7 +910,8 @@ export class ContentStore {
       if (!id) {
         const entries = await fs.readdir(collectionRoot, { withFileTypes: true }).catch(() => [])
         const existingFile = entries.find((entry) => {
-          if (entry.isDirectory()) return false
+          // A link is no entry, as in a listing.
+          if (!entry.isFile()) return false
           const fileEntryType = extractEntryTypeFromFilename(entry.name)
           const existingSlug = extractSlugFromFilename(entry.name, fileEntryType || undefined)
           return existingSlug === safeSlug
@@ -965,6 +966,14 @@ export class ContentStore {
     throw new ContentStoreError('Invalid schema item type', 'VALIDATION')
   }
 
+  /** The file a write is about to replace, with the mtime its version is checked against. */
+  private async readTarget(
+    absolutePath: string,
+  ): Promise<{ content: string; mtimeMs: number } | undefined> {
+    const file = await readContainedFile(this.root, absolutePath)
+    return file && { content: file.bytes.toString('utf8'), mtimeMs: file.mtimeMs }
+  }
+
   /** Resolve path segments to a collection schema item plus the trailing slug. */
   resolvePath(pathSegments: string[]): {
     schemaItem: FlatSchemaItem
@@ -1017,12 +1026,12 @@ export class ContentStore {
     if (existed && !options.allowUnavailableEntryType) {
       this.assertEntryTypeAvailable(schemaItem, resolvedEntryTypeName)
     }
-    // stat BEFORE readFile: a conservative version token can only produce false-positive
-    // conflicts. A write landing between stat and readFile gives the client newer content with
-    // an older token, so their next save 409s (safe); stat-after or a parallel stat+read risks
-    // the opposite, old content with a new token -- a silent overwrite of a concurrent write.
-    const stat = await fs.stat(absolutePath)
-    const raw = await fs.readFile(absolutePath, 'utf8')
+    // The version token and the bytes come from one open, the token first: a write landing in
+    // between can only give newer content an older token, so the next save 409s (safe), never old
+    // content a new token -- a silent overwrite of a concurrent write.
+    const file = await readContainedFile(this.root, absolutePath)
+    if (!file) throw new FileMissingError('Entry file not found')
+    const raw = file.bytes.toString('utf8')
 
     let doc: ContentDocument
     let format: ContentFormat
@@ -1103,7 +1112,7 @@ export class ContentStore {
       )
     }
 
-    doc.version = stat.mtimeMs
+    doc.version = file.mtimeMs
     return doc
   }
 
@@ -1240,9 +1249,9 @@ export class ContentStore {
           // the payload onto, so the bytes kept are the bytes OCC validated. One open rather
           // than a path `stat` plus a later read because opening revalidates against the NFS
           // server, where a `stat` can answer from this host's cache for a file another host has
-          // since replaced or deleted (utils/fs.ts, docs/concurrency.md). Inside withLock(lockKey) and
+          // since replaced or deleted (utils/contained-file.ts, docs/concurrency.md). Inside withLock(lockKey) and
           // withContentWriteExclusion ([SYNC-C1]), so no writer or rebase moves it after this.
-          const current = await readFileWithMtimeIfExists(absolutePath)
+          const current = await this.readTarget(absolutePath)
 
           // OCC: undefined means no opinion (skip entirely, a blind write). A number means
           // "must match this mtime", and a missing file fails it too: the entry was deleted or
@@ -1462,7 +1471,7 @@ export class ContentStore {
       throw new ContentStoreError(checked.error ?? 'Path traversal detected', 'VALIDATION')
     }
     const absolutePath = path.join(this.root, checked.normalizedPath)
-    const current = await readFileWithMtimeIfExists(absolutePath)
+    const current = await this.readTarget(absolutePath)
     if (!current) throw new EntryGoneError()
     const content = fillEmptyTopLevelField(current.content, format, field, value)
     if (content === undefined) return undefined

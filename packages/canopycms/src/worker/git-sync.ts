@@ -28,6 +28,8 @@ import {
   restoreRetiredSchemaCache,
   splitByUpstreamTracking,
   untrackInIndex,
+  describeForStatus,
+  refuseIncomingCanopyState,
 } from './canopy-state'
 import { sweepArchivedBranches } from './archived-sweep'
 import { setConflictsStatuses } from './conflicts-status'
@@ -800,7 +802,7 @@ export async function syncGit(ctx: GitSyncContext): Promise<void> {
     // by the admin panel -- a fetch/push failure's message can embed the
     // bot token from the gateway's git URL.
     report.lastGitSyncError = {
-      message: redactCredentials(getErrorMessage(err)),
+      message: describeForStatus(err),
       at: new Date().toISOString(),
     }
     await writeWorkerStatus(ctx.taskDir, report).catch((writeErr) =>
@@ -1119,14 +1121,18 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     )
 
     if (behindCount > 0) {
+      const refused = await refuseIncomingCanopyState(baseGit, 'HEAD', fetchedTip)
+      if (refused) {
+        workerLogError(`Base branch workspace (${ctx.baseBranch}): ${refused}`)
+        return { outcome: 'failed', message: redactCredentials(refused), trackedCanopyMeta }
+      }
       const lostBeforeMerge = lockLost()
       if (lostBeforeMerge) return lostBeforeMerge
       // Untrack, in the index only, any state the tip has stopped tracking:
       // the merge would otherwise refuse to overwrite a modified copy, or
       // delete a clean one from disk. Safe here and not in the rebase loop,
       // because this clone has no commits of its own to replay. State still
-      // tracked upstream is left for the merge, which refuses where upstream
-      // changed a locally modified copy.
+      // tracked upstream is unchanged there, or was refused above.
       const { droppedUpstream } = await splitByUpstreamTracking(baseGit, trackedState, fetchedTip)
       if (droppedUpstream.length > 0) {
         await untrackInIndex(baseGit, droppedUpstream)
@@ -1189,7 +1195,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     // [REDACT] Served to the browser by the admin panel.
     return {
       outcome: 'failed',
-      message: redactCredentials(getErrorMessage(err)),
+      message: describeForStatus(err),
       trackedCanopyMeta,
     }
   } finally {

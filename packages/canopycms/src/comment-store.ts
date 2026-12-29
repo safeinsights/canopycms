@@ -1,10 +1,9 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import { FileMissingError, openRegularFile } from './utils/contained-file'
 import type { KeyRemap } from './merge/entry-merge'
 import { withLock } from './utils/async-mutex'
-import { isNotFoundError } from './utils/error'
 import {
   writeOccJsonFile,
   withOccRetry,
@@ -112,14 +111,9 @@ export class CommentStore {
    * missing file reads as none, and an unreadable or malformed one throws, unlike load().
    */
   async listThreadsStrict(): Promise<CommentThread[]> {
-    let content: string
-    try {
-      content = await fs.readFile(this.filePath, 'utf-8')
-    } catch (err) {
-      if (isNotFoundError(err)) return []
-      throw err
-    }
-    const parsed: unknown = JSON.parse(content)
+    const file = await openRegularFile(this.filePath)
+    if (!file) return []
+    const parsed: unknown = JSON.parse(file.bytes.toString('utf8'))
     const threads =
       typeof parsed === 'object' && parsed !== null
         ? (parsed as Partial<CommentsFile>).threads
@@ -143,8 +137,9 @@ export class CommentStore {
    */
   private async loadWithVersion(): Promise<{ data: CommentsFile; version: number | null }> {
     try {
-      const content = await fs.readFile(this.filePath, 'utf-8')
-      const parsed = JSON.parse(content) as CommentsFile
+      const file = await openRegularFile(this.filePath)
+      if (!file) throw new FileMissingError('No comments file')
+      const parsed = JSON.parse(file.bytes.toString('utf8')) as CommentsFile
       // Backward compat: treat missing version as 0
       const version = parsed.version ?? 0
       return { data: { ...parsed, version }, version }

@@ -2,6 +2,7 @@ import { promises as fs } from 'fs'
 import { join } from 'pathe'
 import { z } from 'zod'
 import chokidar from 'chokidar'
+import { FileMissingError, openRegularFile } from '../utils/contained-file'
 import { getErrorMessage } from '../utils/error'
 // canopyLogError/canopyLogWarn, not console.*: this module sits in the
 // worker's runtime import closure (worker/git-sync.ts and worker/rebase.ts ->
@@ -92,6 +93,13 @@ function stripEmbeddedIdFromName(name: string): string {
   return extractSlugFromFilename(name)
 }
 
+/** A `.collection.json`'s parsed JSON. A missing one, or a link, throws ENOENT. */
+async function readMetaJson(metaPath: string): Promise<unknown> {
+  const file = await openRegularFile(metaPath)
+  if (!file) throw new FileMissingError('No .collection.json')
+  return JSON.parse(file.bytes.toString('utf8'))
+}
+
 /**
  * Recursively scans a directory for .collection.json files. Each directory
  * has at most one; a directory without one is still scanned for nested
@@ -124,9 +132,7 @@ async function scanForCollectionMeta(
       const metaPath = join(absolutePath, '.collection.json')
 
       try {
-        await fs.access(metaPath)
-        const content = await fs.readFile(metaPath, 'utf-8')
-        const parsed = JSON.parse(content)
+        const parsed = await readMetaJson(metaPath)
 
         const meta = collectionMetaSchema.parse(parsed) as CollectionMeta
 
@@ -142,7 +148,9 @@ async function scanForCollectionMeta(
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
           // File exists but is invalid
           canopyLogError(`Error loading ${metaPath}:`, err)
-          throw new Error(`Invalid .collection.json in ${folderPath}: ${(err as Error).message}`)
+          // A parser's own message quotes the file, and this one reaches whoever reads the page.
+          const reason = err instanceof z.ZodError ? err.message : 'it could not be read as JSON'
+          throw new Error(`Invalid .collection.json in ${folderPath}: ${reason}`)
         }
         // No .collection.json - still scan subfolders in case they have collections
         const nestedCollections = await scanForCollectionMeta(absolutePath, folderPath)
@@ -178,18 +186,7 @@ export async function loadCollectionMetaFiles(contentRoot: string): Promise<{
   const rootMetaPath = join(contentRoot, '.collection.json')
 
   try {
-    await fs.access(rootMetaPath)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      // File doesn't exist, that's fine
-    } else {
-      throw err
-    }
-  }
-
-  try {
-    const content = await fs.readFile(rootMetaPath, 'utf-8')
-    const parsed = JSON.parse(content)
+    const parsed = await readMetaJson(rootMetaPath)
     root = rootCollectionMetaSchema.parse(parsed) as RootCollectionMeta
   } catch (err) {
     // Only handle errors if the file exists (not ENOENT)

@@ -33,6 +33,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { atomicWriteFile } from '../utils/atomic-write'
 import { withLock } from '../utils/async-mutex'
+import { isUnlinkedWithin, readContainedFile } from '../utils/contained-file'
 import { createDebugLogger } from '../utils/debug'
 import {
   ContentWriteLockBusyError,
@@ -296,6 +297,14 @@ export class SchemaOps {
       }
       throw err
     }
+    // The state directory holds the locks below, and the content root every path a mutation
+    // writes; collection directories resolve through resolveCollectionPath, which skips links.
+    if (
+      !(await isUnlinkedWithin(this.branchRoot, path.join(this.branchRoot, '.canopy-meta'))) ||
+      !(await isUnlinkedWithin(this.branchRoot, this.contentRoot))
+    ) {
+      throw new Error('This branch has a symbolic link where its content or metadata belongs')
+    }
 
     let landed = false
     try {
@@ -473,28 +482,14 @@ export class SchemaOps {
     }
 
     const metaPath = path.join(physicalPath, '.collection.json')
-    try {
-      const content = await fs.readFile(metaPath, 'utf-8')
-      return JSON.parse(content) as CollectionMetaFile
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        return null
-      }
-      throw err
-    }
+    const file = await readContainedFile(this.branchRoot, metaPath)
+    return file ? (JSON.parse(file.bytes.toString('utf8')) as CollectionMetaFile) : null
   }
 
   async readRootCollectionMeta(): Promise<RootCollectionMetaFile | null> {
     const metaPath = path.join(this.contentRoot, '.collection.json')
-    try {
-      const content = await fs.readFile(metaPath, 'utf-8')
-      return JSON.parse(content) as RootCollectionMetaFile
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        return null
-      }
-      throw err
-    }
+    const file = await readContainedFile(this.branchRoot, metaPath)
+    return file ? (JSON.parse(file.bytes.toString('utf8')) as RootCollectionMetaFile) : null
   }
 
   /**

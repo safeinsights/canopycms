@@ -496,7 +496,7 @@ describe('listEntries', () => {
 
     it('never reads an entry of another type, nor hands one to extract or filter', async () => {
       const { flat } = await mixedContent()
-      const readFile = vi.spyOn(fs, 'readFile')
+      const readFile = vi.spyOn(fs, 'open')
       const seen: string[] = []
 
       await listEntries(tempDir, flat, 'content', {
