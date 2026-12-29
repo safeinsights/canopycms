@@ -228,16 +228,24 @@ export function findMarkdownSafetyIssues(
 /** As many fields as an author can act on at once. */
 const MAX_REPORTED = 20
 
+/** How a list cut short ends: the fields left out, in a sentence of its own. */
+type MoreSentence = (count: number, inFigures: string) => string
+
+const moreRefused: MoreSentence = (count, inFigures) =>
+  `${inFigures} more ${count === 1 ? 'field also needs' : 'fields also need'} fixing.`
+
+const moreKept: MoreSentence = (count, inFigures) =>
+  `${inFigures} more ${count === 1 ? 'field is' : 'fields are'} kept the same way.`
+
 /** The first of `errors`, the last of which says how many more there are. */
-function reported(errors: EntryFieldError[]): EntryFieldError[] {
+function reported(errors: EntryFieldError[], sentence: MoreSentence): EntryFieldError[] {
   const last = errors[MAX_REPORTED - 1]
   if (errors.length <= MAX_REPORTED || last === undefined) return errors
   const count = errors.length - MAX_REPORTED
-  const fields = count === 1 ? 'field also needs' : 'fields also need'
-  const more = `${count.toLocaleString('en')} more ${fields} fixing.`
+  const more = sentence(count, count.toLocaleString('en'))
   return [
     ...errors.slice(0, MAX_REPORTED - 1),
-    { ...last, message: `${last.message.replace(/\.$/, '')}. ${more}` },
+    { ...last, message: `${last.message.replace(/\.$/, '')}. ${more}`, moreFields: count },
   ]
 }
 
@@ -289,7 +297,8 @@ export function splitByStored(
       ? { ...found, message: `This text can't be saved as it is: ${found.message}` }
       : found
     refused.push(
-      storedSites.has(site(finding.fieldPath))
+      // A size refusal says all there is to do.
+      storedSites.has(site(finding.fieldPath)) && !finding.issues[0]?.tooLarge
         ? {
             ...error,
             message: `This field already holds content it refuses, so it saves only unchanged or with that content removed. ${error.message}`,
@@ -297,5 +306,5 @@ export function splitByStored(
         : error,
     )
   }
-  return { refused: reported(refused), kept: reported(kept) }
+  return { refused: reported(refused, moreRefused), kept: reported(kept, moreKept) }
 }

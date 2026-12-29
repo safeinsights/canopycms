@@ -88,7 +88,11 @@ const toFieldErrorMap = (errors: EntryFieldError[]): Record<string, string> => {
 const listedErrorsMessage = (errors: EntryFieldError[]): string | undefined => {
   const listed = toFieldErrorMap(errors)
   if (errors.some((error) => listed[error.fieldPath] !== error.message)) return undefined
-  const count = Object.keys(listed).length
+  // A list cut short says how many fields it left out.
+  const count = errors.reduce(
+    (sum, error) => sum + (error.moreFields ?? 0),
+    Object.keys(listed).length,
+  )
   const fields = count === 1 ? 'field needs' : 'fields need'
   return `${count} ${fields} fixing. See the list above the form.`
 }
@@ -359,8 +363,8 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
   // Entries whose "deleted" toast is up, taken down once a save, reload, discard or branch switch
   // ends it.
   const goneEntriesRef = useRef(new Set<string>())
-  // Entries whose refused-save toast with no field errors is up, taken down once a save, reload,
-  // discard or branch switch ends it.
+  // Entries whose refused-save toast with no field errors is up, taken down once another save is
+  // tried, the draft goes away, or a reload, discard or branch switch ends it.
   const rejectedSavesRef = useRef(new Set<string>())
   // Entries whose "Save as new entry" create is in flight, so a second activation sends none.
   const recreatingRef = useRef(new Set<string>())
@@ -618,7 +622,9 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       if (version !== undefined) bases[id] = version
     }
     for (const id of reconciledDraftIdsRef.current) {
-      if (!draftIds.has(id)) delete bases[id]
+      if (draftIds.has(id)) continue
+      delete bases[id]
+      hideSaveRejected(id)
     }
     reconciledDraftIdsRef.current = draftIds
     // Deliberately keyed on `drafts` alone: `options.getEntryVersion` is a
@@ -998,6 +1004,8 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     const entry = options.currentEntry
     const branch = options.branchName
     if (!entry || !effectiveValue || !currentId) return
+    // Whatever this attempt ends in, the last one's refusal no longer stands.
+    hideSaveRejected(currentId)
 
     if (currentId in reloadRequiredRef.current) {
       if (reloadRequiredRef.current[currentId] === options.getEntryVersion?.(currentId)) {
@@ -1042,7 +1050,6 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       return
     }
     setErrorState(null)
-    hideSaveRejected(currentId)
 
     options.setBusy(true)
     setSaveInFlight(true)
@@ -1248,6 +1255,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         ? latestRef.current.loadedValues[id]
         : undefined)
     if (sent === undefined) return undefined
+    hideSaveRejected(id)
     const onBranch = () => latestOptionsRef.current.branchName === branch
     const fail = (
       kind: SaveAllFailure['kind'],
@@ -1309,7 +1317,6 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       setLoadedValues((prev) => ({ ...prev, [id]: saved }))
       if (timedOutSavesRef.current.delete(id)) notifications.hide(saveTimedOutToastId(id))
       hideEntryGone(id)
-      hideSaveRejected(id)
     }
 
     try {

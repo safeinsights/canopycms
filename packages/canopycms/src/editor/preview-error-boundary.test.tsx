@@ -53,8 +53,7 @@ const View = ({ data }: { data: Draft }) => {
   return <h1>{data.title}</h1>
 }
 
-const REPORT =
-  "The preview can't show this draft yet. Your edits are safe, and it tries again as you type."
+const REPORT = "The preview can't show this draft yet. It tries again when the draft changes."
 
 describe('PreviewErrorBoundary', () => {
   it('shows what broke and reports it once', () => {

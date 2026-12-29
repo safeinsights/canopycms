@@ -1861,6 +1861,113 @@ describe('useDraftManager', () => {
         expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
       })
 
+      it.each<[string, (manager: ReturnType<typeof useDraftManager>) => unknown]>([
+        ['a discard', (manager) => manager.handleDiscardFileDraft()],
+        ['a discard of all', (manager) => manager.handleDiscardDrafts()],
+        ['a refresh', (manager) => manager.handleReload()],
+      ])('takes that toast down on %s, though there was no draft', async (_label, end) => {
+        mockSaveEntry.mockRejectedValueOnce(new SaveApiError(422, 'Too large.'))
+        const { result } = renderHook(() => useDraftManager(defaultOptions))
+        act(() => {
+          result.current.setLoadedValues({ abc123def456: { title: 'Loaded' } })
+        })
+        await act(async () => {
+          await result.current.handleSave()
+        })
+        const { notifications } = await import('@mantine/notifications')
+        vi.mocked(notifications.hide).mockClear()
+
+        await act(async () => {
+          await end(result.current)
+        })
+        expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
+      })
+
+      it('takes that toast down when the edit is undone', async () => {
+        const { result, notifications } = await save(new SaveApiError(422, 'Too large.'))
+        notifications.hide.mockClear()
+        act(() => {
+          result.current.setLoadedValues({ abc123def456: { title: 'Draft' } })
+        })
+        expect(result.current.drafts).toEqual({})
+        expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
+      })
+
+      it('takes that toast down on a save the form itself stops', async () => {
+        const schema: EntrySchema = [{ name: 'title', type: 'string', required: true }]
+        mockSaveEntry.mockRejectedValueOnce(new SaveApiError(422, 'Too large.'))
+        const { result } = renderHook(() =>
+          useDraftManager({ ...defaultOptions, currentEntry: { ...mockEntry, schema } }),
+        )
+        act(() => {
+          result.current.setDrafts({ abc123def456: { title: 'Draft' } })
+        })
+        await act(async () => {
+          await result.current.handleSave()
+        })
+        const { notifications } = await import('@mantine/notifications')
+        vi.mocked(notifications.hide).mockClear()
+
+        act(() => {
+          result.current.setDrafts({ abc123def456: { title: '' } })
+        })
+        await act(async () => {
+          await result.current.handleSave()
+        })
+        expect(mockSaveEntry).toHaveBeenCalledTimes(1)
+        expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
+      })
+
+      it('takes that toast down when Save all tries the entry, however that ends', async () => {
+        const { result, notifications } = await save(new SaveApiError(422, 'Too large.'))
+        notifications.hide.mockClear()
+        mockSaveEntry.mockRejectedValueOnce(new SaveApiError(500, 'broke'))
+
+        await act(async () => {
+          await result.current.handleSaveAll()
+        })
+        expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
+      })
+
+      it('counts the fields a cut list left out', async () => {
+        const { notifications } = await save(
+          new SaveApiError(422, 'x', [
+            { fieldPath: 'a', message: 'No' },
+            { fieldPath: 'b', message: 'No', moreFields: 5 },
+          ]),
+        )
+        expect(notifications.show).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            message: '7 fields need fixing. See the list above the form.',
+          }),
+        )
+      })
+
+      it('keeps every message when another entry is open by the time it answers', async () => {
+        let refuse: (err: Error) => void = () => {}
+        mockSaveEntry.mockReturnValueOnce(new Promise((_resolve, reject) => (refuse = reject)))
+        const other = { ...mockEntry, contentId: unsafeAsContentId('zzz999yyy888') }
+        const { result, rerender } = renderHook((options) => useDraftManager(options), {
+          initialProps: defaultOptions,
+        })
+        act(() => {
+          result.current.setDrafts({ abc123def456: { title: 'Draft' } })
+        })
+        let saving: Promise<void> = Promise.resolve()
+        act(() => {
+          saving = result.current.handleSave()
+        })
+        rerender({ ...defaultOptions, currentEntry: other })
+        await act(async () => {
+          refuse(refused(['title', 'No']))
+          await saving
+        })
+        const { notifications } = await import('@mantine/notifications')
+        expect(notifications.show).toHaveBeenLastCalledWith(
+          expect.objectContaining({ message: 'title: No' }),
+        )
+      })
+
       it('takes that toast down on leaving the branch', async () => {
         const { rerender, notifications } = await save(new SaveApiError(422, 'Too large.'))
         notifications.hide.mockClear()

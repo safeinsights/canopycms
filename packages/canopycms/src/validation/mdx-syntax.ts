@@ -72,7 +72,7 @@ export function boundedMdxjs({ budget, readEsm }: BoundedSyntaxOptions): ReturnT
     // together no more than a third over.
     budget.code = Math.max(budget.code, 0) + spent / 4
     throw new StopReadingError(
-      `the {…} value that starts ${opening(code)} is too long to read. Shorten it, or divide it`,
+      `the {…} value that starts ${opening(code)} is too long to read. Shorten it, or split it`,
     )
   }
   return mdxjs({

@@ -64,8 +64,7 @@ export class PreviewErrorBoundary extends Component<
     const { reportError, fieldPath } = this.props
     reportError(
       // The error itself is for a developer: React logs it in the preview's console.
-      error &&
-        "The preview can't show this draft yet. Your edits are safe, and it tries again as you type.",
+      error && "The preview can't show this draft yet. It tries again when the draft changes.",
       fieldPath,
       this,
     )
