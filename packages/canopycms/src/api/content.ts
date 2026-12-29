@@ -1,6 +1,10 @@
 import * as z from 'zod'
 
-import { ENTRY_CHANGED_MESSAGE, ENTRY_GONE_MESSAGE } from './entries-constants'
+import {
+  CHANGES_KEPT_MESSAGE,
+  ENTRY_CHANGED_MESSAGE,
+  ENTRY_GONE_MESSAGE,
+} from './entries-constants'
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import {
   BranchSyncingError,
@@ -31,6 +35,7 @@ import {
   validateEntryData,
   type EntryFieldError,
 } from '../validation/entry-validator'
+import { entrySizeProblem } from '../validation/entry-size'
 import { validateEntryLinks } from '../validation/entry-link-validator'
 import { findMarkdownSafetyIssues, splitByStored } from '../validation/markdown-safety'
 import type { MarkdownSafetyFinding } from '../validation/markdown-safety'
@@ -557,14 +562,15 @@ const writeContentHandler = async (
         const stored = exists
           ? await storedMarkdownSafetyIssues(store, schemaItem.logicalPath, slug, fields, mdxAllow)
           : []
-        const { refused, kept } = splitByStored(unsafe, stored)
+        const { refused, kept } = splitByStored(unsafe, stored, ({ message }, tooLarge) => {
+          const advice = tooLarge
+            ? 'Fix this the next time you edit it.'
+            : 'Ask a developer to move it into a component, or to allow it.'
+          return `holds content this field refuses, kept because the saved entry already had it: ${message.replace(/\.$/, '')}. ${advice}`
+        })
         fieldErrors.push(...refused)
         for (const e of kept) {
-          keptWarnings.push({
-            level: 'warning',
-            fieldPath: e.fieldPath,
-            message: `holds content this field refuses, kept because the saved entry already had it: ${e.message}. Ask a developer to move it into a component, or to allow it.`,
-          })
+          keptWarnings.push({ level: 'warning', fieldPath: e.fieldPath, message: e.message })
         }
       }
 
@@ -635,6 +641,10 @@ const writeContentHandler = async (
   // read fills one.
   const normalizedData =
     requestData === undefined ? undefined : entryDataAsSaved(fields, body.format, requestData)
+  const tooLarge = entrySizeProblem(normalizedData ?? {})
+  if (tooLarge !== undefined) {
+    return { ok: false, status: 422, error: `${tooLarge} ${CHANGES_KEPT_MESSAGE}` }
+  }
   // Computed before the validateEntry hook and the entry-link scan too, not just the write, so
   // every consumer agrees on the same bytes — otherwise an adopter's hook could see a resolved
   // object while the file got an ID string, depending on whether the post came from the editor.

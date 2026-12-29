@@ -7,7 +7,7 @@ import lockfile from 'proper-lockfile'
 import { getErrorMessage, isFileExistsError, isNodeError } from './error'
 import { createDebugLogger } from './debug'
 import { canopyLogWarn } from './logger'
-import { guardOnCompromised } from './provisioning-lock'
+import { guardOnCompromised, lockMarker } from './provisioning-lock'
 
 const log = createDebugLogger({ prefix: 'OccJsonWrite' })
 
@@ -238,9 +238,19 @@ export async function withOccFileLock<T>(
   // waiters that give up sooner turn every crashed holder into ~10s of hard
   // failures. Base delays 50ms * 1.6^n capped at 2s over 13 retries sum to
   // ~13.5s, comfortably past one stale takeover; jitter only adds to that.
+  const compromised = guardOnCompromised(
+    (err) =>
+      canopyLogWarn(
+        `[canopy] OCC file lock compromised mid-hold for ${filePath}:`,
+        getErrorMessage(err),
+      ),
+    filePath,
+  )
   const MAX_ATTEMPTS = options?.tryOnce ? 1 : 14
   let release: (() => Promise<void>) | null = null
   for (let attempt = 1; release === null; attempt++) {
+    // Per attempt: it remembers what its own lock wrote.
+    const marker = lockMarker(`${filePath}.lock`, compromised)
     try {
       // Lock the FILE, not the directory: proper-lockfile keys its
       // module-level `locks{}` bookkeeping (release fn, refresh timer) by
@@ -261,16 +271,11 @@ export async function withOccFileLock<T>(
         // it over) must not crash the process, which is proper-lockfile's default. Our critical
         // sections are short and idempotent-on-conflict (OCC verify inside); log and let the
         // section finish.
-        onCompromised: guardOnCompromised(
-          (err) =>
-            canopyLogWarn(
-              `[canopy] OCC file lock compromised mid-hold for ${filePath}:`,
-              getErrorMessage(err),
-            ),
-          filePath,
-        ),
+        onCompromised: compromised,
+        fs: marker.fs,
       })
-    } catch (err) {
+    } catch (failure) {
+      const err = await marker.acquireError(failure)
       const code = isNodeError(err) ? err.code : undefined
       const contended = code === 'ELOCKED'
       if (!contended || attempt >= MAX_ATTEMPTS) {

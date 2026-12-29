@@ -165,6 +165,19 @@ describe('markdown field options: renderAs and mdxAllow', () => {
     ).toEqual({ name: 'body', type: 'mdx', mdxAllow: { htmlTags: ['div'] } })
   })
 
+  it('takes lists and text marks in mdxAllow.propValues, and nothing else', () => {
+    const withValues = (props: unknown) => ({
+      name: 'b',
+      type: 'mdx',
+      mdxAllow: { propValues: { Heading: props } },
+    })
+    const field = withValues({ as: ['h2', 3, true], title: 'text' })
+    expect(fieldSchema.parse(field)).toEqual(field)
+    for (const props of [{ as: 'string' }, { as: [] }, { as: true }, { onClick: ['x'] }]) {
+      expect(messageOf(withValues(props))).toBeDefined()
+    }
+  })
+
   it('refuses options that contradict each other', () => {
     expect(messageOf({ name: 'b', type: 'mdx', renderAs: 'mdx' })).toMatch(
       /renderAs applies only to markdown/,

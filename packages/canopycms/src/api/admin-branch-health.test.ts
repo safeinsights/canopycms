@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { renameSync, symlinkSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -502,10 +503,9 @@ describe('admin branch-health api', () => {
         await createCorruptBranchWithGit('unreadable-file')
         const file = path.join(branchesRoot, 'unreadable-file', '.canopy-meta', 'branch.json')
         const realReadFile = fs.readFile
-        let reads = 0
         const readFile = vi.spyOn(fs, 'readFile').mockImplementation(async (...args) => {
-          // The prechecks read it twice; the third read is the text repair salvages.
-          if (args[0] === file && ++reads === 3) {
+          // The text repair salvages; the prechecks open the file instead.
+          if (args[0] === file) {
             throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
           }
           return realReadFile(...(args as Parameters<typeof realReadFile>))
@@ -1766,6 +1766,39 @@ describe('admin branch-health api', () => {
     })
   })
 
+  it('purges a branch whose metadata directory is a link without touching where it leads', async () => {
+    await createHealthyBranch('other')
+    await createOrphanBranch('feature')
+    const other = path.join(branchesRoot, 'other/.canopy-meta')
+    await fs.symlink('../other/.canopy-meta', path.join(branchesRoot, 'feature/.canopy-meta'))
+    const before = (await fs.readdir(other)).sort()
+
+    const result = await purgeHandler(ctx, req, { dirName: 'feature' })
+
+    expect(result).toMatchObject({ ok: true })
+    expect((await fs.readdir(other)).sort()).toEqual(before)
+    await expect(fs.lstat(path.join(branchesRoot, 'feature'))).rejects.toThrow()
+  })
+
+  it.each([
+    ['.canopy-meta', '../other/.canopy-meta'],
+    ['.canopy-meta/branch.json', '../../other/.canopy-meta/branch.json'],
+  ])('repairs no metadata through a link at %s', async (what, target) => {
+    await createCorruptBranchWithGit('feature')
+    await createCorruptBranch('other')
+    const at = path.join(branchesRoot, 'feature', what)
+    await fs.rm(at, { recursive: true })
+    await fs.symlink(target, at)
+
+    const result = await repairHandler(ctx, req, { dirName: 'feature' })
+
+    expect(result).toMatchObject({ ok: false, status: 409 })
+    expect(result.error).toContain('symbolic link')
+    const other = path.join(branchesRoot, 'other/.canopy-meta')
+    expect(await fs.readdir(other)).toEqual(['branch.json'])
+    expect(await fs.readFile(path.join(other, 'branch.json'), 'utf8')).toBe('not json {{{')
+  })
+
   describe('POST /admin/branch-dirs/:dirName/repair-content-duplicates', () => {
     /**
      * Two filenames sharing one embedded content ID, matching
@@ -1844,6 +1877,60 @@ describe('admin branch-health api', () => {
       }
       const entry = scan.data?.entries.find((e) => e.dirName === 'dup-branch')
       expect(entry?.duplicateIdScan).toEqual({ state: 'none' })
+    })
+
+    it.each([
+      ['content', 'content', '..'],
+      ['cms/content', 'cms', '../victim'],
+    ])(
+      'finds and renames nothing through a link, content root %s',
+      async (contentRoot, link, target) => {
+        const { postsDir } = await createDuplicateContentIds('victim', contentRoot)
+        await createHealthyBranch('feature')
+        await fs.symlink(target, path.join(branchesRoot, 'feature', link))
+        ctx = createMockApiContext({
+          services: {
+            config: { mode: 'prod', defaultBaseBranch: 'main', contentRoot } as CanopyConfig,
+            registry,
+          },
+        })
+        const before = (await fs.readdir(postsDir)).sort()
+
+        const consoleSpy = mockConsole()
+        const result = await repairContentDuplicatesHandler(ctx, req, { dirName: 'feature' })
+        const scan = await branchHealthHandler(ctx, req, { duplicates: '1' })
+        consoleSpy.restore()
+
+        expect(result).toMatchObject({ ok: false, status: 409 })
+        expect((await fs.readdir(postsDir)).sort()).toEqual(before)
+        const of = (dirName: string) => scan.data?.entries.find((e) => e.dirName === dirName)
+        expect(of('feature')?.duplicateIdScan).toEqual({ state: 'none' })
+        expect(of('victim')?.duplicateIdScan).toMatchObject({ state: 'found' })
+      },
+    )
+
+    it('renames nothing in a directory a link replaced after the scan', async () => {
+      const { postsDir } = await createDuplicateContentIds('swapped')
+      const moved = path.join(tmpDir, 'moved')
+      const scan = ContentIdIndex.prototype.getDuplicateIds
+      const swap = vi
+        .spyOn(ContentIdIndex.prototype, 'getDuplicateIds')
+        .mockImplementation(function (this: ContentIdIndex) {
+          renameSync(postsDir, moved)
+          symlinkSync(moved, postsDir)
+          return scan.call(this)
+        })
+      const before = (await fs.readdir(postsDir)).sort()
+
+      const consoleSpy = mockConsole()
+      const result = await repairContentDuplicatesHandler(ctx, req, { dirName: 'swapped' })
+      consoleSpy.restore()
+      swap.mockRestore()
+
+      expect(result).toMatchObject({ ok: false, status: 500 })
+      expect(result.error).toContain('symbolic link')
+      expect(result.error).not.toContain(tmpDir)
+      expect((await fs.readdir(moved)).sort()).toEqual(before)
     })
 
     it('returns 409 when there are no duplicate content IDs to repair', async () => {

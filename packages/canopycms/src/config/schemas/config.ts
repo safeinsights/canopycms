@@ -7,7 +7,7 @@ import * as z from 'zod'
 import type { AuthPlugin } from '../../auth/plugin'
 import type { EntryLinkUrlResolver } from '../../entry-link-resolver'
 import type { SeoFields } from '../../static/seo'
-import type { EditorSignInProps, ValidateEntryHook } from '../types'
+import type { EditorSessionObserverProps, EditorSignInProps, ValidateEntryHook } from '../types'
 import { parseBranchRef } from '../../paths/validation'
 import { relativePathSchema } from './collection'
 import { mdxAllowlistSchema } from './field'
@@ -62,6 +62,24 @@ const devConfigSchema = z.object({
   contentSync: z.enum(['off', 'warn']).optional(),
 })
 
+const editorPreviewMessage =
+  'editor.preview must be true, false, or { default?: boolean, entryTypes?: { <entry type>: boolean } }'
+// Strict, so a type name written beside `entryTypes` rather than in it fails the parse.
+const editorPreviewSchema = z.union(
+  [
+    z.boolean(),
+    // The message is given to both: a union reports a stray key as the object's own error.
+    z.strictObject(
+      {
+        default: z.boolean().optional(),
+        entryTypes: z.record(z.string(), z.boolean()).optional(),
+      },
+      { error: editorPreviewMessage },
+    ),
+  ],
+  { error: editorPreviewMessage },
+)
+
 const handlerSchema = z.custom<() => void>(
   (value) => typeof value === 'function',
   'must be a function',
@@ -72,6 +90,7 @@ const editorConfigSchema = z.object({
   theme: z.unknown().optional(),
   previewBase: z.record(z.string(), z.union([z.string(), z.literal(false)])).optional(),
   previewPrefix: previewPrefixSchema.optional(),
+  preview: editorPreviewSchema.optional(),
   // UI handler functions (runtime only, don't serialize)
   onAccountClick: handlerSchema.optional(),
   onLogoutClick: handlerSchema.optional(),
@@ -79,6 +98,7 @@ const editorConfigSchema = z.object({
   AccountComponent: z.custom<React.ComponentType>().optional(),
   // Optional: provider sign-in UI for signed-out users (see EditorSignInProps)
   SignInComponent: z.custom<React.ComponentType<EditorSignInProps>>().optional(),
+  SessionObserver: z.custom<React.ComponentType<EditorSessionObserverProps>>().optional(),
 })
 
 const seoFieldNameSchema = z.string().min(1).optional()

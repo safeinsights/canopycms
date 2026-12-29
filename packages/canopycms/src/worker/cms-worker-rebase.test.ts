@@ -658,6 +658,51 @@ describe('CmsWorker rebaseActiveBranches', () => {
       expect((await readMeta(setup.branchPath))?.rebaseFailure?.message).toMatch(/manual repair/)
     })
 
+    it.each([
+      ['a link in its place', '.canopy-meta', 'link'],
+      ['a file in its place', '.canopy-meta', 'file'],
+      ['a branch.json', '.canopy-meta/branch.json', 'file'],
+      ['a link for a lock', '.canopy-meta/content-write.lock', 'link'],
+    ])('takes in no base commit that adds %s', async (_what, name, kind) => {
+      const setup = await createBranchSetup(tmpDir, 'my-feature', { sparseCone })
+      await writeMeta(setup.branchPath, setup.contentBranchesPath, {
+        access: { allowedUsers: ['a'] },
+      })
+      const elsewhere = path.join(tmpDir, 'elsewhere')
+      await fs.mkdir(path.join(elsewhere, 'content-write.lock'), { recursive: true })
+      const upstream = path.join(tmpDir, 'upstream', name)
+      await fs.mkdir(path.dirname(upstream), { recursive: true })
+      if (kind === 'link') await fs.symlink(elsewhere, upstream)
+      else await fs.writeFile(upstream, '{"branch":{"name":"my-feature","access":{}}}')
+      await setup.pushToRemote({ 'main-update.txt': 'new from main' })
+
+      const consoleSpy = mockConsole()
+      await runRebase(makeWorker(tmpDir))
+      expect(consoleSpy).toHaveWarned(/my-feature: Commits coming into this branch change/)
+      consoleSpy.restore()
+
+      await expect(behindCount(setup)).resolves.toBeGreaterThan(0)
+      const meta = await readMeta(setup.branchPath)
+      expect(meta?.access).toEqual({ allowedUsers: ['a'] })
+      expect(meta?.rebaseFailure?.message).toContain(name)
+      expect(await fs.readdir(elsewhere)).toEqual(['content-write.lock'])
+    })
+
+    it('rebases over a base commit that adds or removes only the retired schema cache', async () => {
+      const setup = await createBranchSetup(tmpDir, 'my-feature', { sparseCone })
+      await writeMeta(setup.branchPath, setup.contentBranchesPath, {})
+      await setup.pushToRemote({ '.canopy-meta/schema-cache.json': '{}' })
+      await runRebase(makeWorker(tmpDir))
+      await expect(behindCount(setup)).resolves.toBe(0)
+
+      await setup.remoteGit.raw(['rm', '-r', '-q', '.canopy-meta'])
+      await setup.remoteGit.commit('untrack')
+      await setup.publishRemote()
+      await runRebase(makeWorker(tmpDir))
+      await expect(behindCount(setup)).resolves.toBe(0)
+      expect((await readMeta(setup.branchPath))?.name).toBe('my-feature')
+    })
+
     it('still skips real editor dirt when canopycms state is dirty too', async () => {
       const setup = await createBranchSetup(tmpDir, 'my-feature', { sparseCone })
       await fs.writeFile(path.join(setup.branchPath, '.git', 'info', 'exclude'), '')

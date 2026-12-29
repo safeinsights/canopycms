@@ -1,5 +1,7 @@
+import nodeFs from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { callbackify } from 'node:util'
 
 import lockfile from 'proper-lockfile'
 import type { LockOptions } from 'proper-lockfile'
@@ -52,9 +54,128 @@ export function guardOnCompromised(
 }
 
 /**
- * When an acquirer may take a provisioning marker over. Staleness is read from the marker's mtime,
- * which EFS serves from the NFS attribute cache for up to 60s, so a live holder's 15s refreshes
- * can look 60s late; one threshold above that for every acquirer means none reaps a live hold.
+ * A lock marker's `stat`, answered by the server: opening revalidates attributes that a path `stat`
+ * on EFS serves from this host's cache for up to 60s, in which a live holder's refreshes look late.
+ */
+async function markerStat(marker: string): Promise<nodeFs.Stats> {
+  let handle: fs.FileHandle
+  try {
+    handle = await fs.open(marker, 'r')
+  } catch (err: unknown) {
+    if (isNodeError(err) && err.code === 'ENOENT') throw err
+    // A platform that cannot open a directory.
+    return fs.stat(marker)
+  }
+  try {
+    return await handle.stat()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** One lock's view of its marker. */
+export interface LockMarker {
+  /** The `fs` option for proper-lockfile. */
+  readonly fs: Record<string, unknown>
+  /** Whether the marker on disk is the one this lock last wrote. */
+  isOurs(): Promise<boolean>
+  /**
+   * `err`, from an acquire, as `ELOCKED` when another acquirer that judged the same marker stale
+   * replaced the one just made here: contention, which a waiter waits out. Any other as it is.
+   */
+  acquireError(err: unknown): Promise<unknown>
+}
+
+/**
+ * The file system one proper-lockfile lock runs on. It judges staleness by {@link markerStat}, and
+ * removes the marker only while it is this lock's own: the library removes whatever is there, on
+ * release and on process exit, which after a takeover is the next holder's. A release that finds
+ * another's reports it to `onCompromised`.
+ *
+ * What tells two markers apart is the mtime, which the holder writes: the first carries a random
+ * fraction, since two processes racing for one stale marker can both write within a millisecond.
+ */
+export function lockMarker(markerPath: string, onCompromised: OnLockCompromised): LockMarker {
+  // In ms: the mtime last written, and one whose write has not succeeded yet, which may have landed.
+  // The first follows the `mkdir` that acquires, so an `rmdir` before any is a takeover of a stale
+  // marker.
+  let current: number | undefined
+  let pending: number | undefined
+  let acquired = false
+  const wrote = ({ mtimeMs }: { mtimeMs: number }): boolean =>
+    [current, pending].some(
+      (at) =>
+        at !== undefined &&
+        // Some file systems keep whole seconds or milliseconds.
+        Math.abs(mtimeMs - at) < (mtimeMs % 1000 === 0 ? 1000 : mtimeMs % 1 === 0 ? 1 : 0.01),
+    )
+  return {
+    isOurs: async () => {
+      try {
+        return wrote(await markerStat(markerPath))
+      } catch (err: unknown) {
+        if (isNodeError(err) && (err.code === 'ENOENT' || err.code === 'ESTALE')) return false
+        throw err
+      }
+    },
+    acquireError: async (err) => {
+      const vanished = isNodeError(err) && ['ENOENT', 'ESTALE', 'EINVAL'].includes(err.code ?? '')
+      if (!vanished || (current ?? pending) === undefined) return err
+      if (!(await directoryExists(path.dirname(markerPath)))) return err
+      return Object.assign(new Error('Lock file is already being held'), { code: 'ELOCKED' })
+    },
+    fs: {
+      ...nodeFs,
+      // Once this lock has written its marker, any other reads as missing. The library takes a
+      // marker's mtime on trust when it acquires, so one swapped in just then would pass for this
+      // lock's, and its timer would keep that marker fresh for as long as this process lives.
+      stat: callbackify(async (marker: string) => {
+        const stats = await markerStat(marker)
+        if ((current ?? pending) === undefined) return stats
+        if (wrote(stats)) {
+          acquired = true
+          return stats
+        }
+        throw Object.assign(new Error('the lock marker was replaced'), { code: 'ENOENT' })
+      }),
+      // Only an attempt to acquire makes one, and a patient acquirer attempts many times.
+      mkdir(marker: string, done: nodeFs.NoParamCallback) {
+        current = pending = undefined
+        acquired = false
+        nodeFs.mkdir(marker, done)
+      },
+      utimes(marker: string, atime: Date, mtime: Date, done: nodeFs.NoParamCallback) {
+        const at = current === undefined ? Date.now() + Math.random() : mtime.getTime()
+        pending = at
+        nodeFs.utimes(marker, atime, at / 1000, (err) => {
+          if (!err) {
+            current = at
+            pending = undefined
+          }
+          done(err)
+        })
+      },
+      rmdir(marker: string, done: nodeFs.NoParamCallback) {
+        if (current === undefined && pending === undefined) return nodeFs.rmdir(marker, done)
+        callbackify(markerStat)(marker, (err, stats) => {
+          if (err) return done(err)
+          if (wrote(stats)) return nodeFs.rmdir(marker, done)
+          if (acquired) onCompromised(new Error('another process took the lock over'))
+          done(null)
+        })
+      },
+      // proper-lockfile's exit hook.
+      rmdirSync(marker: string) {
+        if (wrote(nodeFs.statSync(marker))) nodeFs.rmdirSync(marker)
+      },
+    },
+  }
+}
+
+/**
+ * When an acquirer may take a provisioning marker over. Above the 60s for which a path `stat` on EFS
+ * can be out of date, since the freshness checks that only read a marker (branch-health.ts,
+ * branch-workspace.ts) use one; an acquirer reads by {@link markerStat}.
  */
 export const PROVISIONING_LOCK_STALE_MS = 90_000
 
@@ -76,26 +197,32 @@ function provisioningLockOptions(
   retries: LockOptions['retries'],
   onCompromised: OnLockCompromised | undefined,
   staleMs: number,
-): LockOptions {
+): { options: LockOptions; marker: LockMarker } {
+  const compromised = guardOnCompromised(
+    onCompromised ??
+      ((err) =>
+        // Default: log and let the holder finish. proper-lockfile's own default rethrows from
+        // the refresh timer, which protects nothing -- by the time a compromise is reported the
+        // mutual exclusion is already gone.
+        canopyLogWarn(
+          `[canopy] Provisioning lock compromised mid-hold for ${lockPath}:`,
+          getErrorMessage(err),
+        )),
+    lockPath,
+  )
+  const marker = lockMarker(lockPath, compromised)
   return {
-    lockfilePath: lockPath,
-    realpath: false,
-    retries,
-    stale: staleMs,
-    // Fixed, not stale/2: every holder refreshes at 15s whatever threshold it judges others by.
-    update: 15_000,
-    onCompromised: guardOnCompromised(
-      onCompromised ??
-        ((err) =>
-          // Default: log and let the holder finish. proper-lockfile's own default rethrows from
-          // the refresh timer, which protects nothing -- by the time a compromise is reported the
-          // mutual exclusion is already gone.
-          canopyLogWarn(
-            `[canopy] Provisioning lock compromised mid-hold for ${lockPath}:`,
-            getErrorMessage(err),
-          )),
-      lockPath,
-    ),
+    marker,
+    options: {
+      lockfilePath: lockPath,
+      realpath: false,
+      retries,
+      stale: staleMs,
+      // Fixed, not stale/2: every holder refreshes at 15s whatever threshold it judges others by.
+      update: 15_000,
+      fs: marker.fs,
+      onCompromised: compromised,
+    },
   }
 }
 
@@ -169,10 +296,13 @@ export async function acquireProvisioningLock(
       { retries: 600, factor: 1, minTimeout: 300, maxTimeout: 800, randomize: true },
       onCompromised,
       PROVISIONING_LOCK_STALE_MS,
-    ),
+    ).options,
   )
   return releaseIgnoringAlreadyReleased(release, lockPath)
 }
+
+/** Releases the lock when called. */
+export type MarkerRelease = (() => Promise<void>) & Pick<LockMarker, 'isOurs'>
 
 /**
  * Zero-retry variant of {@link acquireProvisioningLock}, for admin actions inside a synchronous
@@ -199,7 +329,7 @@ export async function tryAcquireProvisioningLock(
   onCompromised?: OnLockCompromised,
   staleMs: number = PROVISIONING_LOCK_STALE_MS,
   createParents = true,
-): Promise<() => Promise<void>> {
+): Promise<MarkerRelease> {
   if (createParents) {
     await fs.mkdir(lockTargetDir, { recursive: true })
   } else {
@@ -209,12 +339,23 @@ export async function tryAcquireProvisioningLock(
   }
   const lockPath = path.join(lockTargetDir, lockName)
 
-  const release = await lockfile.lock(
-    lockPath,
-    provisioningLockOptions(lockPath, 0, onCompromised, staleMs),
-  )
-  return releaseIgnoringAlreadyReleased(release, lockPath)
+  const { options, marker } = provisioningLockOptions(lockPath, 0, onCompromised, staleMs)
+  let release: () => Promise<void>
+  try {
+    release = await lockfile.lock(lockPath, options)
+  } catch (err: unknown) {
+    throw await marker.acquireError(err)
+  }
+  return Object.assign(releaseIgnoringAlreadyReleased(release, lockPath), {
+    isOurs: marker.isOurs,
+  })
 }
+
+const directoryExists = (dir: string): Promise<boolean> =>
+  fs.stat(dir).then(
+    () => true,
+    () => false,
+  )
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {

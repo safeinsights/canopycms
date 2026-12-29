@@ -1,3 +1,4 @@
+import { notifications } from '@mantine/notifications'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draftStorageKey, useDraftManager, type UseDraftManagerOptions } from './useDraftManager'
@@ -354,6 +355,30 @@ describe('useDraftManager - Save all', () => {
     })
     expect(outcome).toBeUndefined()
     expect(server.order).toEqual([idOf(a)])
+  })
+
+  it('raises no toast for a single save that fails after the editor unmounted', async () => {
+    persistDrafts('feature', { [idOf(a)]: { title: 'A2' } }, { [idOf(a)]: 1 })
+    let fail = () => {}
+    const failed = new Promise<never>((_, reject) => (fail = () => reject(new Error('late'))))
+    const { result, unmount } = setup({ saveEntry: () => failed })
+    await waitFor(() => expect(result.current.modifiedCount).toBe(1))
+    const show = vi.spyOn(notifications, 'show')
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    let saving: Promise<void> | undefined
+    act(() => {
+      saving = result.current.handleSave()
+    })
+    unmount()
+    await act(async () => {
+      fail()
+      await saving
+    })
+    expect(error).toHaveBeenCalled()
+    expect(show).not.toHaveBeenCalled()
+    error.mockRestore()
+    show.mockRestore()
   })
 
   it('leaves out an entry refreshed mid-run, even once edited again', async () => {

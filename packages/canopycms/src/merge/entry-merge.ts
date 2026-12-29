@@ -15,8 +15,10 @@ import type { DataPathSegment } from '../editor/entry-diff'
 import { ITEM_KEY, isItemKey, itemKeysAsRead } from '../item-keys'
 import { findBodyFieldName } from '../utils/body-field'
 import { entryAsRead } from '../utils/calendar-day'
-import { parseMarkdownBody } from '../utils/markdown-parse'
+import { UNREAD, readMarkdownBody } from '../utils/markdown-parse'
 import { isPlainRecord } from '../validation/field-traversal'
+import { mergingBudget } from '../validation/mdx-limits'
+import type { ReadingBudget } from '../validation/mdx-limits'
 import { describePath, type RawSegment } from './conflict-path'
 import { diff3Regions } from './diff3'
 import { alignToAncestor, isNewIdentity, mergeOrder, pairNewItems } from './list-alignment'
@@ -146,6 +148,8 @@ interface TextMerge {
 }
 
 interface Walk {
+  /** For telling whether merged MDX parses. */
+  budget: ReadingBudget
   conflicts: RawConflict[]
   keyRemaps: KeyRemap[]
   /** Remaps to an item the merged entry holds without a key, named once it reads. */
@@ -654,7 +658,12 @@ function withListKey(
 const withBody = (side: MergeSide, bodyName: string): Record<string, unknown> =>
   side.body === undefined ? side.data : { ...side.data, [bodyName]: side.body }
 
-const mdxParses = (text: string): boolean => parseMarkdownBody(text, 'mdx') !== undefined
+/** A text too costly to read may or may not parse, so it counts as broken by the merge, not before. */
+function mayHaveBrokenMdx(merged: string, a: string, b: string, budget: ReadingBudget): boolean {
+  const tree = readMarkdownBody(merged, 'mdx', budget)
+  if (tree !== undefined && tree !== UNREAD) return false
+  return [a, b].every((side) => readMarkdownBody(side, 'mdx', budget) !== undefined)
+}
 
 const sameContent = (x: MergeSide, y: MergeSide): boolean =>
   sameValue(x.data, y.data) && (x.body ?? '') === (y.body ?? '')
@@ -675,8 +684,7 @@ function mergeBody(
     return b
   }
   const { text, regions } = merged
-  const parses = (body: string) => format !== 'mdx' || mdxParses(body)
-  if (!parses(text) && parses(a) && parses(b)) {
+  if (format === 'mdx' && mayHaveBrokenMdx(text, a, b, walk.budget)) {
     walk.conflicts.push({
       at: at.segments,
       places: at.places,
@@ -756,6 +764,7 @@ export function mergeEntry({
   const asRead = (side: MergeSide) => (fields ? entryAsRead(fields, side.data) : side.data)
   const root = { ...ROOT, asRead: { a: asRead(base), b: asRead(branch) } }
   const walk: Walk = {
+    budget: mergingBudget(),
     conflicts: [],
     keyRemaps: [],
     pendingRemaps: [],
@@ -1059,7 +1068,7 @@ function undoUnparseableMdx(
   for (const text of walk.texts) {
     if (describePath(fields, data, text.at).field?.type !== 'mdx') continue
     const { o, a, b } = text.versions
-    if (mdxParses(String(valueAt(data, text.at))) || !mdxParses(a) || !mdxParses(b)) continue
+    if (!mayHaveBrokenMdx(String(valueAt(data, text.at)), a, b, walk.budget)) continue
     setAt(data, text.at, b)
     const whole: RawConflict = {
       at: text.at,
@@ -1106,6 +1115,7 @@ export function mergeCollectionMeta(
   branch: Record<string, unknown>,
 ): { data: Record<string, unknown>; conflicts: FieldConflict[] } {
   const walk: Walk = {
+    budget: mergingBudget(),
     conflicts: [],
     keyRemaps: [],
     pendingRemaps: [],

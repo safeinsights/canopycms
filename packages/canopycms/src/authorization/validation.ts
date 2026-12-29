@@ -43,9 +43,9 @@ const MAX_RULE_WILDCARDS = 2
 
 /**
  * Why a new permission rule is refused, as a sentence about the rule that says what to change,
- * or undefined when it is accepted. Every accepted rule compiles, is quick to match, and
- * has few enough `**` for the matcher to find every path it covers. For rules being written only: a stored rule this refuses still
- * loads and applies (`loadPathPermissions` reports it).
+ * or undefined when it is accepted. Every accepted rule compiles, is quick to match, and has few
+ * enough `**` for the matcher to find every path it covers. For rules being written only: a
+ * stored rule this refuses still loads and applies (`loadPathPermissions` reports it).
  */
 export function permissionRuleProblem(rulePath: string): string | undefined {
   if (rulePath.length > MAX_LOGICAL_PATH_LENGTH) {

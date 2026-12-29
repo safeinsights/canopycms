@@ -1,4 +1,5 @@
 <!-- This file is maintained by the update-codebase-guide agent (.claude/agents/update-codebase-guide.md). -->
+
 <!-- Do not edit manually — changes will be overwritten. -->
 
 A map: which file does what, one line each. Why a thing is designed that way lives in
@@ -57,6 +58,7 @@ Core modules, each with its own `AGENTS.md` where one exists — the invariants 
 - `packages/canopycms/src/config/` — configuration types, Zod schemas, validation
 - `packages/canopycms/src/editor/` — React editor UI — [AGENTS.md](packages/canopycms/src/editor/AGENTS.md)
 - `packages/canopycms/src/http/` — framework-neutral request router and handler factory
+- `packages/canopycms/src/mdx/` — `canopycms/mdx`: MDX to React without running it
 - `packages/canopycms/src/operating-mode/` — prod and dev strategies — [AGENTS.md](packages/canopycms/src/operating-mode/AGENTS.md)
 - `packages/canopycms/src/paths/` — path utilities with branded types
 - `packages/canopycms/src/schema/` — schema loading, resolution, and CRUD
@@ -73,11 +75,11 @@ Content, git and branch files have their own sections below; the rest:
 - `index.ts` — package main entry, client-safe exports only
 - `client.ts` — `use client` editor exports for `canopycms/client`, including `EditorSignInProps`
 - `preview.ts` — `use client` host-page exports for `canopycms/preview`
-- `server.ts` — server entry exports, e.g. `collectAssetRefs`, `readAssetRefsFile`, `materializeAssets`
+- `server.ts` — server entry exports, e.g. `collectAssetRefs`, `findMarkdownSafetyIssues`, `materializeAssets`
 - `config.ts` — re-export shim over the `config/` module
 - `types.ts` — core types: `BranchContext`, `BranchMetadata`, `SyncStatus`, `PullRequestState`, `WorkerStatusReport`, `BaseRefreshReport`
 - `services.ts` — `CanopyServices` factory; resolves and bakes both branch-identity fields (`resolvePendingBaseBranch()` per request in prod), see [ARCHITECTURE.md](ARCHITECTURE.md#branch-identity-defaultbasebranch-vs-defaultactivebranch)
-- `context.ts` — `CanopyContext` / `CanopyBuildContext` creation; see [ARCHITECTURE.md](ARCHITECTURE.md#context-architecture)
+- `context.ts` — `CanopyContext` / `CanopyBuildContext` creation, `onBranch` (`bindReadsToBranch`, `BranchReads`), `readSibling`, `ReadByUrlPathOptions.entryType`; see [ARCHITECTURE.md](ARCHITECTURE.md#context-architecture)
 - `build-canopy.ts` — `createBuildCanopy`, one-call build/admin context for standalone scripts; bypasses ACLs
 - `build-mode.ts` — `isDeployedStatic` / `isBuildMode` / `readsFromCheckout`; see [ARCHITECTURE.md](ARCHITECTURE.md#static-deployment-and-build-mode)
 - `version.ts` / `build-identity.ts` — generated `CANOPYCMS_VERSION`; `getBuildIdentity` (version + `CANOPY_SOURCE_SHA`) for System health and admin `whoami`
@@ -100,11 +102,11 @@ Content, git and branch files have their own sections below; the rest:
 ### Static-Export Helpers
 
 **Location**: `packages/canopycms/src/static/` —
-[AGENTS.md](packages/canopycms/src/static/AGENTS.md), which holds all four build guards and the
+[AGENTS.md](packages/canopycms/src/static/AGENTS.md), which holds all five build guards and the
 one-URL invariant.
 
-- `index.ts` — `collectStaticPaths`, `collectRoutableEntries`, and the four build-time guards over a raw listing
-- `seo.ts` — `extractSeoFields`, `isNoindexEntry`, `resolveSeoUrl`, `withTrailingSlash` (re-exported from `utils/url-prefix.ts`), `DEFAULT_SEO_FIELD_NAMES`
+- `index.ts` — `collectStaticPaths`, `collectRoutableEntries`, and the five build-time guards over a raw listing
+- `seo.ts` — `extractSeoFields` (`fallbackOgImage`, crops), `isNoindexEntry`, `resolveSeoUrl`, `withTrailingSlash`, `DEFAULT_SEO_FIELD_NAMES`
 
 Which guards run, in what order, and what each one catches are in
 [ARCHITECTURE.md](ARCHITECTURE.md#build-time-content-validity-guard); the Next adapter over them is
@@ -173,6 +175,7 @@ the dependency-free modules above.
 - `types.ts` — `CanopyUser`, `AuthPluginConfig`, `AuthenticationResult`, `GroupMetadata`, `PermissionGroupOption`
 - `person-name.ts` — `personName`: no name when blank or the id
 - `find-user-by-email.ts` — `findUserByEmail`: exact match, falling back to `searchUsers`
+- `editor-auth-mode.ts` — `editorAuthMode`, Clerk or dev
 - `context-helpers.ts` — auth context helpers, `extractHeaders` and `isCanopyRequest`
 - `caching-auth-plugin.ts` — `CachingAuthPlugin`, `AuthCacheProvider`, `TokenVerifier`: local token verify plus cached metadata
 - `file-based-auth-cache.ts` — `FileBasedAuthCache` reads the EFS JSON cache; `writeAuthCacheSnapshot` writes it atomically
@@ -212,7 +215,8 @@ The three access layers, reserved groups, and bootstrap admins are described in
 **Location**: `packages/canopycms-auth-dev/src/`
 
 - `dev-plugin.ts` — `DevAuthPlugin` with mock users and groups; never sets `verifiesCredentials`
-- `dev-defaults.ts` — client-safe dev user and group defaults, no server-only imports
+- `dev-defaults.ts` — client-safe dev user and group defaults
+- `DevSessionObserver.tsx` — session observer
 - `cookie-utils.ts` — dev user cookie helpers; `DEV_SIGNED_OUT` marks sign-out, set by `setDevSignedOutCookie`
 - `resolve-user.ts` — `resolveDevUserId`, the single dev-auth request resolver; null means signed out
 - `jwt-verifier.ts` — `createDevTokenVerifier`, reads a user id via `resolveDevUserId`
@@ -230,7 +234,7 @@ The three access layers, reserved groups, and bootstrap admins are described in
 - `jwt-verifier.ts` — `createClerkJwtVerifier`, deprecated for `verifyTokenOnly()`
 - `clerk-user.ts` — `toUserSearchResult`, shared with the cache writer
 - `cache-writer.ts` — `refreshClerkCache` populates the auth cache from Clerk
-- `ClerkSignIn.tsx` — `ClerkSignIn`, the editor's sign-in screen
+- `ClerkSignIn.tsx` / `ClerkSessionObserver.tsx` — the editor's sign-in screen and session observer
 - `skip-set-active-action.ts` — `useSkipClerkSetActiveAction`, skips `@clerk/nextjs`'s before-`setActive` Server Action while mounted
 - `client.ts` — the `canopycms-auth-clerk/client` entry: `useClerkAuthConfig` wires Clerk's `UserButton`, `ClerkSignIn` and sign-out into the editor
 - `index.ts` — public exports
@@ -289,7 +293,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#task-queue-async-github-operations).
 - `cli.ts` — entrypoint: arg parsing, command routing, `isKnownAuthMode`, `passthroughArgs`, `findMultiValuedMaterializeFlag`
 - `init.ts` — `init()`, `initDeployAws()`, `workerRunOnce()` as library functions, no CLI logic
 - `templates.ts` — template generators tailored by `authProvider` and `staticBuild`
-- `template-files/` — the scaffolded files themselves: config, routes, edit page, middleware, Dockerfile, workflow, CDK app
+- `template-files/` — the scaffolded files themselves: config, routes, edit page and layout, middleware, Dockerfile, workflow, CDK app
 - `project-detect.ts` — detects package manager, default branch, GitHub repo, missing CDK deps; exports `PLACEHOLDER_GITHUB_REPO`
 - `aws-deploy-example.ts` — `renderAwsDeployExample()` renders `examples/aws-deployment/` (`pnpm generate:aws-example`)
 - `project-root.ts` — `findProjectRoot`, walks up to the nearest `canopycms.config.ts`
@@ -343,14 +347,16 @@ What each construct creates, the `deploymentName` prop, and the operational deta
 
 **Location**: `packages/canopycms-next/src/`
 
-- `with-canopy.ts` — `withCanopy()` Next config wrapper: package detection, transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build page extensions, sharp tracing
+- `with-canopy.ts` — `withCanopy()` Next config wrapper: transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build `build`/`editorAssetPrefix` and page extensions, sharp tracing
 - `sharp-tracing.ts` — locates sharp's libvips directories the way a bundler would, for Next's file tracing
 - `adapter.ts` — `createCanopyCatchAllHandler()` and `wrapNextRequest()` for the catch-all API route
-- `context-wrapper.ts` — `createNextCanopyContext()`: request-scoped `getCanopy`, `getCanopyForBuild`, phase-selecting reads, bound static helpers, `createPreviewPage`, `guardBuildContext`
+- `context-wrapper.ts` — `createNextCanopyContext()`: `getCanopy`, `getCanopyForBuild`, phase-selecting reads, static helpers, `createPreviewPage`, `guardBuildContext`
+- `next-canopy.ts` — `createNextCanopy()`: those pre-bound, `routeHandlers`
 - `static.ts` — `collectStaticParams`, `generateContentSitemap`, `entryToMetadata`
+- `request-cache.ts` — React's `cache`, or a pass-through
 - `client.tsx` — `NextCanopyEditorPage`, reads URL search params itself
-- `preview.tsx` — `withCanopyPreview(View)` renders `useCanopyPreview`'s live draft plus server `extras`
-- `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else `notFound()`; passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
+- `preview.tsx` — `withCanopyPreview(View, { errorFallback })` renders `useCanopyPreview`'s live draft plus server `extras` in a `PreviewErrorBoundary` (unless `false`); re-exports the draft helpers
+- `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else the first view with `previewNoView`; missing/forbidden is `notFound()`; `layout` (`PreviewLayoutProps`); passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
 - `config.ts` — CJS-compatible `canopycms-next/config` entry re-exporting `withCanopy`
 - `test-utils.ts` — `createMockAuthPlugin` and `createRejectingAuthPlugin`
 - `index.ts` — package main exports
@@ -361,17 +367,9 @@ and CJS, for `next.config.ts` on Next 13/14).
 ### Dual-Build Support
 
 CMS-only files use `.server.ts` / `.server.tsx`; static-export-only page variants use `.static.ts` /
-`.static.tsx`. `staticBuild: false` (default) adds the `server` extensions to `pageExtensions`;
-`staticBuild: true` adds the `static` ones instead, so one repo produces a full CMS build and a
-static export with zero editor code.
-
-```typescript
-const isCmsBuild = process.env.CANOPY_BUILD === 'cms'
-export default withCanopy(
-  { output: isCmsBuild ? 'standalone' : 'export' },
-  { staticBuild: !isCmsBuild },
-)
-```
+`.static.tsx`. `withCanopy(config, { build: process.env.CANOPY_BUILD })` adds the `static` extensions
+to `pageExtensions` for `'static'` and the `server` ones otherwise,
+so one repo produces a full CMS build and a static export with zero editor code.
 
 A content route can ship both page variants for one URL. See
 [ARCHITECTURE.md](ARCHITECTURE.md#why-split-a-dual-build-content-route-into-static-and-server-page-variants)
@@ -401,7 +399,7 @@ reachable from client bundles and builds; everything else here is server-only (`
 - `transform-directives.ts` — transform-URL parser/formatter, `TransformWidthPolicy` (`allowlist` | `any`), `MAX_INPUT_PIXELS`, `roundCropRect`, `canonicalizeTransformPath`
 - `sharp-loader.ts` — `loadSharp()`, the package's only runtime load of `sharp`, memoized
 - `transform.ts` — `applyTransform`: resize, crop, reformat, EXIF-strip
-- `asset-url.ts` — `assetUrl` / `assetSrcSet`, isomorphic; `baseUrl` applies at render time only; `AssetRef.crop` honored
+- `asset-url.ts` — `assetUrl` / `assetSrcSet` (may be `undefined`) / `parseTransformSrc`, isomorphic; `baseUrl` applies at render time only; `AssetRef.crop` honored
 - `materialize.ts` — `storeTransform`, `storeEditorThumbnails`, `materializeAssets` (`outputPrefix`, `assertValidOutputPrefix`, `MaterializeReport.schemaVersion`): writing transform outputs
 - `index.ts` — internal server-side barrel, not a package entrypoint
 
@@ -409,7 +407,7 @@ Design: [On-Demand Image Transforms](ARCHITECTURE.md#on-demand-image-transforms)
 Rendered Asset URLs](ARCHITECTURE.md#stored-vs-rendered-asset-urls); adopter configuration:
 [README.md](README.md#media-configuration).
 
-`assetUrl`, `assetSrcSet` and the transform types are re-exported from the main entry; `canonicalizeTransformPath` from `canopycms/server`.
+`assetUrl`, `assetSrcSet`, `parseTransformSrc` and the transform types are re-exported from the main entry; `canonicalizeTransformPath` from `canopycms/server`.
 
 ## Content Store
 
@@ -417,6 +415,7 @@ Rendered Asset URLs](ARCHITECTURE.md#stored-vs-rendered-asset-urls); adopter con
 
 - `content-store.ts` — content persistence: `read`, `write`, `delete`, `restore`, `renameEntry`, `fillEmptyFieldWhileHoldingWriteLock`, `resolveReferences`, `resolveReferenceTarget` (denied → `RestrictedReference`, missing → `MissingReference`), `assertEntryAvailable`, the typed `ContentStoreError` codes, and the conflict errors
 - `stamp-on-publish.ts` — `stampNewEntries`: fills a new entry's empty `stampOnPublish` fields at submit
+- `read-error.ts` — `withSafeReadErrors`; `content-store-error.ts` — `ContentStoreError`
 - `content-reader.ts` — content reading; resolves `entry:ID` body links at read time, opt-out via `resolveEntryLinks: false`
 - `content-id-index.ts` — ContentId indexing, tree and global lookups, and the duplicate-ID quarantine
 - `content-index-registry.ts` — in-process registry connecting branch-mutating operations to the stores they make stale
@@ -453,11 +452,11 @@ array then alphabetical; with it, the comparator replaces that and runs after `e
 
 **Location**: `packages/canopycms/src/content-listing.ts`
 
-- `content-listing.ts` — `listEntries()`, `listCollectionEntries()`, `sortByOrder()`, `withoutUnavailableEntries()`, `entryRefFromRepoPath()`
+- `content-listing.ts` — `listEntries()`, `listCollectionEntries()`, `sortByOrder()`, `withoutUnavailableEntries()`, `entryRefFromRepoPath()`, `matchesEntryType()`
 
 `ListEntriesItem` carries `pathSegments`, `urlPath`, `slug`, `entryPath`, `entryId`, `collectionId`,
 `updatedAt`, `data` and an optional `schema`. `ListEntriesOptions` takes `extract`, `filter`,
-`rootPath`, `sort` and `resolveReferences` (default `false`, unlike `read()`'s `true`; applies no
+`rootPath`, `entryType`, `sort` and `resolveReferences` (default `false`, unlike `read()`'s `true`; applies no
 path ACLs to resolved targets). A function from `canopycms/server` and a method on `CanopyContext`;
 see [README.md](README.md#listing-entries) and
 [ARCHITECTURE.md](ARCHITECTURE.md#opt-in-reference-resolution).
@@ -466,12 +465,13 @@ see [README.md](README.md#listing-entries) and
 
 **Location**: `packages/canopycms/src/config/`
 
-- `types.ts` — every config type, including `ReferenceFieldConfig`, `InlineGroupFieldConfig`, `DevConfig`, `ValidateEntryHook`, `DefaultPathAccess`, `EntryTypeConfig.unavailable`, `basePath` and `EditorSignInProps` for `editor.SignInComponent`
+- `types.ts` — every config type, including `ReferenceFieldConfig`, `InlineGroupFieldConfig`, `DevConfig`, `ValidateEntryHook`, `DefaultPathAccess`, `EntryTypeConfig.unavailable`, `basePath`, and `EditorSignInProps` / `EditorSessionObserverProps` for auth providers
 - `schemas/config.ts` — the Zod schema for `CanopyConfig`; `mode` has no default, so omitting it fails validation
 - `schemas/field.ts` — Zod schemas for field types
 - `schemas/collection.ts` — Zod schemas for collections and entry types
 - `schemas/permissions.ts` — Zod schemas for permissions
 - `schemas/media.ts` — Zod schema for media config; each branch is `.strict()`, since the outer `.strict()` does not recurse
+- `s3-media-from-env.ts` — `s3MediaFromEnv`
 - `schemas/url.ts` — `uploadTargetUrlSchema` and `previewPrefixSchema` over `isHttpUrlOrSameOriginPath`
 - `flatten.ts` — schema flattening for O(1) lookups
 - `validation.ts` — `ensureReferenceFieldsHaveScope`, `ensureNoGroupsInsideComplexFields`, `forEachReferenceField`
@@ -510,7 +510,7 @@ Top-level components and helpers:
 
 - `CanopyEditor.tsx` — provider wrapper adopters mount
 - `CanopyEditorPage.tsx` — page-level shell resolving branch and entry from the URL
-- `EditorAuthGate.tsx` — wraps `Editor`; API 401s mean signed-out (full-screen, then overlay); `recheckIdentity` remounts for a changed user
+- `EditorAuthGate.tsx` — opens `Editor` on `whoami`; API 401s show sign-in; `SessionObserver` reports and `recheckIdentity` change its user
 - `Editor.tsx` — the composition root
 - `shell/EditorShell.tsx` — the full-window grid of regions over the host page
 - `shell/PaneLayout.tsx` — the resizable preview/form split
@@ -529,7 +529,7 @@ Top-level components and helpers:
 - `preview-bridge.tsx` / `PreviewFrame.tsx` — the bridge's host and editor sides; `PreviewPane.tsx` adds the toolbar (`PreviewToolbarTools.tsx`); see [Preview Bridge](#preview-bridge)
 - `unavailable-entry-type.ts` — unavailable-entry-type wording
 - `editor-config.ts` — builds `EditorCollection` / `EditorEntryType` from the flat schema
-- `editor-utils.ts` — `buildPreviewRoute`, `buildPreviewSrc`, `buildBreadcrumbSegments`, `resolveHomeEntry`, `entryNameSource`; see [Preview URL Construction](#preview-url-construction)
+- `editor-utils.ts` — `buildPreviewRoute`, `buildPreviewSrc`, `buildBreadcrumbSegments`, `resolveHomeEntry`, `entryNameSource`, `isPreviewOn`; see [Preview URL Construction](#preview-url-construction)
 - `preview-path.ts` — `normalizePreviewPath`/`isSamePreviewPath`, the page identity both bridge ends compare; `siteChromeSrc`
 - `pane-header.ts` — `PANE_HEADER_HEIGHT`
 - `preview-asset-base.ts` — the preview's asset-route prefix `assetUrl` reads
@@ -696,11 +696,12 @@ Design rationale: [ARCHITECTURE.md](ARCHITECTURE.md#editor-architecture).
 exported via `canopycms/preview`) and `PreviewFrame.tsx` (editor side, via `canopycms/client`)
 
 Message types: `canopycms:draft:update`, `canopycms:preview:focus`, `canopycms:preview:highlight`,
-`canopycms:preview:marks`, `canopycms:preview:ready`, `canopycms:preview:error`, `canopycms:preview:navigate`.
+`canopycms:preview:marks`, `canopycms:preview:ready`, `canopycms:preview:error`, `canopycms:preview:navigate`, `canopycms:preview:reveal`.
 
 - `PreviewFrame` — editor-side iframe wrapper: pins the preview origin, posts drafts and highlights, validates inbound messages
 - `useCanopyPreview` — site-side hook: draft `data`, `highlightEnabled`, typed `fieldProps()`, `reportError()`
 - `usePreviewData` / `usePreviewHighlight` / `usePreviewFocusEmitter` — site-side primitives it wraps
+- `preview-error-boundary.tsx`'s `PreviewErrorBoundary`, `preview-body.tsx`'s `PreviewBody` / `usePreviewBody` — site-side handling of drafts that throw or do not parse
 - `isTrustedEditorMessage` / `resolveMessageOrigin` — origin resolution and the inbound trust check
 
 All site-side hooks accept an optional `{ editorOrigin }`. The trust model is in
@@ -844,14 +845,28 @@ parse-versus-create-versus-cast conventions.
 [AGENTS.md](packages/canopycms/src/validation/AGENTS.md)
 
 - `field-traversal.ts` — schema-aware traversal of nested data: `traverseFields`, `findFieldsByType`, `collectReferenceIds`, the `onContainer` hook
+- `entry-size.ts` — `entrySizeProblem`: the most values and depth a save accepts
 - `entry-validator.ts` — `validateEntryData` (`{ required }` option), `findUnknownKeys` and `normalizeReferenceValues`, shared by the editor and the write boundary
 - `reference-validator.ts` — reference field validation: ID format, existence, collection and entry-type constraints
 - `entry-type-reference-validator.ts` — `validateReferenceEntryTypes`, checks a reference's `entryTypes` against the resolved schema
 - `entry-link-validator.ts` — `validateEntryLinks`, warns on broken `entry:ID` links at save time
 - `markdown-safety.ts` — `findMarkdownSafetyIssues`/`splitByStored`: refuse markdown/MDX that runs code
 - `mdx-allowlist.ts` — `resolveMdxAllowlist` for `mdxAllow`; dependency-free
+- `mdx-element-rules.ts` — `elementProblems`, what no element may carry, authored or plugin-made
+- `mdx-node-policy.ts` — `nodeIssues`, MDX syntax and allowlist checks save and `mdx/` share
+- `mdx-values.ts` — `programLiteral` and URL schemes, read without running code
+- `mdx-limits.ts` — `assertReadable` before parsing, and size and depth limits after
+- `mdx-syntax.ts` — `boundedMdxjs`, the MDX syntax save and `mdx/` parse with
 - `deletion-checker.ts` — `findReferencingEntries`, the entries a delete would orphan
 - `block-structural-keys.ts` — which keys of a block item are structure rather than content
+
+## MDX Module
+
+**Location**: `packages/canopycms/src/mdx/`
+
+- `render-mdx.tsx` — `renderMdx`, `renderMdxAsync`, `requireMdx`
+- `apply-policy.ts` — `refuseInMarkdown` before site plugins, `prepareHtml` after
+- `tree.ts` — `TreeNode`, placeholder nodes
 
 ## Merge Module
 
@@ -891,16 +906,19 @@ in `server.ts` and `client.ts`. See
 - `error.ts` — `getErrorMessage`, `isNodeError`, `isNotFoundError`, `isFileExistsError`, plus `sanitizeErrorMessage` and `redactCredentials`
 - `debug.ts` — `createDebugLogger`
 - `request-timing.ts` — per-request latency under `CANOPYCMS_DEBUG=true`: `runWithRequestTiming`, `timeRequestPhase`, one `[CanopyCMS:timing]` line
-- `logger.ts` — process-scoped logger shared by the worker and the Lambda
+- `logger.ts` — process-scoped logger for worker and Lambda
 - `format.ts` — content format helpers: `getFormatExtension`, `isDataOnlyFormat`
 - `atomic-write.ts` — atomic writes via temp file plus rename, for NFS and EFS
 - `content-serialize.ts` — `serializeYaml` / `serializeFrontmatter`, source-preserving writes; `serializeEntry` dispatches by format
 - `calendar-day.ts` — `date` values
+- `markdown-parse.ts` — `readMarkdownBody`, `parseMarkdownBody`, `UNREAD`: md/mdx body parser
 - `markdown-body-splice.ts` — `preserveMarkdownSource`, its body half
 - `markdown-restyle.ts` — `restyleMarkdown`: edited blocks to Prettier's markers, in place
 - `yaml-source-splice.ts` — `spliceSource`, its YAML half
 - `json-source-splice.ts` — `serializeJson`, the JSON half
-- `body-field.ts` — `findBodyFieldName`, `isBody` validation, `linkOnlyReferenceData`
+- `yaml-parse.ts` — `parseYaml`, `parseYamlDocument`, `printYaml`, `stringifyYaml`: `yaml` in linear time
+- `frontmatter.ts` — `parseFrontmatter`, gray-matter's split in linear time
+- `body-field.ts` — `findBodyFieldName`, `isBody` validation (`findReservedBodyFieldName`), `linkOnlyReferenceData`
 - `title-field.ts` — `isTitle` flag utilities: `resolveEntryTitle`, `titleFieldPath` / `withTitleAtPath`, `findInvalidTitleFields`, `findTitleFieldsInLists`
 - `entry-url.ts` — `computeEntryUrl` (collection plus slug to URL) and `isIndexSlug`
 - `typed-filename.ts` — `parseTypedFilename`, the `{type}.{slug}.{id}.{ext}` grammar
@@ -909,14 +927,17 @@ in `server.ts` and `client.ts`. See
 - `git-client.ts` — `createGit`, `createGitIn`, `gitChildEnv`, `gitNetworkChildEnv`, `isGitKilled`
 - `base-branch.ts` — `baseBranchOf`, resolved base branch; prod throws `BaseBranchUnresolvedError`
 - `fs.ts` — `filePathExists`
+- `contained-file.ts` — `readContainedFile`, `openRegularFile`, `isUnlinkedWithin`, `assertUnlinkedState`
+- `sibling-file.ts` — `readEntrySibling`, `readRegularFile`, `SiblingFileError`
 - `sanitize-href.ts` — `sanitizeHref` for content, `isHttpUrlOrSameOriginPath` for config, `neutralizeImplicitOffOrigin`
+- `editor-path.ts` — `isEditorPath`
 - `request-lists.ts` — `stringListSchema`, `MAX_REQUEST_LIST_ITEMS`
 - `url-prefix.ts` — `joinUrlPrefix`, the single render-time prefix join, plus `isAbsoluteUrl`, `stripTrailingSlashes`, `withTrailingSlash`, `matchTrailingSlash` and `readTrailingSlashEnv` (`CANOPY_TRAILING_SLASH` at build time)
 - `async-mutex.ts` — `withLock` / `withLocks`, the FIFO per-key in-process mutex
 - `occ-json-write.ts` — `writeOccJsonFile`, `withOccRetry`, `withOccFileLock`, the OCC JSON write layer
-- `provisioning-lock.ts` — `acquireProvisioningLock` (patient), `tryAcquireProvisioningLock` (zero-retry), `acquireProvisioningLockWithin` (bounded wait); `branchProvisioningLockName`; `guardOnCompromised`
+- `provisioning-lock.ts` — `acquireProvisioningLock` (patient), `tryAcquireProvisioningLock` (zero-retry), `acquireProvisioningLockWithin` (bounded wait); `branchProvisioningLockName`; `guardOnCompromised`; `lockMarker`
 - `provision-log.ts` — `ProvisionLog`: per-step start/done timing lines for one workspace provisioning, never behind `CANOPYCMS_DEBUG`
-- `content-write-lock.ts` — `withContentWriteLock`, cross-host exclusion between working-tree mutations and the worker's rebase loop; `ContentWriteLockBusyError.outcome`; `assertContentWriteLockHeld`
+- `content-write-lock.ts` — tree writes versus worker rebase: `withContentWriteLock`, `tryAcquireContentWriteLock`, `ContentWriteLease`, `heldContentWriteLease`, `ContentWriteLockBusyError.outcome`
 
 The lock layers, the OCC guarantee boundary and the per-call resolve cache are in
 [docs/concurrency.md](docs/concurrency.md). The one-prefix-join rule is in
@@ -991,7 +1012,7 @@ Adopter touchpoints, kept minimal:
 1. `canopycms.config.ts` — configuration and content root
 2. `app/api/canopycms/[...canopycms]/route.ts` — the catch-all API handler
 3. `app/edit/page.tsx` — the editor component embedding
-4. `app/lib/canopy.ts` — context setup: `getCanopy`, phase-selecting `readByUrlPath` / `read`, `contentStaticParams`, `getHandler`
+4. `app/lib/canopy.ts` — the site's `createNextCanopy` functions
 5. `app/schemas.ts` — entry schema definitions
 6. `app/ai/config.ts` and `app/ai/[...path]/route.ts` — AI content config and endpoint
 7. `middleware.ts` — a copy of the scaffold's passthrough; `clerkMiddleware` is a commented opt-in

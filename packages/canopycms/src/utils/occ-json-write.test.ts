@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import nodeFs from 'node:fs'
 import fs from 'fs/promises'
 import path from 'path'
 import os from 'os'
@@ -191,6 +192,32 @@ describe('occ-json-write', () => {
   })
 
   describe('withOccFileLock', () => {
+    it('waits, rather than failing, when another acquirer swaps in its marker', async () => {
+      const marker = `${filePath}.lock`
+      const consoleSpy = mockConsole()
+      const utimes = nodeFs.utimes
+      const spy = vi.spyOn(nodeFs, 'utimes').mockImplementationOnce(((
+        file: string,
+        atime: number,
+        mtime: number,
+        done: (err: Error | null) => void,
+      ) => {
+        utimes(file, atime, mtime, () => {
+          nodeFs.rmdirSync(file)
+          nodeFs.mkdirSync(file)
+          setTimeout(() => nodeFs.rmdirSync(marker), 100)
+          done(null)
+        })
+      }) as typeof nodeFs.utimes)
+      try {
+        await expect(withOccFileLock(filePath, async () => 'ran')).resolves.toBe('ran')
+        expect(consoleSpy.all().warn).toEqual([])
+      } finally {
+        spy.mockRestore()
+        consoleSpy.restore()
+      }
+    })
+
     it("creates the lock's own directory but never a missing ancestor", async () => {
       const goneRoot = path.join(tmpDir, 'deleted-branch')
       await expect(

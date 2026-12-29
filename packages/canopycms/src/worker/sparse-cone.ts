@@ -5,7 +5,10 @@ import type { SimpleGit } from 'simple-git'
 
 import { readRecordedSparseCone, sameCone } from '../branch-sparse'
 import { invalidateBranchContentCaches } from '../content-index-generation'
-import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
+import {
+  tryAcquireContentWriteLock,
+  type ContentWriteLockRelease,
+} from '../utils/content-write-lock'
 import { getErrorMessage, isNodeError } from '../utils/error'
 import { isRebaseInProgress } from '../utils/git'
 import { workerLog, workerLogWarn } from './log'
@@ -109,7 +112,7 @@ async function reapplyOne(
   const hold = await holdProvisionedWorkspace(contentBranchesPath, dirName)
   if (hold.kind !== 'held') return 'skipped'
   try {
-    let releaseContent: () => Promise<void>
+    let releaseContent: ContentWriteLockRelease
     let contentLost = false
     try {
       releaseContent = await tryAcquireContentWriteLock(branchPath, () => {
@@ -128,7 +131,7 @@ async function reapplyOne(
       // wider cone checks the file out again. Modified, untracked and staged changes all survive.
       const deleted = (await git.raw(['ls-files', '--deleted', '-z'])).split('\0').filter(Boolean)
       if (deleted.length > 0) return deleted.length
-      if (hold.isCompromised() || contentLost) return 'skipped'
+      if (hold.isCompromised() || contentLost || !(await releaseContent.isHeld())) return 'skipped'
       try {
         await git.raw(
           target

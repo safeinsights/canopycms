@@ -23,7 +23,7 @@ import { parseSlug } from '../paths'
 import { filePathExists } from '../utils/fs'
 import { loadCollectionMetaFiles } from '../schema'
 import { getErrorMessage } from '../utils/error'
-import { ContentWriteLockBusyError } from '../utils/content-write-lock'
+import { ContentWriteLockBusyError, type ContentWriteLease } from '../utils/content-write-lock'
 import { OccWriteConflictError } from '../utils/occ-json-write'
 import { withBranchSchemaLock } from '../schema/schema-store'
 import { BranchMetadataFileManager } from '../branch-metadata'
@@ -298,8 +298,9 @@ export async function migrate(options: MigrateOptions): Promise<{ opCount: numbe
   // invalidation.
   const isBranchClone = Boolean(await BranchMetadataFileManager.loadOnly(projectDir))
 
-  const applyOps = async (): Promise<void> => {
+  const applyOps = async (lease?: ContentWriteLease): Promise<void> => {
     for (const op of ops) {
+      await lease?.assertHeld()
       if (op.kind === 'rename') {
         await fs.rename(op.from, op.to)
       } else {

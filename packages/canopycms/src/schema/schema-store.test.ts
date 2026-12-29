@@ -470,7 +470,7 @@ describe('SchemaOps', () => {
       // containment check inside the lock ever runs. It's left empty (the
       // lock itself is released) rather than containing anything traversal-derived.
       expect((await fs.readdir(tempDir)).sort()).toEqual(['.canopy-meta', 'content'])
-      expect(await fs.readdir(path.join(tempDir, '.canopy-meta'))).toEqual([])
+      expect(await fs.readdir(path.join(tempDir, '.canopy-meta'))).toEqual(['content-write.leases'])
       expect(await fs.readdir(contentRoot)).toEqual([])
     })
   })

@@ -1,57 +1,25 @@
-import { createNextCanopyContext, type GenerateContentStaticParamsOptions } from 'canopycms-next'
+import { createNextCanopy } from 'canopycms-next'
 {{AUTH_IMPORTS}}
 import config from '{{CONFIG_IMPORT}}'
 import { entrySchemaRegistry } from '../schemas'
 
 {{AUTH_PLUGIN_SETUP}}
-const canopyContextPromise = createNextCanopyContext({
+// The site's CanopyCMS functions. Pages read with `readByUrlPath` / `read` / `listEntries`, which use
+// the working tree at build time and the branch-aware, access-checked context at request time. Add
+// `contentSitemap`, `entryToMetadata`, `createPreviewPage` or `onBranch` here when you need them.
+//
+// `getCanopyForBuild` is an advanced escape hatch: it bypasses all access checks (synthetic admin)
+// and throws if used at request time on a production server.
+export const {
+  getCanopy,
+  getCanopyForBuild,
+  readByUrlPath,
+  read,
+  listEntries,
+  contentStaticParams,
+  routeHandlers,
+} = createNextCanopy({
   config: config.server,
   authPlugin,
   entrySchemaRegistry,
 })
-
-// Export for server component pages
-export const getCanopy = async () => {
-  const context = await canopyContextPromise
-  return context.getCanopy()
-}
-
-// Phase-selecting reads: filesystem-direct at build time, branch-aware (ACL-enforced) at request time.
-// Recommended for resolving a page by URL/path in a [...slug] / [slug] route — correct in both phases.
-export const readByUrlPath = async <T = unknown>(
-  urlPath: string,
-  options?: { branch?: string; resolveReferences?: boolean },
-) => {
-  const context = await canopyContextPromise
-  return context.readByUrlPath<T>(urlPath, options)
-}
-
-export const read = async <T = unknown>(input: {
-  entryPath: string
-  slug?: string
-  branch?: string
-  resolveReferences?: boolean
-}) => {
-  const context = await canopyContextPromise
-  return context.read<T>(input)
-}
-
-// Enumeration-only static params (no admin context exposed). Use in generateStaticParams:
-//   export const generateStaticParams = () => contentStaticParams({ rootPath: 'content/posts', shape: 'single' })
-export const contentStaticParams = async (options?: GenerateContentStaticParamsOptions) => {
-  const context = await canopyContextPromise
-  return context.generateContentStaticParams(options)
-}
-
-// Advanced escape hatch: the build context bypasses all ACLs (synthetic admin) and throws if used at
-// request time on a production server. Prefer readByUrlPath/read/contentStaticParams above.
-export const getCanopyForBuild = async () => {
-  const context = await canopyContextPromise
-  return context.getCanopyForBuild()
-}
-
-// Export for API routes
-export const getHandler = async () => {
-  const context = await canopyContextPromise
-  return context.handler
-}

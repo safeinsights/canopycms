@@ -51,6 +51,7 @@ is the map of maps.
 | ----------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `api/`            | API handlers, incl. `guards.ts`'s declarative guard system                                            | [api/AGENTS.md](packages/canopycms/src/api/AGENTS.md)                       |
 | `assets/`         | Asset store v2, finalize pipeline, on-demand transform engine                                         | [assets/AGENTS.md](packages/canopycms/src/assets/AGENTS.md)                 |
+| `auth/`           | Auth plugin contract, auth cache, `editorAuthMode`                                                    | —                                                                           |
 | `authorization/`  | Branch + path access control, groups, protected-base-branch policy                                    | [authorization/AGENTS.md](packages/canopycms/src/authorization/AGENTS.md)   |
 | `ai/`             | AI-ready content generation, transforms, route handler                                                | [ai/AGENTS.md](packages/canopycms/src/ai/AGENTS.md)                         |
 | `build/`          | Static build output, pruning what prior runs produced, collecting a build's asset URLs                | [build/AGENTS.md](packages/canopycms/src/build/AGENTS.md)                   |
@@ -58,6 +59,7 @@ is the map of maps.
 | `config/`         | Configuration types, schemas, validation                                                              | —                                                                           |
 | `editor/`         | React editor UI: components, hooks, fields, block editor, preview bridge                              | [editor/AGENTS.md](packages/canopycms/src/editor/AGENTS.md)                 |
 | `http/`           | Request handler and router: the composition root behind the catch-all route, mounting `api/routes.ts` | —                                                                           |
+| `mdx/`            | `canopycms/mdx`: MDX to React without running it, under the save check's policy                       | —                                                                           |
 | `merge/`          | Pure field-level three-way merge of an entry, and the value equality the drawer shares                | [merge/AGENTS.md](packages/canopycms/src/merge/AGENTS.md)                   |
 | `operating-mode/` | prod/dev strategies; single resolution points for mode + deployment name                              | [operating-mode/AGENTS.md](packages/canopycms/src/operating-mode/AGENTS.md) |
 | `paths/`          | Path utilities with branded types (LogicalPath, PhysicalPath)                                         | see below                                                                   |

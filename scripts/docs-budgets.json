@@ -64,12 +64,12 @@
     "AGENTS.md": {
       "historyMarkers": 0,
       "maxSectionWords": 333,
-      "words": 1283
+      "words": 1314
     },
     "ARCHITECTURE.md": {
       "historyMarkers": 0,
       "maxSectionWords": 2901,
-      "words": 24975
+      "words": 25110
     },
     "CHANGELOG.md": {
       "historyMarkers": null,
@@ -78,22 +78,22 @@
     "CODEBASE_GUIDE.md": {
       "historyMarkers": 0,
       "maxSectionWords": 854,
-      "words": 4610
+      "words": 4710
     },
     "DEVELOPING.md": {
       "historyMarkers": 0,
       "maxSectionWords": 5597,
-      "words": 13498
+      "words": 13544
     },
     "README.md": {
-      "historyMarkers": 0,
-      "maxSectionWords": 4969,
-      "words": 17509
+      "historyMarkers": 1,
+      "maxSectionWords": 5100,
+      "words": 18391
     },
     "docs/concurrency.md": {
       "historyMarkers": 0,
       "maxSectionWords": 1505,
-      "words": 6041
+      "words": 6322
     },
     "docs/deploying-to-aws.md": {
       "historyMarkers": 0,
@@ -143,7 +143,7 @@
     "packages/canopycms/src/editor/AGENTS.md": {
       "historyMarkers": 0,
       "maxSectionWords": 88,
-      "words": 467
+      "words": 482
     },
     "packages/canopycms/src/editor/hooks/README.md": {
       "historyMarkers": 0,
@@ -177,8 +177,8 @@
     },
     "packages/canopycms/src/validation/AGENTS.md": {
       "historyMarkers": 0,
-      "maxSectionWords": 392,
-      "words": 429
+      "maxSectionWords": 422,
+      "words": 458
     },
     "packages/canopycms/src/worker/AGENTS.md": {
       "historyMarkers": 0,

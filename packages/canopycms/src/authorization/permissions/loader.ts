@@ -9,7 +9,7 @@ import type { PermissionsFile } from './schema'
 import { PermissionsFileSchema } from './schema'
 import type { OperatingMode } from '../../operating-mode'
 import { operatingStrategy } from '../../operating-mode'
-import { mutateSettingsJsonFile } from '../settings-file-store'
+import { mutateSettingsJsonFile, settingsReadError } from '../settings-file-store'
 import type { OccWriteResult } from '../../utils/occ-json-write'
 import { canopyLogWarn } from '../../utils/logger'
 import { permissionRuleProblem, quoteRulePath } from '../validation'
@@ -35,10 +35,7 @@ export async function loadPermissionsFile(
       return null
     }
 
-    console.error('CanopyCMS: Failed to parse permissions file', error)
-    throw new Error(
-      `Invalid permissions file: ${error instanceof Error ? error.message : 'unknown error'}`,
-    )
+    throw settingsReadError('The permissions file', error)
   }
 }
 
