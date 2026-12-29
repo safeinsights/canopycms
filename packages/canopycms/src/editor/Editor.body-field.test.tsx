@@ -78,7 +78,8 @@ const okJson = (data: unknown) =>
 const stored = {
   format: 'mdx',
   data: { title: 'Hello' },
-  body: 'Loaded body',
+  // As a read returns it: the file's blank line before the body and newline after it.
+  body: '\nLoaded body\n',
   bodyFieldName: 'content',
 }
 let saves: Array<Record<string, unknown>> = []
@@ -214,7 +215,7 @@ describe('Editor: a body field not named body', () => {
   it('opens holding the stored body, and saves an edit as the body', async () => {
     renderEditor()
     const input = await bodyInput()
-    await waitFor(() => expect(input.value).toBe('Loaded body'))
+    await waitFor(() => expect(input.value).toBe('\nLoaded body\n'))
 
     fireEvent.change(input, { target: { value: 'Edited body' } })
     await save()
@@ -246,27 +247,62 @@ describe('Editor: a body field not named body', () => {
   })
 
   it('sends the body of a draft made while the field had another name', async () => {
-    restoreDraft({ title: 'Drafted', prose: 'Loaded body\n' })
+    restoreDraft({ title: 'Drafted', prose: 'Loaded body' })
     renderEditor()
     await screen.findByDisplayValue('Drafted')
     await save()
     await waitFor(() => expect(saves).toHaveLength(1))
-    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Loaded body\n' })
+    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Loaded body' })
     expect(saves[0].data).not.toHaveProperty('prose')
   })
 
-  it('keeps a frontmatter key put back beside the body the field shows', async () => {
-    restoreDraft({ title: 'Drafted', content: 'Loaded body', body: 'Stray' })
+  it.each([
+    ['the stored body', 'Loaded body'],
+    ['an edited body', 'Undone and edited'],
+  ])('keeps a frontmatter key put back beside %s', async (_, content) => {
+    restoreDraft({ title: 'Drafted', content, body: 'Stray' })
     renderEditor()
     await screen.findByDisplayValue('Drafted')
     await save()
     await waitFor(() => expect(saves).toHaveLength(1))
-    expect(saves[0]).toMatchObject({ data: { body: 'Stray' }, body: 'Loaded body' })
+    expect(saves[0]).toMatchObject({ data: { body: 'Stray' }, body: content })
+  })
+
+  it('sends a body edited under body in a draft without the body field', async () => {
+    restoreDraft({ title: 'Drafted', body: 'Edited there' })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Edited there' })
+  })
+
+  // A key the schema or the file has is data, whatever text it holds.
+  it.each([
+    ['the schema has', {}, { title: 'Loaded body' }],
+    ['the file has', { note: 'Loaded body' }, { title: 'Drafted', note: 'Loaded body' }],
+  ])('saves a body edited beside a key %s that holds the same text', async (_, inFile, data) => {
+    stubApi({ ...stored, data: inFile })
+    restoreDraft({ ...data, content: 'Edited body' })
+    renderEditor()
+    await screen.findByDisplayValue(data.title)
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ data, body: 'Edited body' })
+  })
+
+  it('keeps an unknown key holding the same text as the body the field shows', async () => {
+    restoreDraft({ title: 'Drafted', content: 'Loaded body', note: 'Loaded body' })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ data: { note: 'Loaded body' }, body: 'Loaded body' })
   })
 
   it('saves what was typed where there was no body to show', async () => {
-    stubApi({ ...stored, body: '' })
-    restoreDraft({ title: 'Drafted', content: 'Typed', body: '' })
+    stubApi({ ...stored, body: '\n' })
+    restoreDraft({ title: 'Drafted', content: 'Typed', body: '\n' })
     renderEditor()
     await screen.findByDisplayValue('Drafted')
     await save()
@@ -304,7 +340,7 @@ describe('Editor: a body field not named body', () => {
     stubApi({ ...stored, data: { title: 'Hello', body: 'Stray' } })
     renderEditor()
     const input = await bodyInput()
-    await waitFor(() => expect(input.value).toBe('Loaded body'))
+    await waitFor(() => expect(input.value).toBe('\nLoaded body\n'))
     fireEvent.change(input, { target: { value: 'Edited body' } })
     await save()
     await waitFor(() => expect(saves).toHaveLength(1))

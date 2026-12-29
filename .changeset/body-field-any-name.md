@@ -16,6 +16,6 @@ preview got the body as `body`, and a save dropped what was typed there without 
 content write whose `data` holds the body field with another value than `body` is now refused with
 a 422 instead of dropping it.
 
-**To adopt.** Nothing. A draft typed into the empty field before the upgrade is refused on save,
-since it would replace a body its author never saw: copy the text, choose "Refresh from server",
-and make the change again.
+**To adopt.** Nothing. A draft typed into the empty field before the upgrade is refused on save
+when the entry already has a body, since it would replace one its author never saw: copy the text,
+choose "Refresh from server", and make the change again.

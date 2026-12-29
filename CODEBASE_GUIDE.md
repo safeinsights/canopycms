@@ -487,7 +487,7 @@ Every key, its default and its adopter-facing meaning are in
 
 **Location**: `packages/canopycms/src/schema/`
 
-- `meta-loader.ts` — loads `.collection.json` files, extracts ContentIds from directory names, rejects a `body` field name
+- `meta-loader.ts` — loads `.collection.json` files, extracts ContentIds from directory names
 - `resolver.ts` — `resolveSchema`, the high-level resolution API (`unknownSchema` option)
 - `registry-fingerprint.ts` — `registryFingerprint`, a registry's content digest
 - `schema-unavailable-error.ts` — `SchemaUnavailableError`, thrown for an `unavailable` entry type
