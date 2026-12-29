@@ -210,8 +210,8 @@ export const {
 } = createNextCanopy({
   config: config.server,
   authPlugin:
-    process.env.CANOPY_AUTH_MODE === 'clerk'
-      ? createClerkAuthPlugin({ useOrganizationsAsGroups: true })
+    config.server.mode === 'prod' || process.env.CANOPY_AUTH_MODE === 'clerk'
+      ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
       : createDevAuthPlugin(),
   entrySchemaRegistry,
 })

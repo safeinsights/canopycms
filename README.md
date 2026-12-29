@@ -305,6 +305,8 @@ Pass the registry to `createNextCanopy` in `app/lib/canopy.ts`. `npx canopycms i
 
 ```typescript
 import { createNextCanopy } from 'canopycms-next'
+import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
+import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import { entrySchemaRegistry } from '../schemas'
 import config from '../../canopycms.config'
 
@@ -319,17 +321,19 @@ export const {
 } = createNextCanopy({
   config: config.server,
   authPlugin:
-    process.env.CANOPY_AUTH_MODE === 'clerk'
-      ? createClerkAuthPlugin({ useOrganizationsAsGroups: true })
+    config.server.mode === 'prod' || process.env.CANOPY_AUTH_MODE === 'clerk'
+      ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
       : createDevAuthPlugin(),
   entrySchemaRegistry, // enables .collection.json support
 })
 
 // app/api/canopycms/[...canopycms]/route.ts
+import { routeHandlers } from '../../../lib/canopy'
+
 export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers
 ```
 
-The result also has `buildContentTree`, `onBranch` ([one loader for a page and its preview](#live-preview)), `contentSitemap`, `entryToMetadata` and `createPreviewPage`. `createNextCanopyContext` returns the same functions unbound, as a promise of the context.
+The result also has `buildContentTree`, `onBranch` ([one loader for a page and its preview](#live-preview)), `contentSitemap`, `entryToMetadata` and `createPreviewPage`. `createNextCanopyContext` is the lower-level, async form.
 
 For a production deployment needing networkless JWT verification (AWS Lambda with no internet), replace the auth setup with `CachingAuthPlugin` and `createClerkJwtVerifier` — see [ARCHITECTURE.md](ARCHITECTURE.md#deployment-architecture).
 

@@ -105,13 +105,13 @@ Core declares the seam — `CanopyContextOptions` in `packages/canopycms/src/con
 `createCanopyContext()` returns a `getContext()` called per request: it refreshes the active branch, resolves the user (short-circuiting to `STATIC_DEPLOY_USER` for a static deployment or a build), and builds the content reader. `createNextCanopyContext()` wraps it, adding React `cache()` for per-request memoization plus the catch-all handler:
 
 ```typescript
+// app/lib/canopy.ts
+export const { read } = createNextCanopy({ config: config.server, authPlugin, entrySchemaRegistry })
 // app/posts/[slug]/page.tsx
-const { getCanopy } = await createNextCanopyContext({ config, authPlugin, entrySchemaRegistry })
-const canopy = await getCanopy()
-const { data } = await canopy.read({ entryPath: 'content/posts', slug: params.slug })
+const { data } = await read({ entryPath: 'content/posts', slug: params.slug })
 ```
 
-`createNextCanopy()` (`next-canopy.ts`) is the form adopters export: the same functions, each awaiting the context itself, so a new helper added there needs no wrapper in any site.
+`createNextCanopy()` (`next-canopy.ts`) is the form [adopters export](README.md#connecting-the-schema-registry): each function awaits the context itself, so a helper added there needs no wrapper in any site. A new read on `CanopyBuildContext` also goes into `BranchReads`/`bindReadsToBranch` and behind `guardBuildContext`.
 
 ### Static Deployment Detection
 
@@ -137,21 +137,21 @@ if (isDeployedStatic(services.config) || isBuildMode()) {
 
 Prefer the framework helper over a hand-rolled `generateStaticParams`. `generateContentStaticParams(opts)` is a bound method on the `createNextCanopyContext()` result: it closes over the guarded build context, so page modules enumerate routable content without importing the admin `getCanopyForBuild`. Adopters call it as `contentStaticParams` from `lib/canopy` — [README.md](README.md#static-export-with-generatestaticparams) has the adopter recipe and the option list.
 
-Under the hood the bound method calls the framework-agnostic `collectStaticParams(buildCtx, opts)` (`canopycms-next`), which maps the neutral `StaticPathEntry[]` descriptors returned by core `collectStaticPaths(ctx, opts)` (`canopycms/server`). Reach for those free helpers only when building a non-Next adapter or a sitemap.
+Under the hood the bound method calls the framework-agnostic `collectStaticParams(buildCtx, opts)` (`canopycms-next`), which maps the neutral `StaticPathEntry[]` descriptors returned by core `collectStaticPaths(ctx, opts)` (`canopycms/server`). Reach for those free helpers only when building a non-Next adapter.
 
 `apps/example1/app/posts/[slug]/page.tsx` (single-segment) and `apps/example1/app/docs/[[...slug]]/page.tsx` (nested catch-all with `basePath`) are the worked examples.
 
 ### Build-Time Single-Entry Reads
 
-There are three ways to read a single entry, and the wrong one at build time returns `null` silently — the "builds fine, dev blank" trap:
+There are three ways to read a single entry:
 
-| Source                                         | Phase                | ACLs / branch                              | Use for                     |
-| ---------------------------------------------- | -------------------- | ------------------------------------------ | --------------------------- |
-| `createNextCanopyContext().read/readByUrlPath` | Either, auto-selects | Build context at build, runtime at request | Recommended page surface    |
-| `getCanopy().read/readByUrlPath`               | Request only         | Branch-aware, enforces ACLs                | Server-component rendering  |
-| `getCanopyForBuild().read/readByUrlPath`       | Build only           | Synthetic admin, no ACLs                   | Escape hatch: build scripts |
+| Source                                   | Phase                | ACLs / branch                              | Use for                     |
+| ---------------------------------------- | -------------------- | ------------------------------------------ | --------------------------- |
+| `createNextCanopy().read/readByUrlPath`  | Either, auto-selects | Build context at build, runtime at request | Recommended page surface    |
+| `getCanopy().read/readByUrlPath`         | Request or build     | Branch-aware ACLs; none at build           | Server-component rendering  |
+| `getCanopyForBuild().read/readByUrlPath` | Build, dev, static   | Synthetic admin, no ACLs                   | Escape hatch: build scripts |
 
-**Never call the runtime `getCanopy().readByUrlPath()` at build time** — with no request context it returns `null` and the generated pages come up blank. The phase-selecting `read`/`readByUrlPath` plus the bound `contentStaticParams` are correct in both phases by construction, which is why page code should not hand-pick the admin context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context, which has the same not-build signature as the request-time footgun.
+Outside a build (`isBuildMode()`), `getCanopy()` needs a request, because the adapter calls `headers()`. Page code uses the phase-selecting reads and `contentStaticParams` rather than picking a context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context, which has the same not-build signature as the request-time footgun.
 
 ### Branch Identity
 
@@ -579,8 +579,6 @@ workspace = await createTestWorkspace(
 const services = await createCanopyServices(config)
 const reader = createContentReader({ services, basePathOverride: root })
 ```
-
-In a Next app, call `createNextCanopy()` once in `app/lib/canopy.ts` and export what it returns — [README.md](README.md#connecting-the-schema-registry) has the adopter-facing file.
 
 ### Creating Mock Services for Tests
 
