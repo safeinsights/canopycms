@@ -50,6 +50,19 @@ describe('extractSeoFields', () => {
     )
   })
 
+  it('falls back to a URL or an image value when the entry has no og:image', () => {
+    const own = { ogImage: '/own.jpg' }
+    const hero = { src: '/hero.jpg', alt: 'Hero' }
+    expect(extractSeoFields(own, { fallbackOgImage: '/site.jpg' }).ogImage).toBe('/own.jpg')
+    expect(extractSeoFields({ ogImage: ' ' }, { fallbackOgImage: '/site.jpg' }).ogImage).toBe(
+      '/site.jpg',
+    )
+    expect(extractSeoFields({ ogImage: { src: '' } }, { fallbackOgImage: hero }).ogImage).toBe(
+      '/hero.jpg',
+    )
+    expect(extractSeoFields({}, { fallbackOgImage: { src: '' } }).ogImage).toBeUndefined()
+  })
+
   it('supports a nested group and per-field name overrides', () => {
     expect(extractSeoFields({ seo: { metaTitle: 'Nested' } }, { group: 'seo' }).title).toBe(
       'Nested',

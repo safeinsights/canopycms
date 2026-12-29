@@ -74,6 +74,11 @@ export interface ExtractSeoFieldsOptions {
   fallbackTitle?: string
   /** Used when the entry has no meta description. */
   fallbackDescription?: string
+  /**
+   * Used when the entry has no og:image: a URL, or an `image` field's value (typically the entry's
+   * hero image, then the site's default).
+   */
+  fallbackOgImage?: string | { src: string }
 }
 
 /** Just the parts of `ExtractSeoFieldsOptions` that locate the fields, with no fallbacks. */
@@ -144,7 +149,7 @@ export function extractSeoFields(
   return {
     title: asText(source?.[names.title]) ?? asText(opts.fallbackTitle),
     description: asText(source?.[names.description]) ?? asText(opts.fallbackDescription),
-    ogImage: asImageUrl(source?.[names.ogImage]),
+    ogImage: asImageUrl(source?.[names.ogImage]) ?? asImageUrl(opts.fallbackOgImage),
     ogType: asOgType(source?.[names.ogType]),
     canonical: asText(source?.[names.canonical]),
     noindex: asFlag(source?.[names.noindex]),
