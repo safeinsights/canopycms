@@ -1523,12 +1523,12 @@ async function rebaseOneBranch(
         //   `M ` index=M, wd=' '  -- the interrupted replay's own cleanly
         //                            merged files, already STAGED: committed
         //                            history that survives the abort untouched.
-        //   ` M` index=' ', wd=M  -- an unstaged working-tree modification: an
-        //                            editor's save landing while the worker was
-        //                            down. The abort discards exactly these.
+        //   ` M` index=' ', wd=M  -- an unstaged working-tree modification,
+        //                            made while the worker was down. The abort
+        //                            discards exactly these.
         //   `??`                  -- untracked; the abort leaves them.
         //
-        // KNOWN GAP: a save onto one of the rebase's own conflicted paths (the
+        // KNOWN GAP: a change to one of the rebase's own conflicted paths (the
         // "saved over conflict-marker content" case) is excluded below, because
         // the file reads `UU` whether or not an editor touched it and status
         // alone cannot tell the two apart. Those discards go unlogged.

@@ -41,7 +41,7 @@ export function parseYaml(text: string): unknown {
 }
 
 /**
- * `doc.toString()`, with any string that has a whitespace-only line written as a literal block
+ * `doc.toString()`, with any string `yaml` could fold that has a whitespace-only line written as a literal block
  * (`|`). Folding one is what takes quadratic time, and it reads back with a line break too many.
  */
 export function printYaml(doc: Document, options?: ToStringOptions): string {

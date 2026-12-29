@@ -79,10 +79,11 @@ for every file touch, and never on a read path.
 _Staleness is a guess, so keep its two inputs honest:_
 
 - **The waiter's reading.** It judges the marker's mtime, which a path `stat` on EFS serves
-  from the attribute cache (up to 60s), so a live holder's refreshes can look late. Every
-  marker is read by opening it instead (`lockMarker`, `provisioning-lock.ts`), which
-  revalidates. Clocks matter too: a holder writes its own time and a waiter compares its own,
-  so the 15s between a refresh and the shortest patient threshold (30s) is the skew allowed.
+  from the attribute cache (up to 60s), so a live holder's refreshes can look late. An
+  acquirer of any lock here but the worker's own reads it by opening it instead (`lockMarker`,
+  `provisioning-lock.ts`), which revalidates. Clocks matter too: a holder writes its own time and a waiter compares its own,
+  so the skew allowed is the threshold less the refresh interval: 15s for the content-write
+  lock, 5s for `withOccFileLock`.
 - **The holder's refresh.** It is a timer on the holder's own thread, so nothing refreshes a
   lock during synchronous work, however alive the process is. **Never run long synchronous work
   under a lock**: compute first, then lock, re-check the inputs, and write

@@ -93,7 +93,6 @@ export interface LockMarker {
  * fraction, since two processes racing for one stale marker can both write within a millisecond.
  */
 export function lockMarker(markerPath: string, onCompromised: OnLockCompromised): LockMarker {
-  const stat = callbackify(markerStat)
   // In ms: the mtime last written, and one whose write has not succeeded yet, which may have landed.
   // The first follows the `mkdir` that acquires, so an `rmdir` before any is a takeover of a stale
   // marker.
@@ -118,7 +117,14 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
     lostWhileAcquiring: () => (current ?? pending) !== undefined,
     fs: {
       ...nodeFs,
-      stat,
+      // Once this lock has written its marker, any other reads as missing. The library takes a
+      // marker's mtime on trust when it acquires, so one swapped in just then would pass for this
+      // lock's, and its timer would keep that marker fresh for as long as this process lives.
+      stat: callbackify(async (marker: string) => {
+        const stats = await markerStat(marker)
+        if ((current ?? pending) === undefined || wrote(stats)) return stats
+        throw Object.assign(new Error('the lock marker was replaced'), { code: 'ENOENT' })
+      }),
       // Only an attempt to acquire makes one, and a patient acquirer attempts many times.
       mkdir(marker: string, done: nodeFs.NoParamCallback) {
         current = pending = undefined
@@ -137,7 +143,7 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
       },
       rmdir(marker: string, done: nodeFs.NoParamCallback) {
         if (current === undefined && pending === undefined) return nodeFs.rmdir(marker, done)
-        stat(marker, (err, stats) => {
+        callbackify(markerStat)(marker, (err, stats) => {
           if (err) return done(err)
           if (wrote(stats)) return nodeFs.rmdir(marker, done)
           if (current !== undefined) onCompromised(new Error('another process took the lock over'))
@@ -153,9 +159,9 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
 }
 
 /**
- * When an acquirer may take a provisioning marker over. Staleness is read from the marker's mtime,
- * which EFS serves from the NFS attribute cache for up to 60s, so a live holder's 15s refreshes
- * can look 60s late; one threshold above that for every acquirer means none reaps a live hold.
+ * When an acquirer may take a provisioning marker over. Above the 60s for which a path `stat` on EFS
+ * can be out of date, since the freshness checks that only read a marker (branch-health.ts,
+ * branch-workspace.ts) use one; an acquirer reads by {@link markerStat}.
  */
 export const PROVISIONING_LOCK_STALE_MS = 90_000
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import type nodeFs from 'node:fs'
+import nodeFs from 'node:fs'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -89,6 +89,35 @@ describe('provisioning lock', () => {
     expect(await call((done) => io.mkdir(marker, done))).toMatchObject({ code: 'EEXIST' })
     expect(await call((done) => io.rmdir(marker, done))).toBeNull()
     await expect(fs.stat(marker)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('never takes for its own a marker swapped in as it acquires, nor keeps one fresh', async () => {
+    const marker = path.join(branchesRoot, 'm.lock')
+    const theirs = new Date(Date.now() - 5_000)
+    const utimes = nodeFs.utimes
+    // The other acquirer's marker replaces this one's between writing its mtime and reading it.
+    const spy = vi.spyOn(nodeFs, 'utimes').mockImplementationOnce(((
+      file: string,
+      atime: number,
+      mtime: number,
+      done: (err: Error | null) => void,
+    ) => {
+      utimes(file, atime, mtime, () => {
+        nodeFs.rmdirSync(file)
+        nodeFs.mkdirSync(file)
+        nodeFs.utimesSync(file, theirs, theirs)
+        done(null)
+      })
+    }) as typeof nodeFs.utimes)
+    try {
+      await expect(
+        tryAcquireProvisioningLock(branchesRoot, 'm.lock', () => {}),
+      ).rejects.toMatchObject({ code: 'ELOCKED' })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(Object.values(properLockfileLocks()).some((l) => l.lockfilePath === marker)).toBe(false)
+    expect((await fs.stat(marker)).mtimeMs).toBe(theirs.getTime())
   })
 
   it('exiting leaves a marker another process has taken over, and removes its own', async () => {

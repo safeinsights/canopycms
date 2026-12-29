@@ -230,9 +230,10 @@ export class ContentWriteLease {
       else await fs.rm(this.dir, { recursive: true, force: true })
     } finally {
       // Gone, or another's: a process that knows nothing of leases can still take the marker. It is
-      // then left to its refresh timer to let go of, since proper-lockfile releases by path, which
-      // in one process is by now the next holder's record.
-      if (await this.marker.isOurs()) await this.marker()
+      // then left to the refresh timer to let go of, since proper-lockfile releases by path, which
+      // in one process is by now the next holder's record. On an error, releasing at least stops
+      // the timer, so the marker goes stale.
+      if (await this.marker.isOurs().catch(() => true)) await this.marker()
       else this.lost = true
     }
   }
