@@ -24,6 +24,8 @@ import {
   type GenerationReadResult,
 } from './resource-generation'
 import { timeRequestPhase } from './utils/request-timing'
+import { ContentStoreError } from './content-store-error'
+import { isUnlinkedWithin } from './utils/contained-file'
 import { CANOPY_META_DIR } from './utils/git'
 import { canopyLogWarn } from './utils/logger'
 
@@ -125,6 +127,25 @@ interface MemoizedSnapshot {
   identity: string
   entry: BranchSchemaCacheEntry
   bytes: number
+}
+
+/**
+ * Refuses a content root that is a link, or is reached through one. A branch then has no content;
+ * the checkout is the developer's own, so a build says what is wrong instead of publishing nothing.
+ */
+async function assertContentRoot(
+  branchRoot: string,
+  contentRootName: string,
+  options: { fromCheckout: boolean },
+): Promise<void> {
+  if (await isUnlinkedWithin(branchRoot, path.join(branchRoot, contentRootName))) return
+  if (options.fromCheckout) {
+    throw new Error(
+      `The content root ${contentRootName} is a symbolic link, or is reached through one. ` +
+        `CanopyCMS does not follow links in content, so make it a directory.`,
+    )
+  }
+  throw new ContentStoreError(`Content not found: ${contentRootName}`, 'NOT_FOUND')
 }
 
 /**
@@ -272,8 +293,8 @@ export class BranchSchemaCache {
     contentRootName: string,
   ): Promise<ResolvedBranchSchema> {
     const contentRoot = path.join(branchRoot, contentRootName)
-
     const fromCheckout = this.readsCheckout(branchRoot)
+    await assertContentRoot(branchRoot, contentRootName, { fromCheckout })
 
     if (fromCheckout && isBuildMode()) {
       return this.resolveForBuild(branchRoot, entrySchemaRegistry, contentRootName)
@@ -381,6 +402,7 @@ export class BranchSchemaCache {
   ): Promise<ResolvedBranchSchema> {
     const { fromCheckout } = options
     const contentRoot = path.join(branchRoot, contentRootName)
+    await assertContentRoot(branchRoot, contentRootName, options)
 
     // Capture the marker strictly BEFORE resolving, so a bump landing
     // mid-resolve differs from the token persisted below and forces a
@@ -397,7 +419,7 @@ export class BranchSchemaCache {
     // Validate schema has content
     if (!isValidSchema(result.schema)) {
       throw new Error(
-        `No schema found in ${contentRoot}. Create .collection.json files ` +
+        `No schema found in ${contentRootName}. Create .collection.json files ` +
           'with references to field schemas defined in your entry schema registry.',
       )
     }

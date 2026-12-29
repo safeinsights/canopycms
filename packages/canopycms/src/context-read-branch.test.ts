@@ -434,7 +434,7 @@ describe('read / readByUrlPath with a branch option', () => {
     await expect(ctx.readSibling('/posts/hello', 'big.txt')).rejects.toThrow(/larger than/)
 
     await fs.writeFile(entryFile, 'TOPSECRET not json')
-    expect(await failure()).toContain('The entry could not be read')
+    expect(await failure()).toContain('content/posts/hello could not be read')
     expect(await failure()).not.toMatch(/TOPSECRET/)
     expect(logged).toHaveBeenCalled()
 
@@ -450,10 +450,10 @@ describe('read / readByUrlPath with a branch option', () => {
       new Error('clone of https://x-access-token:SECRET@example.com/repo.git failed'),
     )
     await expect(ctx.readSibling('/posts/hello', 'profile.json')).rejects.toThrow(
-      'The entry could not be read',
+      'content/posts/hello could not be read',
     )
     const line = logged.mock.calls.flat().join(' ')
-    expect(line).toContain('readSibling("/posts/hello") failed')
+    expect(line).toContain('could not read "content/posts/hello"')
     expect(line).toContain('example.com/repo.git')
     expect(line).not.toContain('SECRET')
   })

@@ -46,6 +46,7 @@ import { gitChildEnv } from '../git-manager'
 import { ContentIdIndex } from '../content-id-index'
 import { invalidateContentIndexesDurable } from '../content-index-generation'
 import { getDefaultBranchBase, sanitizeBranchName } from '../paths'
+import { isUnlinkedWithin } from '../utils/contained-file'
 import { withOccFileLock } from '../utils/occ-json-write'
 import { branchProvisioningLockName, tryAcquireProvisioningLock } from '../utils/provisioning-lock'
 import {
@@ -362,8 +363,8 @@ const purgeBranchDirHandler = async (
   }
 
   try {
-    return await withOccFileLock(branchJsonPath, async (): Promise<PurgeBranchDirResponse> => {
-      // [M3] Re-verify classification inside the double hold: a concurrent
+    const purge = async (): Promise<PurgeBranchDirResponse> => {
+      // [M3] Re-verify classification under the locks: a concurrent
       // repair-metadata save() could have resurrected branch.json between
       // our pre-lock check and now.
       let recheckMeta: Awaited<ReturnType<typeof BranchMetadataFileManager.loadOnly>> = null
@@ -392,7 +393,10 @@ const purgeBranchDirHandler = async (
       await ctx.services.registry?.invalidate()
 
       return { ok: true, status: 200, data: { trashedAs: trashName } }
-    })
+    }
+    // Through a link, the lock would be another place's. No writer takes it through one either.
+    if (!(await isUnlinkedWithin(dirPath, branchJsonPath))) return await purge()
+    return await withOccFileLock(branchJsonPath, purge)
   } catch (err: unknown) {
     return {
       ok: false,
@@ -464,6 +468,16 @@ const repairBranchDirHandler = async (
     return precheck === 'healthy'
       ? { ok: false, status: 409, error: 'Metadata is healthy' }
       : { ok: false, status: 409, error: 'No metadata file -- use purge for orphans' }
+  }
+
+  // Archiving and rewriting the file would happen wherever the link leads.
+  if (!(await isUnlinkedWithin(dirPath, branchJsonPath))) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This branch's metadata is a symbolic link, which repair can't fix. Remove the link from the branch on GitHub, then purge this directory. The base branch's can't be purged, so an operator deletes it on the server.",
+    }
   }
 
   const checkedOut = await checkedOutBranch(dirPath, params.dirName)
@@ -887,6 +901,10 @@ const repairContentDuplicatesHandler = async (
             for (const droppedPath of dup.droppedPaths) {
               const droppedAbs = path.join(dirPath, droppedPath)
               const archivedName = `.duplicate-content-id.${stamp}.${path.basename(droppedPath)}`
+              // The scan skipped links, but a checkout can replace a directory after it.
+              if (!(await isUnlinkedWithin(dirPath, droppedAbs))) {
+                throw new Error(`${droppedPath} is a symbolic link, or is reached through one`)
+              }
               await fs.rename(droppedAbs, path.join(path.dirname(droppedAbs), archivedName))
               // Repo-relative, not a bare basename: duplicates in several
               // collections all archive to similar-looking names, and

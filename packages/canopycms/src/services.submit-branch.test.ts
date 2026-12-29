@@ -596,7 +596,7 @@ describe('services submitBranch', () => {
         'a.txt',
         ...entries,
       ])
-      const stat = vi.spyOn(fs, 'stat')
+      const stat = vi.spyOn(fs, 'lstat')
 
       await services.submitBranch({ context })
 

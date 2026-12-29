@@ -853,16 +853,20 @@ describe('BranchSchemaCache', () => {
       await fs.rename(tmpPath, cachePath)
     }
 
-    /** Spies fs.readFile, splitting the cache file's reads (through a handle) from marker reads. */
+    /** Spies the cache file's reads (fs.readFile on a handle) and the marker's opens. */
     const spyReads = () => {
       const spy = vi.spyOn(fs, 'readFile')
+      const opens = vi.spyOn(fs, 'open')
       return {
         cacheParses: () => spy.mock.calls.filter(([file]) => typeof file === 'object').length,
         markerReads: () =>
-          spy.mock.calls.filter(
+          opens.mock.calls.filter(
             ([file]) => typeof file === 'string' && file.endsWith('schema.generation'),
           ).length,
-        restore: () => spy.mockRestore(),
+        restore: () => {
+          spy.mockRestore()
+          opens.mockRestore()
+        },
       }
     }
 

@@ -30,6 +30,8 @@ import {
   restoreRetiredSchemaCache,
   splitByUpstreamTracking,
   trackedCanopyStateChanges,
+  describeForStatus,
+  refuseIncomingCanopyState,
 } from './canopy-state'
 import {
   enqueueGitHubPush,
@@ -1144,7 +1146,7 @@ async function bringInCommitsForBranchInReview(
       },
     )
   } catch (err) {
-    const message = redactCredentials(getErrorMessage(err))
+    const message = describeForStatus(err)
     workerLogWarn(`  ${branchDir}: could not bring in commits from GitHub: ${message}`)
     await recordRebaseFailure(ctx, branchPath, branchDir, message)
     return { kind: 'failed', error: message }
@@ -1296,7 +1298,7 @@ async function updateBranchInReviewFromBase(
       },
     )
   } catch (err) {
-    const message = redactCredentials(getErrorMessage(err))
+    const message = describeForStatus(err)
     workerLogWarn(`  ${branchDir}: could not update it from the base: ${message}`)
     return { kind: 'failed', error: message }
   }
@@ -1824,6 +1826,9 @@ async function rebaseOneBranch(
       const preRebaseHead = head
       const publishedSha = published
       await assertNoIncomingSubmodules(branchGit, branchPath, preRebaseHead, fetchedBaseTip)
+      // A branch whose own commits touch this state merges instead (`cannotReplay`) where it can.
+      const refused = await refuseIncomingCanopyState(branchGit, preRebaseHead, fetchedBaseTip)
+      if (refused) return recordBlocked(ctx, branchDir, branchPath, branchRef, refused)
 
       const { completed, conflicted, failureReason } = await runRebaseRounds(
         ctx,
@@ -1985,7 +1990,7 @@ async function rebaseOneBranch(
     workerLogWarn(`  Failed to sync ${branchDir}: ${message}`)
     // [REDACT] Same rationale as the `if (!completed)` site above: this catches
     // fetch/rev-list/unexpected errors, whose message can embed the bot token.
-    const redactedMessage = redactCredentials(message)
+    const redactedMessage = describeForStatus(err)
     // Second and only other record site -- see the `if (!completed)` block
     // above for why the two are disjoint.
     await recordRebaseFailure(ctx, branchPath, branchDir, redactedMessage)

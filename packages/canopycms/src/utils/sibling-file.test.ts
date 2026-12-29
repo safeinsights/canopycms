@@ -279,13 +279,12 @@ describe('readEntrySibling', () => {
     await fs.writeFile(outside, 'TOPSECRET')
     const file = path.join(dir, 'plain.json')
     await fs.writeFile(file, 'plain')
-    const lstat = fs.lstat
-    vi.spyOn(fs, 'lstat').mockImplementationOnce((async (target: string) => {
-      const stats = await lstat(target)
+    const open = fs.open
+    vi.spyOn(fs, 'open').mockImplementationOnce(async (...args) => {
       await fs.rm(file)
       await fs.symlink(outside, file)
-      return stats
-    }) as typeof fs.lstat)
+      return open(...args)
+    })
     expect(await readRegularFile(file, 'plain.json')).toBeNull()
   })
 
@@ -303,7 +302,7 @@ describe('readEntrySibling', () => {
     expect(serialized(err)).not.toContain(tmp)
   })
 
-  it.each(['realpath', 'readdir', 'lstat', 'open'] as const)(
+  it.each(['readdir', 'lstat', 'open'] as const)(
     'throws rather than report a file missing when %s fails, without the path',
     async (method) => {
       for (const code of ['EMFILE', 'EIO', 'ESTALE', 'EACCES']) {
