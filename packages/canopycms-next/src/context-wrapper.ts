@@ -1,6 +1,6 @@
 import path from 'node:path'
-import { cache } from 'react'
-import { headers } from 'next/headers'
+// With the extension, because `next` has no `exports` map, so Node resolves only the file name.
+import { headers } from 'next/headers.js'
 import {
   createCanopyContext,
   isBuildMode,
@@ -25,6 +25,7 @@ import { CachingAuthPlugin, FileBasedAuthCache } from 'canopycms/auth/cache'
 import type { Metadata, MetadataRoute } from 'next'
 import type { ReactElement } from 'react'
 import { createCanopyCatchAllHandler } from './adapter'
+import { cache } from './request-cache'
 import {
   createPreviewPageFor,
   type CreatePreviewPageOptions,

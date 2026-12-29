@@ -64,12 +64,12 @@
     "AGENTS.md": {
       "historyMarkers": 0,
       "maxSectionWords": 333,
-      "words": 1283
+      "words": 1314
     },
     "ARCHITECTURE.md": {
       "historyMarkers": 0,
       "maxSectionWords": 2901,
-      "words": 25126
+      "words": 25110
     },
     "CHANGELOG.md": {
       "historyMarkers": null,
@@ -83,12 +83,12 @@
     "DEVELOPING.md": {
       "historyMarkers": 0,
       "maxSectionWords": 5597,
-      "words": 13498
+      "words": 13544
     },
     "README.md": {
       "historyMarkers": 0,
-      "maxSectionWords": 4969,
-      "words": 17689
+      "maxSectionWords": 5056,
+      "words": 17961
     },
     "docs/concurrency.md": {
       "historyMarkers": 0,

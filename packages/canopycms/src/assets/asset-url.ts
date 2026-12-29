@@ -19,6 +19,7 @@ import {
   parseTransformPath,
   type CropRect,
   type OutputFormat,
+  type ParsedTransformPath,
   type TransformDirectives,
 } from './transform-directives'
 
@@ -70,6 +71,23 @@ const ASSET_SPACE_PREFIX = `/${ASSET_PREFIXES.public}/`
  */
 export function isAssetStoreSrc(src: string): boolean {
   return src.startsWith(ASSET_SPACE_PREFIX)
+}
+
+/**
+ * What a stored image `src` says: its directives, content hash, slug and extension, or `undefined`
+ * for a src that is not a transform URL `assetUrl` can resize (a site's own file, an svg or pdf, an
+ * off-site URL, a malformed path). Takes the root-relative src as stored, with no `baseUrl`.
+ *
+ * @example
+ * const parsed = parseTransformSrc(image.src)
+ * const width = parsed && !parsed.directives.identity ? parsed.directives.width : undefined
+ */
+export function parseTransformSrc(src: string): ParsedTransformPath | undefined {
+  if (!src.startsWith(TRANSFORM_URL_PREFIX)) return undefined
+  const parsed = parseTransformPath(src.slice(TRANSFORM_URL_PREFIX.length).split('/'), 'any')
+  if (!parsed.ok) return undefined
+  const { directives, hash32, slug, ext } = parsed
+  return { directives, hash32, slug, ext }
 }
 
 /**
@@ -137,9 +155,8 @@ export function assetUrl(ref: AssetRef, opts: AssetUrlOptions = {}): string {
   }
 
   const base = getPreviewAssetBase() ?? opts.baseUrl
-  const rest = src.slice(TRANSFORM_URL_PREFIX.length)
-  const parsed = parseTransformPath(rest.split('/'), 'any')
-  if (!parsed.ok) {
+  const parsed = parseTransformSrc(src)
+  if (!parsed) {
     // Malformed src (shouldn't happen for a src canopycms itself wrote) -
     // nothing sensible to merge onto, so return it unchanged rather than throw.
     return emitted(joinUrlPrefix(base, src))
@@ -161,20 +178,22 @@ export function assetUrl(ref: AssetRef, opts: AssetUrlOptions = {}): string {
  * host app's own responsive-image markup), so an invalid width throws rather
  * than silently dropping it. A site serving the opt-in lazy public path, which
  * transforms only allowlisted widths, must pick widths from that allowlist.
+ *
+ * `undefined`, which React omits, for a src with no widths to offer (`parseTransformSrc`): every
+ * candidate would be the same file, and a browser takes `w` as that file's real width.
  */
 export function assetSrcSet(
   ref: AssetRef,
   widths: readonly number[],
   opts: Omit<AssetUrlOptions, 'width'> = {},
-): string {
-  return widths
-    .map((width) => {
-      if (!isAllowedTransformWidth(width, 'any')) {
-        throw new Error(
-          `assetSrcSet: width ${width} is not allowed (must be an integer between 1 and 8192)`,
-        )
-      }
-      return `${assetUrl(ref, { ...opts, width })} ${width}w`
-    })
-    .join(', ')
+): string | undefined {
+  for (const width of widths) {
+    if (!isAllowedTransformWidth(width, 'any')) {
+      throw new Error(
+        `assetSrcSet: width ${width} is not allowed (must be an integer between 1 and 8192)`,
+      )
+    }
+  }
+  if (!parseTransformSrc(ref.src)) return undefined
+  return widths.map((width) => `${assetUrl(ref, { ...opts, width })} ${width}w`).join(', ')
 }

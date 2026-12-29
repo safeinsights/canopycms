@@ -1,4 +1,6 @@
 export { sanitizeHref } from './utils/sanitize-href'
+/** Whether a pathname belongs to the editor, for shared site code that must leave it alone. */
+export { isEditorPath, type IsEditorPathOptions } from './utils/editor-path'
 export * from './config'
 export * from './entry-schema'
 export * from './types'
@@ -30,6 +32,8 @@ export {
   validateAuthContext,
 } from './auth/context-helpers'
 export type { HeadersLike } from './auth/context-helpers'
+/** Clerk or dev auth for the editor, failing closed; the server and the browser each call it. */
+export { editorAuthMode } from './auth/editor-auth-mode'
 export type {
   ContentTreeNode,
   BuildContentTreeOptions,
@@ -41,8 +45,15 @@ export type { ListEntriesItem, ListEntriesOptions } from './content-listing'
 // Asset URL helpers — client-safe (no node: imports). Build/adjust transform URLs for <img>/srcset
 // from stored asset refs without the server-only transform engine (assets/transform.ts, sharp).
 export { assetUrl, assetSrcSet } from './assets/asset-url'
+/** Reads a stored image `src`: its directives, hash and slug, or undefined if it cannot be resized. */
+export { parseTransformSrc } from './assets/asset-url'
 export type { AssetRef, AssetUrlOptions } from './assets/asset-url'
-export type { OutputFormat, CropRect, TransformDirectives } from './assets/transform-directives'
+export type {
+  OutputFormat,
+  CropRect,
+  ParsedTransformPath,
+  TransformDirectives,
+} from './assets/transform-directives'
 // Preview field marks — pure, so server components call them too (`canopycms/preview` is
 // 'use client'); see editor/field-props.ts.
 export { fieldAttrs, scopeFieldProps } from './editor/field-props'

@@ -53,7 +53,8 @@ import type { MdNode, MdxIssue } from './mdx-node-policy'
 
 type MarkdownDialect = 'md' | 'mdx'
 
-interface MarkdownSafetyIssue extends MdxIssue {
+/** One construct the policy refuses. */
+export interface MarkdownSafetyIssue extends MdxIssue {
   /** What a stored issue must match to be kept: its dialect, allowlist and whole field. None: never kept. */
   key?: string
 }
