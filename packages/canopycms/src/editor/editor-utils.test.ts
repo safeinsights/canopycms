@@ -13,6 +13,7 @@ import {
   entryTypeLabel,
   buildBreadcrumbSegments,
   buildPreviewRoute,
+  isPreviewOn,
   calculatePathToEntry,
   entryTypeLine,
   resolveHomeEntry,
@@ -1474,6 +1475,114 @@ describe('entryTypeLabel', () => {
     expect(entryTypeLabel(collections, entry('content'))).toBeUndefined()
     expect(entryTypeLabel(collections, entry('content', ''))).toBeUndefined()
     expect(entryTypeLabel(undefined, entry('content'))).toBeUndefined()
+  })
+})
+
+describe('isPreviewOn', () => {
+  const post = {
+    collectionPath: 'content/posts',
+    collectionName: 'posts',
+    slug: 'hello',
+    entryType: 'post',
+  }
+  const about = {
+    collectionPath: 'content',
+    collectionName: 'content',
+    slug: 'about',
+    entryType: 'page',
+  }
+  type Context = Parameters<typeof isPreviewOn>[1]
+  const both = (entry: Parameters<typeof isPreviewOn>[0], context: Context) => ({
+    on: isPreviewOn(entry, context),
+    route: buildPreviewRoute(entry, context),
+  })
+
+  it('leaves it to the entry having a page with no rules in `preview`', () => {
+    expect(isPreviewOn(post, {})).toBe(true)
+    expect(isPreviewOn(post, { preview: true })).toBe(true)
+    expect(isPreviewOn(post, { preview: {} })).toBe(true)
+    const previewBaseByCollection = { posts: false as const }
+    expect(both(post, { previewBaseByCollection })).toEqual({ on: true, route: undefined })
+    expect(both(post, { preview: {}, previewBaseByCollection })).toEqual({
+      on: false,
+      route: undefined,
+    })
+  })
+
+  it('takes the entry over the type, the type over the collection, and that over the default', () => {
+    // Each step adds the next more specific rule, saying the opposite of the one below it.
+    const off = { default: false }
+    expect(isPreviewOn(about, { preview: off })).toBe(false)
+    expect(isPreviewOn(about, { preview: off, previewBaseByCollection: { content: '/' } })).toBe(
+      true,
+    )
+    expect(
+      isPreviewOn(about, {
+        preview: { ...off, entryTypes: { page: false } },
+        previewBaseByCollection: { content: '/' },
+      }),
+    ).toBe(false)
+    expect(
+      isPreviewOn(about, {
+        preview: { ...off, entryTypes: { page: false } },
+        previewBaseByCollection: { content: '/', 'content/about': '/about-us' },
+      }),
+    ).toBe(true)
+
+    const on = { default: true }
+    expect(isPreviewOn(about, { preview: on, previewBaseByCollection: { content: false } })).toBe(
+      false,
+    )
+    const typed = { ...on, entryTypes: { page: true } }
+    expect(
+      isPreviewOn(about, { preview: typed, previewBaseByCollection: { content: false } }),
+    ).toBe(true)
+    expect(
+      isPreviewOn(about, {
+        preview: typed,
+        previewBaseByCollection: { content: false, 'content/about': false },
+      }),
+    ).toBe(false)
+  })
+
+  it('is off for everything with `preview: false`, whatever `previewBase` routes', () => {
+    const previewBaseByCollection = { content: '/', 'content/about': '/about-us' }
+    expect(isPreviewOn(about, { preview: false, previewBaseByCollection })).toBe(false)
+  })
+
+  it('keeps the route of an entry switched off, whose page may still exist', () => {
+    expect(both(post, { preview: { entryTypes: { post: false } } })).toEqual({
+      on: false,
+      route: '/posts/hello',
+    })
+    expect(
+      both(post, { preview: { default: false }, previewBaseByCollection: { posts: false } }),
+    ).toEqual({ on: false, route: undefined })
+  })
+
+  it("routes a type turned on over its collection's `false` at its own URL", () => {
+    const previewBaseByCollection = { 'content/posts': false as const }
+    expect(
+      both(post, { preview: { entryTypes: { post: true } }, previewBaseByCollection }),
+    ).toEqual({ on: true, route: '/posts/hello' })
+    const other = { ...post, entryType: 'note' }
+    expect(
+      both(other, { preview: { entryTypes: { post: true } }, previewBaseByCollection }),
+    ).toEqual({ on: false, route: undefined })
+  })
+
+  it.each(['constructor', 'toString', '__proto__', 'default', undefined, ''])(
+    'finds no rule for a type named %s that none names',
+    (entryType) => {
+      const preview = { default: false, entryTypes: {} }
+      expect(isPreviewOn({ ...post, entryType }, { preview })).toBe(false)
+    },
+  )
+
+  it('reads a type and a collection of one name apart', () => {
+    const entry = { ...post, entryType: 'posts' }
+    expect(isPreviewOn(entry, { preview: { entryTypes: { posts: false } } })).toBe(false)
+    expect(isPreviewOn(post, { preview: { entryTypes: { posts: false } } })).toBe(true)
   })
 })
 

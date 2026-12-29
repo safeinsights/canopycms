@@ -2,6 +2,7 @@ import type { CollectionItem, ListEntriesResponse } from '../api/entries'
 import type {
   ContentFormat,
   EntrySchema,
+  EditorPreviewConfig,
   EntryTypeUnavailable,
   FieldConfig,
   FlatSchemaItem,
@@ -29,6 +30,8 @@ export interface PreviewContext {
   previewBaseByCollection?: Record<string, string | false>
   /** `editor.previewPrefix`: where the host mounts the pages the preview pane loads. */
   previewPrefix?: string
+  /** `editor.preview`: which entries the pane previews; see `isPreviewOn`. */
+  preview?: EditorPreviewConfig
 }
 
 /**
@@ -50,6 +53,7 @@ type PreviewEntry = {
   collectionName?: string
   slug?: string
   itemType?: string
+  entryType?: string
   previewSrc?: string
 }
 
@@ -101,6 +105,54 @@ const previewBaseFor = (
     ? bases[key]
     : undefined
 
+/** The `previewBase` values naming an entry: its own (a root entry's path), and its collection's. */
+const previewBasesFor = (
+  entry: PreviewEntry,
+  { previewBaseByCollection, contentRoot = 'content' }: PreviewContext & { contentRoot?: string },
+) => {
+  const collectionPath = normalizeFilesystemPath(entry.collectionPath ?? '')
+  const isRootEntry = collectionPath === normalizeFilesystemPath(contentRoot)
+  return {
+    entry: previewBaseFor(
+      previewBaseByCollection,
+      isRootEntry && entry.slug ? `${collectionPath}/${entry.slug}` : undefined,
+    ),
+    collection:
+      previewBaseFor(previewBaseByCollection, collectionPath) ??
+      previewBaseFor(previewBaseByCollection, entry.collectionName),
+  }
+}
+
+/** What `editor.preview` says of an entry type by name; `undefined` for nothing. */
+const previewTypeRule = (
+  preview: EditorPreviewConfig | undefined,
+  entryType: string | undefined,
+): boolean | undefined => {
+  const types = typeof preview === 'object' ? preview.entryTypes : undefined
+  return types && entryType && Object.prototype.hasOwnProperty.call(types, entryType)
+    ? types[entryType]
+    : undefined
+}
+
+/**
+ * Whether the pane previews an entry that has a page, by the precedence `CanopyEditorConfig.preview`
+ * states. An entry with none has no `previewSrc` to frame, so without rules in `preview` that alone
+ * decides. Off says nothing of the entry's page: its route still shows wherever the editor names it.
+ */
+export const isPreviewOn = (
+  entry: PreviewEntry,
+  context: PreviewContext & { contentRoot?: string },
+): boolean => {
+  const { preview } = context
+  if (typeof preview !== 'object') return preview !== false
+  const bases = previewBasesFor(entry, context)
+  if (bases.entry !== undefined) return bases.entry !== false
+  const byType = previewTypeRule(preview, entry.entryType)
+  if (byType !== undefined) return byType
+  if (bases.collection !== undefined) return bases.collection !== false
+  return preview.default ?? true
+}
+
 /**
  * The entry's route on the host site, or `undefined` when it has no page. The first
  * `previewBaseByCollection` key present decides: for a root entry its own path
@@ -108,26 +160,21 @@ const previewBaseFor = (
  * with the slug appended). The spelling `<parent>/<name>` names both an entry and a same-named
  * sibling collection (a landing entry beside its folder), so below the root it is read only as a
  * collection key, and at the root one key routes both.
- * A `false` value means no page. With no key, the route is the entry's `urlPath`, by the rule
+ * A `false` value means no page, unless `editor.preview` turns the entry's type on over its
+ * collection's. With no key, the route is the entry's `urlPath`, by the rule
  * `listEntries` publishes it, so a root entry previews at `/<slug>` and only a root index at `/`.
  * Site-relative unless a matching value is absolute.
  */
 export const buildPreviewRoute = (
   entry: PreviewEntry,
-  { previewBaseByCollection, contentRoot = 'content' }: PreviewContext & { contentRoot?: string },
+  context: PreviewContext & { contentRoot?: string },
 ): string | undefined => {
+  const { contentRoot = 'content', preview } = context
   const collectionPath = normalizeFilesystemPath(entry.collectionPath ?? '')
-  const isRootEntry = collectionPath === normalizeFilesystemPath(contentRoot)
-  const entryRoute = previewBaseFor(
-    previewBaseByCollection,
-    isRootEntry && entry.slug ? `${collectionPath}/${entry.slug}` : undefined,
-  )
+  const { entry: entryRoute, collection: base } = previewBasesFor(entry, context)
   if (entryRoute !== undefined) return entryRoute === false ? undefined : entryRoute
-
-  const pathBase = previewBaseFor(previewBaseByCollection, collectionPath)
-  const base = pathBase ?? previewBaseFor(previewBaseByCollection, entry.collectionName)
-  if (base === false) return undefined
-  if (base === undefined) {
+  if (base === false && previewTypeRule(preview, entry.entryType) !== true) return undefined
+  if (base === undefined || base === false) {
     const urlPath = computeEntryUrl(collectionPath, entry.slug ?? '', contentRoot)
     return `/${encodeSegments(urlPath)}`
   }

@@ -15,6 +15,7 @@ export interface CanopyEditorProps extends Omit<
   | 'collections'
   | 'previewBaseByCollection'
   | 'previewPrefix'
+  | 'preview'
   | 'mdxAllow'
   | 'title'
   | 'themeOptions'
@@ -68,6 +69,7 @@ export const CanopyEditor: React.FC<CanopyEditorProps> = ({
           entryLinkUrl={config.entryLinkUrl}
           previewBaseByCollection={config.editor?.previewBase}
           previewPrefix={config.editor?.previewPrefix}
+          preview={config.editor?.preview}
           mdxAllow={config.mdxAllow}
           basePath={config.basePath}
           themeOptions={resolvedTheme}
