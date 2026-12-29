@@ -64,6 +64,8 @@ type MarkdownDialect = 'md' | 'mdx'
 export interface MarkdownSafetyIssue extends MdxIssue {
   /** What a stored issue must match to be kept: its dialect, allowlist and whole field. None: never kept. */
   key?: string
+  /** Set on a body over a size limit, which nothing has read. */
+  tooLarge?: true
 }
 
 /** One field's issues. */
@@ -116,7 +118,7 @@ export function findUnsafeMarkdown(
   const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   // Keyed: a stored field over a limit must not keep the rest of its entry from saving.
   const unread = (err: TooMuchToReadError): MarkdownSafetyIssue[] => [
-    { message: `This body cannot be checked: ${err.message}`, key },
+    { message: `This text can't be saved as it is: ${err.message}`, key, tooLarge: true },
   ]
   try {
     assertReadable(field, budget)
@@ -162,7 +164,8 @@ export function findUnsafeMarkdown(
 /** The field's one message: its first issue, and how many more there are. */
 function toFieldError(fieldPath: string, issues: MarkdownSafetyIssue[]): EntryFieldError {
   const [first, ...rest] = issues
-  const more = rest.length === 0 ? '' : ` (and ${rest.length} more)`
+  const problems = rest.length === 1 ? 'problem' : 'problems'
+  const more = rest.length === 0 ? '' : ` (and ${rest.length} more ${problems})`
   return { fieldPath, message: `${first?.message ?? ''}${more}` }
 }
 
@@ -229,10 +232,12 @@ const MAX_REPORTED = 20
 function reported(errors: EntryFieldError[]): EntryFieldError[] {
   const last = errors[MAX_REPORTED - 1]
   if (errors.length <= MAX_REPORTED || last === undefined) return errors
-  const more = (errors.length - MAX_REPORTED).toLocaleString('en')
+  const count = errors.length - MAX_REPORTED
+  const fields = count === 1 ? 'field also needs' : 'fields also need'
+  const more = `${count.toLocaleString('en')} more ${fields} fixing.`
   return [
     ...errors.slice(0, MAX_REPORTED - 1),
-    { ...last, message: `${last.message} (and ${more} more fields)` },
+    { ...last, message: `${last.message.replace(/\.$/, '')}. ${more}` },
   ]
 }
 
@@ -252,11 +257,13 @@ function occurrenceOf(finding: MarkdownSafetyFinding): string | undefined {
  * Splits a save's findings into those it adds, which refuse it, and those of a field saved exactly
  * as the stored entry held it, which it keeps. Fields are matched by site and key, one stored field
  * for one saved field, so a second copy of a stored field is refused, as is one moved to a field of
- * another name or allowlist. A finding with an unkeyed issue is never kept. Each list is cut short.
+ * another name or allowlist. A finding with an unkeyed issue is never kept. Each list is cut short,
+ * a kept one after `describeKept` has worded it, so that the count of the rest ends its message.
  */
 export function splitByStored(
   found: readonly MarkdownSafetyFinding[],
   stored: readonly MarkdownSafetyFinding[],
+  describeKept: (error: EntryFieldError, tooLarge: boolean) => string = (error) => error.message,
 ): { refused: EntryFieldError[]; kept: EntryFieldError[] } {
   const available = new Map<string, number>()
   const storedSites = new Set(stored.map((finding) => site(finding.fieldPath)))
@@ -271,7 +278,9 @@ export function splitByStored(
     const count = id === undefined ? 0 : (available.get(id) ?? 0)
     if (id !== undefined && count > 0) {
       available.set(id, count - 1)
-      kept.push(toFieldError(finding.fieldPath, finding.issues))
+      const error = toFieldError(finding.fieldPath, finding.issues)
+      const tooLarge = finding.issues[0]?.tooLarge === true
+      kept.push({ ...error, message: describeKept(error, tooLarge) })
       continue
     }
     const error = toFieldError(finding.fieldPath, finding.issues)

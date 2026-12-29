@@ -53,7 +53,8 @@ const View = ({ data }: { data: Draft }) => {
   return <h1>{data.title}</h1>
 }
 
-const REPORT = 'The preview could not render this draft: '
+const REPORT =
+  "The preview can't show this draft yet. Your edits are safe, and it tries again as you type."
 
 describe('PreviewErrorBoundary', () => {
   it('shows what broke and reports it once', () => {
@@ -65,8 +66,8 @@ describe('PreviewErrorBoundary', () => {
         <View data={data} />
       </PreviewErrorBoundary>,
     )
-    expect(container.textContent).toBe('This draft could not be shown: no hero')
-    expect(reportError.mock.calls).toEqual([[`${REPORT}no hero`, undefined, expect.anything()]])
+    expect(container.textContent).toBe("The preview can't show this draft.")
+    expect(reportError.mock.calls).toEqual([[REPORT, undefined, expect.anything()]])
   })
 
   it('renders the given fallback with the error', () => {
@@ -94,7 +95,7 @@ describe('PreviewErrorBoundary', () => {
         <Thrower />
       </PreviewErrorBoundary>,
     )
-    expect(container.textContent).toBe('This draft could not be shown: null')
+    expect(container.textContent).toBe("The preview can't show this draft.")
   })
 
   it('tries again on the next draft only, and clears the report once one renders', () => {
@@ -117,8 +118,8 @@ describe('PreviewErrorBoundary', () => {
     expect(reportError).not.toHaveBeenCalled()
 
     rerender(at({ title: 'two', breaks: true }))
-    expect(container.textContent).toContain('no two')
-    expect(reportError.mock.calls).toEqual([[`${REPORT}no two`, undefined, expect.anything()]])
+    expect(container.textContent).toBe("The preview can't show this draft.")
+    expect(reportError.mock.calls).toEqual([[REPORT, undefined, expect.anything()]])
 
     reportError.mockClear()
     rerender(at({ title: 'three' }))
@@ -139,7 +140,7 @@ describe('PreviewErrorBoundary', () => {
         <View data={data} />
       </PreviewErrorBoundary>,
     )
-    expect(reportError).toHaveBeenLastCalledWith(`${REPORT}no hero`, 'blocks[0]', expect.anything())
+    expect(reportError).toHaveBeenLastCalledWith(REPORT, 'blocks[0]', expect.anything())
     unmount()
     expect(reportError).toHaveBeenLastCalledWith(null, 'blocks[0]', expect.anything())
   })
@@ -157,7 +158,7 @@ describe('PreviewErrorBoundary', () => {
     )
     // The simulated unmount ran, so the last call is the one that matters.
     expect(reportError).toHaveBeenCalledWith(null, undefined, expect.anything())
-    expect(reportError).toHaveBeenLastCalledWith(`${REPORT}no hero`, undefined, expect.anything())
+    expect(reportError).toHaveBeenLastCalledWith(REPORT, undefined, expect.anything())
   })
 
   it('rethrows outside a frame, so a public page fails as it would without it', () => {
@@ -268,7 +269,7 @@ describe('the alert the editor is left with', () => {
       )
     })
     expect(send({ body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
-    expect(send({ body: '<Foo', broken: ['view'] })).toEqual([`${REPORT}view`, undefined])
+    expect(send({ body: '<Foo', broken: ['view'] })).toEqual([REPORT, undefined])
     expect(send({ body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
     expect(send({ body: 'fine' })).toBeNull()
   })
@@ -282,8 +283,8 @@ describe('the alert the editor is left with', () => {
         </PreviewErrorBoundary>
       </>
     ))
-    expect(send({ broken: ['outside'] })).toEqual([`${REPORT}outside`, undefined])
-    expect(send({ broken: ['inside'] })).toEqual([`${REPORT}inside`, 'blocks[0]'])
+    expect(send({ broken: ['outside'] })).toEqual([REPORT, undefined])
+    expect(send({ broken: ['inside'] })).toEqual([REPORT, 'blocks[0]'])
     expect(send({})).toBeNull()
   })
 
@@ -318,7 +319,7 @@ describe('the alert the editor is left with', () => {
         </SiteBoundary>
       </>
     ))
-    expect(send({ broken: ['outside'] })).toEqual([`${REPORT}outside`, undefined])
+    expect(send({ broken: ['outside'] })).toEqual([REPORT, undefined])
     expect(send({ broken: ['inside'] })).toEqual(['site: inside', undefined])
     expect(send({ broken: ['inside'], body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
     // The site's `reportError(null)` leaves the body's issue, which nothing would report again.
@@ -326,20 +327,20 @@ describe('the alert the editor is left with', () => {
     expect(send({ body: 'fine' })).toBeNull()
     // Unmounted broken by the view around it, the site's boundary never clears its own report.
     expect(send({ broken: ['inside'] })).toEqual(['site: inside', undefined])
-    expect(send({ broken: ['outside'] })).toEqual([`${REPORT}outside`, undefined])
+    expect(send({ broken: ['outside'] })).toEqual([REPORT, undefined])
     expect(send({})).toBeNull()
   })
 
   it('is the one still broken of two boundaries side by side', () => {
     const send = setup(({ data, reportError }) =>
       ['a', 'b'].map((name) => (
-        <PreviewErrorBoundary key={name} data={data} reportError={reportError}>
+        <PreviewErrorBoundary key={name} data={data} reportError={reportError} fieldPath={name}>
           <Part data={data} name={name} />
         </PreviewErrorBoundary>
       )),
     )
-    expect(send({ broken: ['b'] })).toEqual([`${REPORT}b`, undefined])
-    expect(send({ broken: ['a'] })).toEqual([`${REPORT}a`, undefined])
+    expect(send({ broken: ['b'] })).toEqual([REPORT, 'b'])
+    expect(send({ broken: ['a'] })).toEqual([REPORT, 'a'])
     expect(send({})).toBeNull()
   })
 
@@ -350,7 +351,7 @@ describe('the alert the editor is left with', () => {
       </PreviewErrorBoundary>
     ))
     expect(send({ body: 'fine' })).toBeNull()
-    expect(send({ body: 'throw' })).toEqual([`${REPORT}renderer`, 'body'])
+    expect(send({ body: 'throw' })).toEqual([REPORT, 'body'])
     expect(send({ body: 'fine' })).toBeNull()
   })
 
@@ -367,8 +368,8 @@ describe('the alert the editor is left with', () => {
         </PreviewErrorBoundary>
       )),
     )
-    expect(send({ blocks: ['a', 'b'], broken: ['b'] })).toEqual([`${REPORT}b`, 'blocks[1]'])
-    expect(send({ blocks: ['b'], broken: ['b'] })).toEqual([`${REPORT}b`, 'blocks[0]'])
+    expect(send({ blocks: ['a', 'b'], broken: ['b'] })).toEqual([REPORT, 'blocks[1]'])
+    expect(send({ blocks: ['b'], broken: ['b'] })).toEqual([REPORT, 'blocks[0]'])
     expect(send({ blocks: ['b'] })).toBeNull()
   })
 })

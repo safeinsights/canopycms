@@ -33,7 +33,12 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
     /starts "word word.*line 3.*too long/,
     ['md', 'mdx'],
   ],
-  ['a long block', `${'word '.repeat(100)}\n`.repeat(70), /line 1.*Divide it/, ['md', 'mdx']],
+  [
+    'a long block',
+    `${'word '.repeat(100)}\n`.repeat(70),
+    /line 1.*Split that list, table or paragraph in two/,
+    ['md', 'mdx'],
+  ],
   ['punctuation in a row', `http://a.b/${'!'.repeat(17_000)}a`, /starts "http:/, ['md', 'mdx']],
   ['emphasis that never closes', '*a_ '.repeat(3_000), /too much formatting/, ['md', 'mdx']],
   ['brackets that never open', `${'a]'.repeat(40)}\n`.repeat(170), /formatting/, ['md', 'mdx']],
@@ -67,7 +72,7 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
   [
     'a table, which is one paragraph without GFM',
     table(0, 2) + rows(24, () => `|${'*a_ '.repeat(230)}|b|`),
-    /make two of a table/,
+    /Split that list, table or paragraph in two/,
     ['md', 'mdx'],
   ],
   ['cells', `${table(400, 6)}\n`.repeat(5), /too many lines or table cells/, ['md', 'mdx']],
@@ -157,7 +162,7 @@ describe('a body that would take the parser too long', () => {
     const started = performance.now()
     const issues = findUnsafeMarkdown(body, dialect)
     expect(issues).toHaveLength(1)
-    expect(issues[0]?.message).toMatch(/^This body cannot be checked: /)
+    expect(issues[0]?.message).toMatch(/^This text can't be saved as it is: /)
     expect(issues[0]?.message).toMatch(message)
     expect(performance.now() - started).toBeLessThan(PROMPT)
   })
@@ -223,6 +228,55 @@ describe('a body that would take the parser too long', () => {
     expect(findUnsafeMarkdown(body, 'md')[0]?.message).toMatch(/starts "a \[2J b word/)
   })
 
+  /** What the refusal of a long block starting with `line` says. */
+  const refusalOf = (line: string) =>
+    findUnsafeMarkdown(`${line}\n${`${'word '.repeat(100)}\n`.repeat(70)}`, 'md')[0]?.message
+  const advice = 'is too long, or has too much formatting, with no blank line in it.'
+  const split = 'Split that list, table or paragraph in two'
+
+  it.each([
+    [
+      'a list item with bold and a link',
+      '- **Bold** and [a link](https://example.test/a_(b)) here',
+      'Bold and a link here',
+    ],
+    ['a table row', '| Name | `Age_in_years` |', 'Name Age_in_years'],
+    ['a heading', '## _Our_ work', 'Our work'],
+    ['a quoted task', '> 1. [x] ~~old~~ news', 'old news'],
+    ['an image in a link', '[![a chart](/c.png)](/page) below', 'a chart below'],
+    ['a link cut off', `[here](https://example.test/${'a'.repeat(300)})`, 'here'],
+    [
+      'a long sentence',
+      'one two three four five six seven eight nine ten',
+      'one two three four five six seven eight',
+    ],
+  ])('quotes %s in plain words', (_label, line, words) => {
+    expect(refusalOf(line)).toBe(
+      `This text can't be saved as it is: the part that starts "${words}…" (line 1) ${advice} ${split}`,
+    )
+  })
+
+  it.each(['| --- | --- |', '- **[](/a)**', '***'])('quotes nothing of %j, only markup', (line) => {
+    expect(refusalOf(line)).toBe(
+      `This text can't be saved as it is: the part at line 1 ${advice} ${split}`,
+    )
+  })
+
+  it.each([
+    ['one of its blocks', 8_000, 'an image is pasted in as text (line 3)'],
+    ['the whole body', 14_000, 'an image is pasted in as text'],
+  ])('quotes nothing of a pasted image that is %s', (_label, repeats, said) => {
+    const body = `a\n\n![a](data:image/png;base64,${'iVBORw0K'.repeat(repeats)})`
+    expect(findUnsafeMarkdown(body, 'md')[0]?.message).toBe(
+      `This text can't be saved as it is: ${said}. Upload the image instead`,
+    )
+  })
+
+  it('marks a body it did not read, and no other, as too large', () => {
+    expect(findUnsafeMarkdown('word '.repeat(5_000), 'mdx')[0]?.tooLarge).toBe(true)
+    expect(findUnsafeMarkdown('{run()}', 'mdx')[0]?.tooLarge).toBeUndefined()
+  })
+
   it('keeps a stored field saved unchanged, so the rest of its entry can change', () => {
     const schema: EntrySchema = [{ name: 'notes', type: 'mdx' }]
     const find = (notes: string) => findMarkdownSafetyIssues(schema, 'json', { notes })
@@ -257,6 +311,32 @@ describe('what one entry may hold in all', () => {
     const found = find(Array<string>(40).fill(costly))
     expect(found.length).toBeGreaterThan(20)
     expect(performance.now() - started).toBeLessThan(PROMPT)
+  })
+})
+
+describe('how many more there are', () => {
+  const schema: EntrySchema = [{ name: 'n', type: 'mdx', list: true }]
+  const find = (count: number, body = '{run()}') =>
+    findMarkdownSafetyIssues(schema, 'json', { n: Array<string>(count).fill(body) })
+  const lastOf = (count: number) => splitByStored(find(count), []).refused.at(-1)?.message
+
+  it('counts the problems of one field', () => {
+    const message = (body: string) => splitByStored(find(1, body), []).refused[0]?.message
+    expect(message('{run()}')).not.toMatch(/more/)
+    expect(message('{run()} {run()}')).toMatch(/ \(and 1 more problem\)$/)
+    expect(message('{run()} {run()} {run()}')).toMatch(/ \(and 2 more problems\)$/)
+  })
+
+  it('counts the fields past those reported, in a sentence of its own', () => {
+    expect(lastOf(20)).not.toMatch(/more field/)
+    expect(lastOf(21)).toMatch(/[^.]\. 1 more field also needs fixing\.$/)
+    expect(lastOf(22)).toMatch(/[^.]\. 2 more fields also need fixing\.$/)
+  })
+
+  it('ends a kept field with the count, after the caller has worded it', () => {
+    const found = find(21)
+    const { kept } = splitByStored(found, found, ({ message }) => `${message}. Do this.`)
+    expect(kept.at(-1)?.message).toMatch(/Do this\. 1 more field also needs fixing\.$/)
   })
 })
 
@@ -321,8 +401,8 @@ describe('fields of one entry', () => {
     expect(found.length).toBeGreaterThan(140_000)
     const { refused } = splitByStored(found, [])
     expect(refused).toHaveLength(20)
-    expect(refused[19]?.message).toMatch(/\(and 14\d,\d{3} more fields\)$/)
-    expect(splitByStored(found.slice(0, 20), []).refused[19]?.message).not.toMatch(/more fields/)
+    expect(refused[19]?.message).toMatch(/\. 14\d,\d{3} more fields also need fixing\.$/)
+    expect(splitByStored(found.slice(0, 20), []).refused[19]?.message).not.toMatch(/more field/)
     expect(splitByStored(found, found)).toMatchObject({ refused: [], kept: { length: 20 } })
     expect(performance.now() - started).toBeLessThan(PROMPT)
     expect(

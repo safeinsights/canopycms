@@ -159,15 +159,45 @@ export const opening = (text: string) =>
     .replace(/[\s\p{C}]+/gu, ' ')
     .trim()}…"`
 
-const IMAGE_ADVICE = 'holds an image pasted in as text. Upload the image instead'
+/** What a line's markdown adds around its words, each pattern with what it leaves. */
+const MARKUP: ReadonlyArray<readonly [RegExp, string]> = [
+  // What opens a quote, heading or list item, and a task's box.
+  [/^(?:[ \t]*(?:>|(?:#{1,6}|[-+*]|\d{1,9}[.)])(?=\s|$)))+(?:[ \t]*\[[ xX]\](?=\s|$))?/, ''],
+  [/\[\^[^[\]]*\]:?/g, ''],
+  // A link or image, which keeps its text. Twice, for an image inside a link.
+  [/!?\[([^[\]]*)\](?:\((?:[^()]|\([^()]*\))*\)?|\[[^[\]]*\])/g, '$1'],
+  [/!?\[([^[\]]*)\](?:\((?:[^()]|\([^()]*\))*\)?|\[[^[\]]*\])/g, '$1'],
+  [/<\/?[A-Za-z][^<>]*>/g, ''],
+  [/[*`~]+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, ''],
+  [/\|/g, ' '],
+]
+
+/** The words a line starts with, on one line and without its markdown; undefined if it has none. */
+function plainOpening(line: string): string | undefined {
+  // Only the start is read, so a line of any length costs no more.
+  let text = line.slice(0, 200)
+  for (const [markup, left] of MARKUP) text = text.replace(markup, left)
+  const words = text
+    .replace(/[\s\p{C}]+/gu, ' ')
+    .trim()
+    .slice(0, 40)
+    .trim()
+  return /[\p{L}\p{N}]/u.test(words) ? `"${words}…"` : undefined
+}
+
+const PASTED_IMAGE = 'an image is pasted in as text'
+const UPLOAD_IT = 'Upload the image instead'
 
 function refuseBlock(block: Block): never {
   const { line, start, image } = block
-  const where = `the part that starts ${opening(start)} (line ${line})`
+  if (image) return refuse(`${PASTED_IMAGE} (line ${line}). ${UPLOAD_IT}`)
+  const quote = plainOpening(start)
+  const where =
+    quote === undefined
+      ? `the part at line ${line}`
+      : `the part that starts ${quote} (line ${line})`
   return refuse(
-    image
-      ? `${where} ${IMAGE_ADVICE}`
-      : `${where} is too long, or has too much formatting, with no blank line in it. Divide it: make two of a table or a list`,
+    `${where} is too long, or has too much formatting, with no blank line in it. Split that list, table or paragraph in two`,
   )
 }
 
@@ -182,7 +212,7 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
   if (text.length > budget.body) {
     refuse(
       /data:image\/[^\s)"']{5000}/.test(text)
-        ? `it ${IMAGE_ADVICE}`
+        ? `${PASTED_IMAGE}. ${UPLOAD_IT}`
         : `it is longer than ${inFigures(budget.body)} characters. Divide it`,
     )
   }

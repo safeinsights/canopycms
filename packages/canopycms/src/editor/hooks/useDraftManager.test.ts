@@ -15,7 +15,11 @@ import {
 } from './useDraftManager'
 import type { RetryToastMessageProps } from '../components/RetryToastMessage'
 import { ApiTimeoutError } from '../../api/request-deadline'
-import { ENTRY_CHANGED_MESSAGE, ENTRY_GONE_MESSAGE } from '../../api/entries-constants'
+import {
+  CHANGES_KEPT_MESSAGE,
+  ENTRY_CHANGED_MESSAGE,
+  ENTRY_GONE_MESSAGE,
+} from '../../api/entries-constants'
 import { UnansweredError } from '../unanswered'
 import { EntrySchemaUnavailableError, SaveApiError } from './useEntryManager'
 import type { EditorEntry } from '../Editor'
@@ -1792,6 +1796,112 @@ describe('useDraftManager', () => {
         }),
       )
       consoleErrorSpy.mockRestore()
+    })
+
+    describe('a save refused with a 422', () => {
+      const TOAST_ID = 'canopy-save-rejected:abc123def456'
+      let consoleErrorSpy: ReturnType<typeof vi.spyOn>
+      beforeEach(() => {
+        consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      })
+      afterEach(() => consoleErrorSpy.mockRestore())
+
+      const save = async (err: SaveApiError) => {
+        mockSaveEntry.mockRejectedValueOnce(err)
+        const hook = renderHook((options) => useDraftManager(options), {
+          initialProps: { ...defaultOptions, getEntryVersion: () => 1 },
+        })
+        act(() => {
+          hook.result.current.setDrafts({ abc123def456: { title: 'Draft' } })
+        })
+        await act(async () => {
+          await hook.result.current.handleSave()
+        })
+        const { notifications } = await import('@mantine/notifications')
+        return { ...hook, notifications: vi.mocked(notifications) }
+      }
+      const refused = (...errors: [string, string][]) =>
+        new SaveApiError(
+          422,
+          errors.map((e) => e.join(': ')).join('; '),
+          errors.map(([fieldPath, message]) => ({ fieldPath, message })),
+        )
+
+      it('stays until dismissed when no field is marked, and goes once a save lands', async () => {
+        const { result, notifications } = await save(new SaveApiError(422, 'Too large.'))
+        expect(notifications.show).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: TOAST_ID,
+            message: 'Too large.',
+            autoClose: false,
+            withCloseButton: true,
+          }),
+        )
+        notifications.hide.mockClear()
+
+        await act(async () => {
+          await result.current.handleSave()
+        })
+        expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
+      })
+
+      it.each<[string, (manager: ReturnType<typeof useDraftManager>) => unknown]>([
+        ['a Save all that lands', (manager) => manager.handleSaveAll()],
+        ['a discard', (manager) => manager.handleDiscardFileDraft()],
+        ['a discard of all', (manager) => manager.handleDiscardDrafts()],
+        ['a refresh', (manager) => manager.handleReload()],
+      ])('takes that toast down on %s', async (_label, end) => {
+        const { result, notifications } = await save(new SaveApiError(422, 'Too large.'))
+        notifications.hide.mockClear()
+
+        await act(async () => {
+          await end(result.current)
+        })
+        expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
+      })
+
+      it('takes that toast down on leaving the branch', async () => {
+        const { rerender, notifications } = await save(new SaveApiError(422, 'Too large.'))
+        notifications.hide.mockClear()
+
+        rerender({ ...defaultOptions, getEntryVersion: () => 1, branchName: 'other' })
+        expect(notifications.hide).toHaveBeenCalledWith(TOAST_ID)
+      })
+
+      it.each([
+        ['1 field needs', refused(['title', 'No'])],
+        ['2 fields need', refused(['title', 'No'], ['body', 'No'])],
+      ])('says %s fixing, and points at the list', async (said, err) => {
+        const { notifications } = await save(err)
+        const [shown] = notifications.show.mock.calls.at(-1) ?? []
+        expect(shown?.message).toBe(`${said} fixing. See the list above the form.`)
+        expect(typeof shown?.autoClose).toBe('number')
+        expect(shown?.id).toBeUndefined()
+      })
+
+      it('keeps every message when the list, one per field, would leave one out', async () => {
+        const { notifications } = await save(refused(['refs', 'Missing'], ['refs', 'Wrong type']))
+        expect(notifications.show).toHaveBeenCalledWith(
+          expect.objectContaining({ message: 'refs: Missing; refs: Wrong type' }),
+        )
+      })
+
+      it('says once in Save all that changes are kept', async () => {
+        mockSaveEntry.mockRejectedValueOnce(
+          new SaveApiError(422, `Too large. ${CHANGES_KEPT_MESSAGE}`),
+        )
+        const { result } = renderHook(() =>
+          useDraftManager({ ...defaultOptions, getEntryVersion: () => 1 }),
+        )
+        act(() => {
+          result.current.setDrafts({ abc123def456: { title: 'Draft' } })
+        })
+        let outcome: Awaited<ReturnType<typeof result.current.handleSaveAll>>
+        await act(async () => {
+          outcome = await result.current.handleSaveAll()
+        })
+        expect(outcome?.failed).toEqual([expect.objectContaining({ reason: 'Too large.' })])
+      })
     })
 
     it("shows the server's message when the save is refused as SCHEMA_UNAVAILABLE", async () => {

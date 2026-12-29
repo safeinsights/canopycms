@@ -68,6 +68,8 @@ export const RECREATE_TIMED_OUT_MESSAGE =
 
 const entryGoneToastId = (contentId: string) => `canopy-entry-gone:${contentId}`
 
+const saveRejectedToastId = (contentId: string) => `canopy-save-rejected:${contentId}`
+
 const ENTRY_GONE_CODE = 'ENTRY_GONE' satisfies ApiErrorCode
 
 /** Collapse a list of per-field errors into a path → message map (first error per path wins). */
@@ -77,6 +79,18 @@ const toFieldErrorMap = (errors: EntryFieldError[]): Record<string, string> => {
     if (!(err.fieldPath in map)) map[err.fieldPath] = err.message
   }
   return map
+}
+
+/**
+ * The toast for a save refused for field errors the form lists. Undefined when its list, which
+ * names each field once, would leave one of the messages out.
+ */
+const listedErrorsMessage = (errors: EntryFieldError[]): string | undefined => {
+  const listed = toFieldErrorMap(errors)
+  if (errors.some((error) => listed[error.fieldPath] !== error.message)) return undefined
+  const count = Object.keys(listed).length
+  const fields = count === 1 ? 'field needs' : 'fields need'
+  return `${count} ${fields} fixing. See the list above the form.`
 }
 
 /**
@@ -345,6 +359,9 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
   // Entries whose "deleted" toast is up, taken down once a save, reload, discard or branch switch
   // ends it.
   const goneEntriesRef = useRef(new Set<string>())
+  // Entries whose refused-save toast with no field errors is up, taken down once a save, reload,
+  // discard or branch switch ends it.
+  const rejectedSavesRef = useRef(new Set<string>())
   // Entries whose "Save as new entry" create is in flight, so a second activation sends none.
   const recreatingRef = useRef(new Set<string>())
   // The draft ids the reconcile effect below has already accounted for. It
@@ -495,6 +512,8 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       timedOutSavesRef.current.clear()
       for (const id of goneEntriesRef.current) notifications.hide(entryGoneToastId(id))
       goneEntriesRef.current.clear()
+      for (const id of rejectedSavesRef.current) notifications.hide(saveRejectedToastId(id))
+      rejectedSavesRef.current.clear()
       notifications.hide(branchLockoutToastId(prevBranchRef.current))
       // Its entries, and their "Open" and "Save as new entry" buttons, are the old branch's.
       clearSaveAllResult()
@@ -814,6 +833,12 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     if (goneEntriesRef.current.delete(contentId)) notifications.hide(entryGoneToastId(contentId))
   }
 
+  const hideSaveRejected = (contentId: string) => {
+    if (rejectedSavesRef.current.delete(contentId)) {
+      notifications.hide(saveRejectedToastId(contentId))
+    }
+  }
+
   /**
    * Sticky: the form shows the changes only until the list next refreshes and closes it. Offers the
    * deliberate create on the save's branch. Hidden first so a repeat is announced again.
@@ -1017,6 +1042,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       return
     }
     setErrorState(null)
+    hideSaveRejected(currentId)
 
     options.setBusy(true)
     setSaveInFlight(true)
@@ -1146,18 +1172,32 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       } else {
         const explained = isValidation || isForbidden || isUnavailable
         const lostBranch = isBranchLockout(err)
+        const fieldErrors =
+          err instanceof SaveApiError && isValidation ? err.fieldErrors : undefined
+        // With no field to mark, the toast is all that says why, so it stays until dismissed.
+        const unmarked = isValidation && !fieldErrors?.length
+        // Only the open entry's form shows the list.
+        const listed =
+          fieldErrors?.length && currentIdRef.current === currentId
+            ? listedErrorsMessage(fieldErrors)
+            : undefined
+        if (unmarked) rejectedSavesRef.current.add(currentId)
         notifications.show({
           ...(lostBranch ? { id: branchLockoutToastId(branch) } : {}),
+          ...(unmarked ? { id: saveRejectedToastId(currentId) } : {}),
           ...(isValidation ? { title: 'Save rejected' } : {}),
           ...(isForbidden ? { title: 'Save not allowed' } : {}),
           ...(isUnavailable ? { title: 'Not saved yet' } : {}),
-          message: explained
-            ? (accessRefusalMessage(err instanceof SaveApiError ? err.code : undefined) ??
-              err.message)
-            : 'Save failed',
+          message:
+            listed ??
+            (explained
+              ? (accessRefusalMessage(err instanceof SaveApiError ? err.code : undefined) ??
+                err.message)
+              : 'Save failed'),
           color: isUnavailable ? 'yellow' : 'red',
           // No longer being able to open the branch needs the user to choose another.
-          autoClose: lostBranch ? false : getNotificationDuration(explained ? 8000 : 6000),
+          autoClose:
+            lostBranch || unmarked ? false : getNotificationDuration(explained ? 8000 : 6000),
           withCloseButton: true,
         })
         if (lostBranch) latestOptionsRef.current.onBranchAccessLost?.()
@@ -1267,6 +1307,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       setLoadedValues((prev) => ({ ...prev, [id]: saved }))
       if (timedOutSavesRef.current.delete(id)) notifications.hide(saveTimedOutToastId(id))
       hideEntryGone(id)
+      hideSaveRejected(id)
     }
 
     try {
@@ -1409,6 +1450,8 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     timedOutSavesRef.current.clear()
     for (const id of goneEntriesRef.current) notifications.hide(entryGoneToastId(id))
     goneEntriesRef.current.clear()
+    for (const id of rejectedSavesRef.current) notifications.hide(saveRejectedToastId(id))
+    rejectedSavesRef.current.clear()
     clearSaveAllResult()
     if (saveAllRunningRef.current) {
       for (const id of Object.keys(latestRef.current.drafts)) settledDuringRunRef.current.add(id)
@@ -1461,6 +1504,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     }
     options.onDraftsReset?.(currentId)
     hideEntryGone(currentId)
+    hideSaveRejected(currentId)
     settleEntry(currentId)
     setErrorState(null)
     setDrafts((prev) => {
@@ -1536,6 +1580,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         notifications.hide(saveTimedOutToastId(currentId))
       }
       hideEntryGone(currentId)
+      hideSaveRejected(currentId)
       settleEntry(currentId)
       setLoadedValues((prev) => ({ ...prev, [currentId]: loaded }))
       // Drop the draft rather than seeding it with `loaded`. `effectiveValue`

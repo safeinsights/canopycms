@@ -10,7 +10,7 @@ export interface PreviewErrorBoundaryProps {
   reportError: ReportPreviewError
   /** The draft the children render: a new value makes a failed boundary try them again. */
   data: unknown
-  /** Rendered in place of children that threw. Defaults to a plain sentence with the error. */
+  /** Rendered in place of children that threw. Defaults to a plain sentence. */
   fallback?: (error: Error) => ReactNode
   /** The field the children render, for a boundary around one part of a page. Its report names it. */
   fieldPath?: string
@@ -63,7 +63,9 @@ export class PreviewErrorBoundary extends Component<
   private report(error: Error | null) {
     const { reportError, fieldPath } = this.props
     reportError(
-      error && `The preview could not render this draft: ${error.message}`,
+      // The error itself is for a developer: React logs it in the preview's console.
+      error &&
+        "The preview can't show this draft yet. Your edits are safe, and it tries again as you type.",
       fieldPath,
       this,
     )
@@ -74,6 +76,6 @@ export class PreviewErrorBoundary extends Component<
     if (!error) return this.props.children
     if (window.parent === window) throw error
     const { fallback } = this.props
-    return fallback ? fallback(error) : <p>This draft could not be shown: {error.message}</p>
+    return fallback ? fallback(error) : <p>The preview can&apos;t show this draft.</p>
   }
 }
