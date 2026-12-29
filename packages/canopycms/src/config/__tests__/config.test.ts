@@ -1411,6 +1411,41 @@ describe('editor.previewBase validation', () => {
   })
 })
 
+describe('editor.preview validation', () => {
+  const withPreview = (preview: unknown) =>
+    validateCanopyConfig({ ...gitAuthor, editor: { preview } } as Parameters<
+      typeof validateCanopyConfig
+    >[0]).editor?.preview
+
+  it.each([
+    [true],
+    [false],
+    [{}],
+    [{ default: false }],
+    [{ default: false, entryTypes: { post: true, default: false } }],
+  ])('accepts %j, unchanged, and hands it to the editor', (preview) => {
+    expect(withPreview(preview)).toEqual(preview)
+    expect(
+      defineCanopyConfig({ ...gitAuthor, editor: { preview } }).client().editor?.preview,
+    ).toEqual(preview)
+  })
+
+  it('stays unset when the config does not set it', () => {
+    expect(withPreview(undefined)).toBeUndefined()
+  })
+
+  it.each([
+    ['a type beside entryTypes', { post: false }],
+    ['a route', { entryTypes: { post: '/blog' } }],
+    ['a list of types', { entryTypes: ['post'] }],
+    ['a string', 'off'],
+    ['null', null],
+    ['a non-boolean default', { default: 'off' }],
+  ])('refuses %s, saying what it takes', (_name, preview) => {
+    expect(() => withPreview(preview)).toThrow(/editor\.preview must be true, false, or/)
+  })
+})
+
 describe('mdxAllow site default', () => {
   const mdxAllow = { components: { Callout: {} }, htmlTags: [], expressions: false }
 

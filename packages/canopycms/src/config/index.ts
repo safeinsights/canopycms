@@ -48,6 +48,7 @@ export type {
   MediaConfig,
   // Editor
   CanopyEditorConfig,
+  EditorPreviewConfig,
   // Config types
   BranchSharingConfig,
   DefaultBranchAccess,

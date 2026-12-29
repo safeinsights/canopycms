@@ -212,7 +212,7 @@ const stubApi = () => {
   }
 }
 
-const renderEditor = () =>
+const renderEditor = (props: Partial<React.ComponentProps<typeof Editor>> = {}) =>
   renderWithProviders(
     <Editor
       entries={[hello, world]}
@@ -222,6 +222,7 @@ const renderEditor = () =>
       operatingMode="dev"
       themeOptions={{}}
       previewPrefix="/preview"
+      {...props}
     />,
   )
 
@@ -377,5 +378,61 @@ describe('the site header and footer toggle', () => {
         .getByRole('button', { name: 'Show site header and footer' })
         .getAttribute('aria-pressed'),
     ).toBe('false')
+  })
+})
+
+describe('an entry with no preview', () => {
+  const NO_PREVIEW = 'No preview for this entry.'
+  const open = async (entry: EditorEntry) => {
+    fireEvent.click(await screen.findByTestId(`entry-nav-item-${entry.slug}`))
+  }
+
+  it('gives way to the sentence when its page says it has no view, and is asked again', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize preview' }))
+
+    sayReady({ noView: true })
+    expect(iframe()).toBeNull()
+    expect(screen.getByText(NO_PREVIEW)).toBeTruthy()
+    expect(screen.queryByTestId('preview-toolbar')).toBeNull()
+    expect(screen.getByDisplayValue('Hello title')).toBeTruthy()
+
+    // Another entry frames its own page: the report was about one entry.
+    fireEvent.click(screen.getByTestId('content-panel-toggle'))
+    await open(world)
+    await api.release(world, 'World title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(worldSrc))
+    expect(screen.queryByText(NO_PREVIEW)).toBeNull()
+
+    await open(hello)
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+  })
+
+  it.each([
+    ['its type is off', { entryTypes: { post: false } }],
+    ['the default is off', { default: false }],
+    ['preview is off', false],
+  ] as const)('frames nothing when %s, and still shows its URL', async (_name, preview) => {
+    const api = stubApi()
+    renderEditor({ preview })
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(screen.getByDisplayValue('Hello title')).toBeTruthy())
+    expect(iframe()).toBeNull()
+    expect(screen.getByText(NO_PREVIEW)).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('content-panel-toggle'))
+    expect((await screen.findByTestId('entry-nav-item-hello')).textContent).toContain(
+      '/posts/hello',
+    )
+  })
+
+  it('frames the types turned on over a default of off', async () => {
+    const api = stubApi()
+    renderEditor({ preview: { default: false, entryTypes: { post: true } } })
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
   })
 })

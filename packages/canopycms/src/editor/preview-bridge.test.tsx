@@ -57,17 +57,20 @@ const PreviewValue = ({
   path,
   editorOrigin,
   siteChrome,
+  noView,
 }: {
   initialData: { value: string }
   path?: string
   editorOrigin?: string
   siteChrome?: boolean
+  noView?: boolean
 }) => {
   const { data, highlightEnabled, fieldProps } = useCanopyPreview<{ value: string }>({
     initialData,
     path,
     editorOrigin,
     siteChrome,
+    noView,
   })
   return (
     <div data-testid="value" data-highlight={String(highlightEnabled)} {...fieldProps('value')}>
@@ -570,6 +573,19 @@ describe('useCanopyPreview', () => {
     )
   })
 
+  it('says in the handshake that the page has no view, also to an editor on another origin', () => {
+    const parentWin = simulateFramed()
+    window.history.pushState({}, '', '/authors/alice')
+    render(
+      <PreviewValue initialData={{ value: '' }} editorOrigin="https://editor.example" noView />,
+    )
+
+    expect(parentWin.postMessage).toHaveBeenCalledWith(
+      { type: CANOPY_PREVIEW_READY, path: '/authors/alice', noView: true },
+      'https://editor.example',
+    )
+  })
+
   it('does not post the ready handshake when not framed', () => {
     window.history.pushState({}, '', '/posts/standalone-ready')
     render(<PreviewValue initialData={{ value: 'initial' }} />)
@@ -640,6 +656,48 @@ describe('PreviewFrame', () => {
         window.location.origin,
       ),
     )
+  })
+})
+
+describe('PreviewFrame - a page with no view', () => {
+  const crossOrigin = 'https://site.example'
+  const setUp = (src: string) => {
+    const onNoView = vi.fn()
+    const { container } = render(
+      <PreviewFrame src={src} path="/x" data={{ value: 'draft' }} onNoView={onNoView} />,
+    )
+    const { contentWindow } = container.querySelector('iframe') as HTMLIFrameElement
+    const postSpy = vi.spyOn(contentWindow as Window, 'postMessage').mockImplementation(() => {})
+    const say = (extra: Record<string, unknown>, origin: string, source = contentWindow) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: CANOPY_PREVIEW_READY, path: '/x', ...extra },
+            origin,
+            source,
+          }),
+        )
+      })
+    return { onNoView, postSpy, say }
+  }
+
+  it.each([
+    ['the editor’s own origin', '/preview/x?branch=main', window.location.origin],
+    ['another origin', `${crossOrigin}/preview/x?branch=main`, crossOrigin],
+  ])('is reported from %s, and sent no draft', (_name, src, origin) => {
+    const { onNoView, postSpy, say } = setUp(src)
+    postSpy.mockClear()
+    say({ noView: true }, origin)
+    expect(onNoView).toHaveBeenCalledTimes(1)
+    expect(postSpy).not.toHaveBeenCalled()
+  })
+
+  it('is not taken from another origin or window, or from anything but `true`', () => {
+    const { onNoView, say } = setUp('/preview/x?branch=main')
+    say({ noView: true }, 'https://evil.example')
+    say({ noView: true }, window.location.origin, window)
+    for (const noView of [undefined, false, 'true', 1, {}]) say({ noView }, window.location.origin)
+    expect(onNoView).not.toHaveBeenCalled()
   })
 })
 

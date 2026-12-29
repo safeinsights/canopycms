@@ -402,6 +402,16 @@ export interface EditorSignInProps {
   sessionRejected: boolean
 }
 
+/** Which entries the editor's preview pane shows; see `CanopyEditorConfig.preview`. */
+export type EditorPreviewConfig =
+  | boolean
+  | {
+      /** For entries no other rule names. Default `true`. */
+      readonly default?: boolean
+      /** By entry type name, in whatever collection the type appears. */
+      readonly entryTypes?: Readonly<Record<string, boolean>>
+    }
+
 export interface CanopyEditorConfig {
   title?: string
   theme?: unknown
@@ -427,6 +437,19 @@ export interface CanopyEditorConfig {
    * value skips this prefix.
    */
   previewPrefix?: string
+  /**
+   * Switches the preview pane off, where it says "No preview for this entry." instead of framing
+   * a page: `false` for every entry, whatever `previewBase` says, or by entry type.
+   * `{ default: false, entryTypes: { post: true } }` previews posts only.
+   *
+   * The most specific rule wins: a root entry's own `previewBase` key, then `entryTypes`, then the
+   * collection's `previewBase` key (a route is on, `false` off), then `default`. A type turned on
+   * in a collection whose `previewBase` is `false` previews at its own `urlPath`.
+   *
+   * Unlike `previewBase: false`, off does not say the entry has no page: the editor still shows
+   * its URL. A type missing from `createPreviewPage`'s `views` needs no rule here.
+   */
+  preview?: EditorPreviewConfig
   onAccountClick?: () => void
   onLogoutClick?: () => void
   AccountComponent?: React.ComponentType

@@ -91,12 +91,14 @@ export const isTrustedEditorMessage = (event: MessageEvent, editorOrigin?: strin
 /**
  * Preview → editor, once the page listens for drafts: the editor answers with the current draft.
  * `siteChrome` says the page renders the site's header and footer when its URL carries
- * `chrome=1`, so the editor offers the toggle that adds it.
+ * `chrome=1`, so the editor offers the toggle that adds it. `noView` says the page has nothing to
+ * show for its entry, so the editor shows "No preview for this entry." instead of framing it.
  */
 export interface PreviewReadyMessage {
   type: typeof CANOPY_PREVIEW_READY
   path: string
   siteChrome?: boolean
+  noView?: boolean
 }
 
 export interface PreviewFocusMessage {
@@ -172,6 +174,8 @@ export const useCanopyPreview = <T,>(opts: {
    * offers a toggle for them; see `PreviewReadyMessage`.
    */
   siteChrome?: boolean
+  /** This page has nothing to show for its entry; see `PreviewReadyMessage`. */
+  noView?: boolean
 }) => {
   const resolvedPath = resolvePreviewPath(opts.path)
   const editorOrigin = opts.editorOrigin
@@ -179,6 +183,7 @@ export const useCanopyPreview = <T,>(opts: {
   const { data, isLoading } = usePreviewData<T>(resolvedPath, opts.initialData, {
     editorOrigin,
     siteChrome: opts.siteChrome,
+    noView: opts.noView,
   })
   const highlightEnabled = usePreviewHighlight(bridgeOpts)
   usePreviewFocusEmitter(resolvedPath, bridgeOpts)
@@ -218,13 +223,14 @@ export const useCanopyPreview = <T,>(opts: {
 export const usePreviewData = <T,>(
   path: string,
   initialData: T,
-  opts?: { editorOrigin?: string; siteChrome?: boolean },
+  opts?: { editorOrigin?: string; siteChrome?: boolean; noView?: boolean },
 ): { data: T; isLoading: PreviewLoadingState<T> } => {
   const [data, setData] = useState<T>(initialData)
   // Every key of the loading state is optional, so an empty object is a valid one.
   const [isLoading, setIsLoading] = useState<PreviewLoadingState<T>>({} as PreviewLoadingState<T>)
   const editorOrigin = opts?.editorOrigin
   const siteChrome = opts?.siteChrome === true
+  const noView = opts?.noView === true
 
   useEffect(() => {
     // Only listen when actually framed by an editor; a standalone page (including
@@ -252,11 +258,12 @@ export const usePreviewData = <T,>(
         type: CANOPY_PREVIEW_READY,
         path,
         ...(siteChrome ? { siteChrome } : {}),
+        ...(noView ? { noView } : {}),
       }
       window.parent.postMessage(ready, target)
     }
     return () => window.removeEventListener('message', handler)
-  }, [path, editorOrigin, siteChrome])
+  }, [path, editorOrigin, siteChrome, noView])
 
   return { data, isLoading }
 }

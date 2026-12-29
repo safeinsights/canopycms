@@ -20,11 +20,11 @@ export default defineCanopyConfig({
       },
     },
     // `app/page.tsx` serves the home singleton at `/` through `useCanopyPreview`; posts preview on
-    // the `createPreviewPage` route; settings has no page.
+    // the `createPreviewPage` route, which has no view for settings.
     previewBase: {
       'content/home': '/',
       'content/posts': '/preview/posts',
-      'content/settings': false,
+      'content/settings': '/preview/settings',
     },
   },
 })

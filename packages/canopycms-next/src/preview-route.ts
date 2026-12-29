@@ -7,4 +7,6 @@ export interface PreviewRouteProps {
   previewAssetBase?: string
   /** The route has a `layout`, so the view tells the editor it can show the site's header and footer. */
   previewSiteChrome?: boolean
+  /** The entry's type has no view: tell the editor so, and render a sentence instead of the view. */
+  previewNoView?: boolean
 }

@@ -106,6 +106,22 @@ describe('withCanopyPreview', () => {
       })
     })
 
+    it('tells the bridge there is no view, and renders a sentence instead of the one it wraps', () => {
+      vi.mocked(useCanopyPreview).mockReturnValue({ data: undefined } as never)
+      const View = vi.fn(() => null)
+
+      const element = (
+        withCanopyPreview(View) as (props: {
+          initialData: undefined
+          previewNoView: boolean
+        }) => ReactElement<Record<string, unknown>>
+      )({ initialData: undefined, previewNoView: true })
+
+      expect(useCanopyPreview).toHaveBeenLastCalledWith(expect.objectContaining({ noView: true }))
+      expect(element.type).toBe('p')
+      expect(element.props.children).toBe('No preview for this entry.')
+    })
+
     it('keeps the asset base out of the props adopter code writes against', () => {
       const Preview = withCanopyPreview<{ title: string }>(() => null)
       expect(() =>

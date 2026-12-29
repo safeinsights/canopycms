@@ -42,7 +42,7 @@ export interface PreviewLoadContext {
  * A view and the server loader that feeds its `extras` prop. Make one with `previewView`.
  *
  * `load` runs on the server, once per request, after the entry is read and its view found, so an
- * entry type with no view is a 404 without running it. It may throw, or call `notFound()`: either
+ * entry type with no view never runs one. It may throw, or call `notFound()`: either
  * rejects the page rather than rendering.
  *
  * Its result reaches the browser like any RSC prop, so it must be RSC-serializable: plain data
@@ -91,8 +91,8 @@ export interface CreatePreviewPageOptions {
   /**
    * The view for each entry type the preview route serves, keyed by entry type name, each made by
    * `withCanopyPreview` (`canopycms-next/preview`) in a `'use client'` module, or a
-   * `previewView({ view, load })` pair when the view needs more than the entry. An entry whose
-   * type has no view is a 404.
+   * `previewView({ view, load })` pair when the view needs more than the entry. For an
+   * entry whose type has no view, the editor says it has no preview.
    */
   views: Record<string, PreviewView | ErasedPreviewViewWithLoader>
   /**
@@ -125,6 +125,21 @@ let previewRequestScope: (() => PreviewRequest) | undefined
 // serves every request.
 const previewRequest = () => (previewRequestScope ??= cache((): PreviewRequest => ({})))()
 const readPreviewRequestAssetBase = (): string | undefined => previewRequest().assetBase
+
+/**
+ * The page for an entry whose type has no view. The frame's status and body are unreadable to an
+ * editor on another origin, so a page has to post that there is none, and only a client module
+ * can. Importing one here would ship it with every public page, so the first of the adopter's own
+ * views posts it: `withCanopyPreview` renders no view for `previewNoView`. With no views, a 404.
+ */
+const noViewPage = ({ views, editorOrigin }: CreatePreviewPageOptions): ReactElement => {
+  const [first] = Object.values(views)
+  if (!first) notFound()
+  const View = (hasLoader(first) ? first.view : first) as (
+    props: CanopyPreviewProps<undefined> & PreviewRouteProps,
+  ) => ReactNode
+  return <View initialData={undefined} editorOrigin={editorOrigin} previewNoView />
+}
 
 /** The props Next passes a `[[...path]]` page. */
 export interface PreviewPageProps {
@@ -168,7 +183,7 @@ export function createPreviewPageFor(
     const viewEntry = Object.prototype.hasOwnProperty.call(options.views, entryType)
       ? options.views[entryType]
       : undefined
-    if (!viewEntry) notFound()
+    if (!viewEntry) return noViewPage(options)
     // From here the response is a preview, so its `/assets/t/` URLs go behind the signed-in route:
     // server components (a `load`, `extras`) through the getter, the view through its prop.
     const previewAssetBase = readAssetBase(authenticatedAssetBase(config.basePath))

@@ -57,11 +57,31 @@ const devConfigSchema = z.object({
   contentSync: devContentSyncSchema.optional(),
 })
 
+// Strict, so a type name written beside `entryTypes` rather than in it fails the parse.
+const editorPreviewSchema = z.union(
+  [
+    z.boolean(),
+    z
+      .object({
+        default: z.boolean().optional(),
+        entryTypes: z.record(z.boolean()).optional(),
+      })
+      .strict(),
+  ],
+  {
+    errorMap: () => ({
+      message:
+        'editor.preview must be true, false, or { default?: boolean, entryTypes?: { <entry type>: boolean } }',
+    }),
+  },
+)
+
 const editorConfigSchema = z.object({
   title: z.string().optional(),
   theme: z.unknown().optional(),
   previewBase: z.record(z.union([z.string(), z.literal(false)])).optional(),
   previewPrefix: previewPrefixSchema.optional(),
+  preview: editorPreviewSchema.optional(),
   // UI handler functions (runtime only, don't serialize)
   onAccountClick: z.function().returns(z.void()).optional(),
   onLogoutClick: z.function().returns(z.void()).optional(),
