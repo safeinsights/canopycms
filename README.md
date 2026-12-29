@@ -13,7 +13,7 @@ A schema-driven, branch-aware content management system for git-backed, statical
 
 ## Requirements
 
-- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.2.3`, or `16.x` excluding `16.2.x` (see [Known-bad version: Next 16.2.x](#known-bad-version-next-162x)). This is `canopycms-next`'s `next` peer dependency range — installing outside it triggers your package manager's peer-dependency warning.
+- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.5.21`, or `16.x` excluding `16.2.x` (see [Known-bad version: Next 16.2.x](#known-bad-version-next-162x)). This is `canopycms-next`'s `next` peer dependency range — installing outside it triggers your package manager's peer-dependency warning.
 - **React**: `^18.0.0` or `^19.0.0`
 - **Node.js**: `>=22.12.0`, both to consume the published packages and to work in this monorepo (`.nvmrc` pins the major). The packages are ESM-only and reach CommonJS consumers through `require(esm)`, which Node unflagged in 22.12.0, so a CommonJS project cannot load them on anything earlier.
 
