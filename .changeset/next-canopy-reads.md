@@ -1,5 +1,6 @@
 ---
 'canopycms': minor
+'canopycms-next': minor
 ---
 
 ### One call replaces the `lib/canopy.ts` wrappers, and reads check the entry type
@@ -22,7 +23,7 @@ share one loader. `createNextCanopyContext` still works.
 naming what your site uses. In the API route, `export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers`.
 Type a loader's reads as `CanopyReads<EntryTypes>`; call it with `onBranch()` from a page and
 `onBranch(branch)` from a `previewView` `load`. See [Live Preview](../README.md#live-preview).
-A test double typed as `CanopyContext` or `CanopyBuildContext` needs an `onBranch`.
+A test double typed as `CanopyContext` or `CanopyBuildContext` needs an `onBranch`, and a [`readSibling`](./read-sibling.md).
 
 **Now deletable.** Hand-written functions that only await the context, the five route exports,
 `meta.entryType` guards after `readByUrlPath`, entry-type parsing from `meta.physicalPath`, and

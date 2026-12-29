@@ -7,8 +7,11 @@ import type { ReportPreviewError } from './preview-bridge'
 /** What a site's renderer makes of a draft body. */
 export interface PreviewBodyResult {
   content: ReactNode
-  /** What the author should fix, each a sentence the editor can show. Empty when all is well. */
-  issues: readonly string[]
+  /**
+   * What the author should fix, each a sentence the editor can show, alone or as `renderMdx` gives
+   * it. Empty when all is well.
+   */
+  issues: ReadonlyArray<string | { readonly message: string }>
   /** The body does not parse, so `content` is no use and the last good content stays up. */
   failed: boolean
 }
@@ -48,7 +51,8 @@ export const usePreviewBody = ({
 
   const [reporter] = useState(() => ({}))
   const message =
-    result.issues.join('; ') || (result.failed ? 'The preview could not render this text' : null)
+    result.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)).join('; ') ||
+    (result.failed ? 'The preview could not render this text' : null)
   useEffect(() => {
     reportError(message, fieldPath, reporter)
   }, [message, reportError, fieldPath, reporter])

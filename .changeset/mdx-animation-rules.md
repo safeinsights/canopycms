@@ -5,7 +5,7 @@
 <!-- migration
 area: MDX
 action: List values that pick tags
-row: One MDX rule set for authored and plugin elements
+row: List the values of props that pick a tag
 extends: mdx-safe-render
 -->
 
@@ -23,14 +23,16 @@ an author wrote it or a plugin made it. They now also refuse:
 - `<style>` and `<iframe>` elements made by a plugin.
 
 `mdxAllow.propValues` closes one prop to the values it lists, or says with `'text'` that the prop is only
-shown, and narrows nothing else. It applies on top of `components`. A field's merge into the site's by
-prop, and replace the site's entry for the same prop.
+shown, and narrows nothing else. It applies on top of `components`. A field's entry replaces the
+site's for the same prop.
 `renderMdx` takes a field's own allowlist as `fieldAllow`. A field already holding something now refused
 saves while unchanged.
 
 **To adopt.** These rules guarantee what HTML authors and plugins can produce, and what values reach a
-component's props, not what the component does with them. If one picks its element from a prop, or
-spreads its props onto one, list its props' values: `propValues: { Heading: { as: ['h2', 'h3'] } }`. One
-that puts a prop into raw HTML, a script or evaluated code is outside the guarantee even then. See
+component's props, not what the component does with them. If one picks its element from a prop, list that
+prop's values: `propValues: { Heading: { as: ['h2', 'h3'] } }`. If one spreads its props onto an element,
+list them all, in `components.<Name>.props`. One that puts a prop into raw HTML, a script or evaluated code
+is outside the guarantee even then. If a prop only shows text and may hold a word such as `Style` or `Object`,
+say so, even where `components` says `'string'`: `propValues: { Callout: { title: 'text' } }`. See
 [MDX content cannot run code](../README.md#mdx-content-cannot-run-code). If a plugin makes a frame or a
 `<style>`, have it name one of your components instead.
