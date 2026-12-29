@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { DataPathSegment } from './editor/entry-diff'
 import type { FieldConflictKind, KeyRemap, SidePaths } from './merge/entry-merge'

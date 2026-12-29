@@ -4,7 +4,7 @@
  * `PATCH /:branch/access` (api/branch.ts).
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import type {

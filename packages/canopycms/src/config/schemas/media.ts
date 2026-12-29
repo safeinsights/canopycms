@@ -2,7 +2,7 @@
  * Zod schemas for media adapter configuration validation.
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { relativePathSchema } from './collection'
 import { uploadTargetUrlSchema } from './url'

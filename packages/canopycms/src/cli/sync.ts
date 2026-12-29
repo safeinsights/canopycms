@@ -16,7 +16,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import * as p from '@clack/prompts'
-import { z } from 'zod'
+import * as z from 'zod'
 import { resolveBranchParam, type BranchParamConfig } from '../branch-param'
 import { readBranchMetadataFile } from '../branch-metadata-file'
 import { namesNoWorkspace, resolveBranchPath } from '../paths/branch'

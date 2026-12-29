@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import { branchParamSchema } from './validators'
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import type { BranchContext } from '../types'
