@@ -1,5 +1,4 @@
-import { cache, type ReactElement, type ReactNode } from 'react'
-import { notFound } from 'next/navigation'
+import type { ReactElement, ReactNode } from 'react'
 import type { CanopyConfig } from 'canopycms'
 import {
   authenticatedAssetBase,
@@ -9,6 +8,7 @@ import {
 } from 'canopycms/server'
 import type { CanopyPreviewProps } from './preview'
 import type { PreviewRouteProps } from './preview-route'
+import { cache } from './request-cache'
 
 type ReadEntry = NonNullable<Awaited<ReturnType<CanopyContext['readByUrlPath']>>>
 
@@ -130,11 +130,14 @@ const readPreviewRequestAssetBase = (): string | undefined => previewRequest().a
  * The page for an entry whose type has no view. The frame's status and body are unreadable to an
  * editor on another origin, so a page has to post that there is none, and only a client module
  * can. Importing one here would ship it with every public page, so the first of the adopter's own
- * views posts it: `withCanopyPreview` renders no view for `previewNoView`. With no views, a 404.
+ * views posts it: `withCanopyPreview` renders no view for `previewNoView`. `undefined` with no views.
  */
-const noViewPage = ({ views, editorOrigin }: CreatePreviewPageOptions): ReactElement => {
+const noViewPage = ({
+  views,
+  editorOrigin,
+}: CreatePreviewPageOptions): ReactElement | undefined => {
   const [first] = Object.values(views)
-  if (!first) notFound()
+  if (!first) return undefined
   const View = (hasLoader(first) ? first.view : first) as (
     props: CanopyPreviewProps<undefined> & PreviewRouteProps,
   ) => ReactNode
@@ -166,24 +169,27 @@ export function createPreviewPageFor(
   config: Partial<Pick<CanopyConfig, 'deployedAs' | 'basePath'>> = {},
 ): (props: PreviewPageProps) => Promise<ReactElement> {
   return async function CanopyPreviewPage({ params, searchParams }) {
-    if (config.deployedAs === 'static') notFound()
+    // Imported here, and by this name: plain Node cannot resolve it at load, and Turbopack gives
+    // `next/navigation.js` the client build, which breaks the build of a route handler.
+    const { notFound } = await import('next/navigation')
+    if (config.deployedAs === 'static') return notFound()
     const [{ path = [] }, query] = await Promise.all([params, searchParams])
     const branch = query.branch
-    if (Array.isArray(branch)) notFound()
+    if (Array.isArray(branch)) return notFound()
     const Layout = options.layout
     const inLayout = (view: ReactElement): ReactElement =>
       Layout ? <Layout chrome={query.chrome === '1'}>{view}</Layout> : view
     const canopy = await getCanopy()
     // Branch ACLs can grant an anonymous user the base branch, and this route is deployed like the
     // editor's routes (canopycms-cdk's `attachTo` `previewPrefix`), outside any site-wide gate.
-    if (canopy.user.type === 'anonymous') notFound()
+    if (canopy.user.type === 'anonymous') return notFound()
     const result = await canopy.readByUrlPath<never>(`/${path.join('/')}`, { branch })
-    if (!result) notFound()
+    if (!result) return notFound()
     const { entryType } = result.meta
     const viewEntry = Object.prototype.hasOwnProperty.call(options.views, entryType)
       ? options.views[entryType]
       : undefined
-    if (!viewEntry) return noViewPage(options)
+    if (!viewEntry) return noViewPage(options) ?? notFound()
     // From here the response is a preview, so its `/assets/t/` URLs go behind the signed-in route:
     // server components (a `load`, `extras`) through the getter, the view through its prop.
     const previewAssetBase = readAssetBase(authenticatedAssetBase(config.basePath))

@@ -636,6 +636,21 @@ describe('entryToMetadata', () => {
     expect(metadata.twitter?.images).toEqual([`${SITE}/covers/a.jpg`])
   })
 
+  it('resolves fallbackOgImage like an entry image, in both cards, wherever the SEO group is', () => {
+    const metadata = entryToMetadata(
+      { seo: { ogImage: '' } },
+      {
+        group: 'seo',
+        siteUrl: 'https://example.com',
+        trailingSlash: true,
+        fallbackOgImage: '/covers/default.jpg',
+      },
+    )
+
+    expect(metadata.openGraph?.images).toEqual([{ url: 'https://example.com/covers/default.jpg' }])
+    expect(metadata.twitter?.images).toEqual(['https://example.com/covers/default.jpg'])
+  })
+
   it('leaves an absolute og image untouched', () => {
     const metadata = entryToMetadata({ ogImage: 'https://cdn.example.com/a.png' }, { path: '/x' })
 

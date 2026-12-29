@@ -50,6 +50,7 @@ export const CanopyEditor: React.FC<CanopyEditorProps> = ({
     <ApiClientProvider basePath={config.basePath} editorMode={config.mode}>
       <EditorAuthGate
         SignInComponent={config.editor?.SignInComponent}
+        SessionObserver={config.editor?.SessionObserver}
         themeOptions={resolvedTheme}
         editorMode={config.mode}
       >

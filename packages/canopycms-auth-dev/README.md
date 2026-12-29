@@ -223,70 +223,32 @@ export { useDevAuthConfig, DevSignIn }
 
 You can configure your app to switch between dev auth and production auth (like Clerk) using environment variables:
 
+`editorAuthMode` makes the choice on both sides. It answers `'clerk'` in `prod` whatever the
+variable says, because dev auth verifies no credential. `canopycms init --auth clerk` writes both
+files.
+
 ### Server-side (app/lib/canopy.ts)
 
 ```ts
-import { createNextCanopyContext } from 'canopycms-next'
+import { editorAuthMode } from 'canopycms'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
-import type { AuthPlugin } from 'canopycms/auth'
 import config from '../../canopycms.config'
 
-function getAuthPlugin(): AuthPlugin {
-  const authMode = process.env.CANOPY_AUTH_MODE || 'dev'
-
-  if (authMode === 'dev') {
-    return createDevAuthPlugin()
-  }
-
-  if (authMode === 'clerk') {
-    return createClerkAuthPlugin({
-      useOrganizationsAsGroups: true,
-    })
-  }
-
-  throw new Error(`Invalid CANOPY_AUTH_MODE: "${authMode}". Must be "dev" or "clerk".`)
-}
-
-const canopyContext = createNextCanopyContext({
-  config: config.server,
-  authPlugin: getAuthPlugin(),
-})
-
-export const getCanopy = canopyContext.getCanopy
-export const handler = canopyContext.handler
+const authPlugin =
+  editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
+    ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
+    : createDevAuthPlugin()
+// pass authPlugin to createNextCanopyContext
 ```
 
 ### Client-side (app/edit/page.tsx)
 
 ```tsx
-'use client'
+const authMode = editorAuthMode(config.client().mode, process.env.NEXT_PUBLIC_CANOPY_AUTH_MODE)
 
-import { useClerkAuthConfig } from 'canopycms-auth-clerk/client'
-import { useDevAuthConfig } from 'canopycms-auth-dev/client'
-import { NextCanopyEditorPage } from 'canopycms-next/client'
-import config from '../../canopycms.config'
-
-function useAuthConfig() {
-  const authMode = process.env.NEXT_PUBLIC_CANOPY_AUTH_MODE || 'dev'
-
-  if (authMode === 'dev') {
-    return useDevAuthConfig()
-  }
-
-  if (authMode === 'clerk') {
-    return useClerkAuthConfig()
-  }
-
-  throw new Error(`Invalid NEXT_PUBLIC_CANOPY_AUTH_MODE: "${authMode}". Must be "dev" or "clerk".`)
-}
-
-export default function EditPage() {
-  const authConfig = useAuthConfig()
-  const clientConfig = config.client(authConfig)
-  const EditorPage = NextCanopyEditorPage(clientConfig)
-  return <EditorPage />
-}
+// Chosen once, so each render calls exactly one auth hook.
+export default authMode === 'clerk' ? ClerkEditPage : DevEditPage
 ```
 
 ### Environment Configuration

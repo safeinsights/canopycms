@@ -71,6 +71,7 @@ export type {
   CanopyClientConfig,
   ClientOnlyFields,
   EditorSignInProps,
+  EditorSessionObserverProps,
   // Save-time validation hook
   EntryValidationIssue,
   ValidateEntryInput,
@@ -90,6 +91,7 @@ export {
 export { collectionSchema, entryTypeSchema, relativePathSchema } from './schemas/collection'
 export { permissionTargetSchema, pathPermissionSchema } from './schemas/permissions'
 export { mediaSchema } from './schemas/media'
+export { s3MediaFromEnv, type S3MediaEnvValues } from './s3-media-from-env'
 
 export { flattenSchema, normalizePathValue } from './flatten'
 export { validateCanopyConfig, ensureSelectFieldsHaveOptions } from './validation'

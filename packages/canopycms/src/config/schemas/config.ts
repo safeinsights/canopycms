@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { AuthPlugin } from '../../auth/plugin'
 import type { EntryLinkUrlResolver } from '../../entry-link-resolver'
 import type { SeoFields } from '../../static/seo'
-import type { EditorSignInProps, ValidateEntryHook } from '../types'
+import type { EditorSessionObserverProps, EditorSignInProps, ValidateEntryHook } from '../types'
 import { relativePathSchema } from './collection'
 import { mdxAllowlistSchema } from './field'
 import { mediaSchema } from './media'
@@ -87,6 +87,7 @@ const editorConfigSchema = z.object({
   AccountComponent: z.custom<React.ComponentType>().optional(),
   // Optional: provider sign-in UI for signed-out users (see EditorSignInProps)
   SignInComponent: z.custom<React.ComponentType<EditorSignInProps>>().optional(),
+  SessionObserver: z.custom<React.ComponentType<EditorSessionObserverProps>>().optional(),
 })
 
 const seoFieldNameSchema = z.string().min(1).optional()
