@@ -4,7 +4,15 @@
  */
 
 import type { MdxPropAllow } from '../config/types'
-import { FORBIDDEN_ATTRIBUTES, SAFE_HTML_TAGS, isComponentName } from './mdx-allowlist'
+import {
+  FORBIDDEN_ATTRIBUTES,
+  REFUSED_TAGS,
+  SAFE_HTML_TAGS,
+  isComponentName,
+  isEventHandlerAttribute,
+  isHandlerProp,
+  isRefusedComponentProp,
+} from './mdx-allowlist'
 import type { ResolvedMdxAllowlist } from './mdx-allowlist'
 
 /** Something in a body its policy refuses. */
@@ -187,6 +195,8 @@ function readLiteral(node: unknown): { value: LiteralValue } | undefined {
         const item = readLiteral(property.value)
         // `__proto__` sets an object's prototype, here and wherever a component copies the object.
         if (item === undefined || name === undefined || name === '__proto__') return undefined
+        // A deep merge would follow `constructor.prototype` to the object every other inherits from.
+        if (name === 'constructor' && isRecord(item.value)) return undefined
         values[String(name)] = item.value
       }
       return { value: values }
@@ -218,8 +228,9 @@ export function programLiteral(estree: unknown): { value: LiteralValue } | undef
 function urlScheme(url: string): string | undefined {
   // Browsers drop ASCII tab and newline anywhere and C0 controls and spaces at the ends;
   // dropping every one of them anywhere can only find a scheme where a browser finds none.
+  // `\s` adds what a component's own `trim()` drops.
   // eslint-disable-next-line no-control-regex
-  const compact = url.replace(/[\u0000-\u0020\u007f]/g, '')
+  const compact = url.replace(/[\u0000-\u0020\u007f\s]/g, '')
   return /^([a-z][a-z0-9+.-]*):/i.exec(compact)?.[1]?.toLowerCase()
 }
 
@@ -240,22 +251,51 @@ export function scriptScheme(value: string): string | undefined {
   return scheme === 'javascript' || scheme === 'vbscript' ? scheme : undefined
 }
 
-/** Every string a literal holds, and every key of its objects. */
-function literalParts(value: LiteralValue): { strings: string[]; keys: string[] } {
+/** Every string a literal holds, object keys included, and every key with its value. */
+function literalParts(value: LiteralValue): {
+  strings: string[]
+  entries: Array<[string, LiteralValue]>
+} {
   const strings: string[] = []
-  const keys: string[] = []
+  const entries: Array<[string, LiteralValue]> = []
   const pending: LiteralValue[] = [value]
   while (pending.length > 0) {
     const item = pending.pop()
     if (typeof item === 'string') strings.push(item)
+    else if (Array.isArray(item)) for (const child of item) pending.push(child)
     else if (typeof item === 'object' && item !== null) {
       for (const [key, child] of Object.entries(item)) {
-        if (!Array.isArray(item)) keys.push(key)
+        strings.push(key)
+        entries.push([key, child])
         pending.push(child)
       }
     }
   }
-  return { strings, keys }
+  return { strings, entries }
+}
+
+/** Props by which a component commonly picks the tag it renders. */
+const TAG_PROPS = new Set(['as', 'component'])
+
+/** What a prop, or a key inside one, may not be set to by name. */
+function namedValueProblem(name: string, value: LiteralValue): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim().toLowerCase()
+  if (TAG_PROPS.has(name) && (REFUSED_TAGS.has(text) || text === 'iframe' || text === 'style')) {
+    return `${name}="${value}" is not allowed`
+  }
+  // A URL object names its scheme without the colon.
+  if (name === 'protocol' && /^(?:javascript|vbscript):?$/.test(text)) {
+    return `The URL scheme "${text}" is not allowed in ${name}`
+  }
+  return idProblem(name, value)
+}
+
+/** Frameworks read data from elements they find by ids such as `__NEXT_DATA__`. */
+export function idProblem(name: string, value: unknown): string | undefined {
+  return name === 'id' && typeof value === 'string' && value.startsWith('__')
+    ? `id="${value}" is not allowed: ids starting with __ are reserved`
+    : undefined
 }
 
 /** Each URL a `srcset` names: the first token of every comma-separated candidate. */
@@ -306,18 +346,23 @@ function attributeValueIssues(
     const urls = lower === 'srcset' ? srcsetUrls(value) : [value]
     return urls.flatMap((url) => urlIssue(node, url, `${attributeName} on ${tag}`) ?? [])
   }
-  const { strings, keys } = literalParts(typeof value === 'string' ? value : literal.value)
+  const data = typeof value === 'string' ? value : literal.value
+  const { strings, entries } = literalParts(data)
+  const named = [[attributeName, data] as const, ...entries].flatMap(([name, item]) => {
+    const problem = namedValueProblem(name, item)
+    return problem === undefined ? [] : [issue(node, `${problem} on ${tag}`)]
+  })
   // A component that spreads an object prop onto a tag would set these on it.
-  const nested = keys
-    .filter((key) => FORBIDDEN_ATTRIBUTES.has(key.toLowerCase()))
-    .map((key) => issue(node, `${key} inside ${attributeName} on ${tag} is not allowed`))
+  const nested = entries
+    .filter(([key]) => FORBIDDEN_ATTRIBUTES.has(key.toLowerCase()) || isEventHandlerAttribute(key))
+    .map(([key]) => issue(node, `${key} inside ${attributeName} on ${tag} is not allowed`))
   const schemes = strings.flatMap((text) => {
     const scheme = scriptScheme(text)
     return scheme === undefined
       ? []
       : [issue(node, `The URL scheme "${scheme}:" is not allowed in ${attributeName} on ${tag}`)]
   })
-  return [...nested, ...schemes]
+  return [...named, ...nested, ...schemes]
 }
 
 /**
@@ -417,15 +462,15 @@ function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] 
       )
       continue
     }
-    // A tag's `on…` attribute is a handler in any spelling; a component's prop is one by React's
-    // convention, so `online` or `onlyMobile` stays a plain prop.
-    if (isComponent ? /^on[A-Z]/.test(attributeName) : /^on/.test(lower)) {
+    // Any `on…` attribute on a tag; on a component, `online` or `onlyMobile` stays a plain prop.
+    if (isComponent ? isHandlerProp(attributeName) : /^on/.test(lower)) {
       issues.push(issue(node, `${attributeName} on ${tag} is not allowed: event handlers run code`))
       continue
     }
     if (
-      FORBIDDEN_ATTRIBUTES.has(lower) ||
-      (!isComponent && !SAFE_HTML_ATTRIBUTES.has(lower) && !lower.startsWith('aria-'))
+      isComponent
+        ? isRefusedComponentProp(attributeName)
+        : !SAFE_HTML_ATTRIBUTES.has(lower) && !lower.startsWith('aria-')
     ) {
       issues.push(issue(node, `${attributeName} on ${tag} is not allowed`))
       continue

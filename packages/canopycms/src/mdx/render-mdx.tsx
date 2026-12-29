@@ -16,7 +16,7 @@ import type { ResolvedMdxAllowlist } from '../validation/mdx-allowlist'
 import { isRecord } from '../validation/mdx-node-policy'
 import type { MdxIssue } from '../validation/mdx-node-policy'
 import { PLAIN_TAG, prepareHtml, refuseInMarkdown } from './apply-policy'
-import { BLOCKED_NAME, MDX_NODE_TYPES, assertShallow, unravelParagraphs } from './tree'
+import { BLOCKED_NAME, MDX_NODE_TYPES, assertReasonable, unravelParagraphs } from './tree'
 import type { TreeNode } from './tree'
 
 export interface MdxPlaceholderProps {
@@ -27,9 +27,10 @@ export interface MdxPlaceholderProps {
 export interface RenderMdxOptions {
   /**
    * The site's components by name: `Callout` for `<Callout>`, `a` or `h1` for what markdown makes.
-   * As in MDX, a tag written out (`<h1>`) is not replaced.
+   * As in MDX, a tag written out (`<h1>`) is not replaced. `wrapper` has no effect. Typed loosely to
+   * take an `MDXComponents` map; an entry that is no component counts as missing.
    */
-  components: Readonly<Record<string, ElementType | undefined>>
+  components: Readonly<Record<string, unknown>>
   /**
    * The config's `mdxAllow`, so a body renders under the allowlist it saves under. For a field with
    * its own, pass `{ ...siteAllow, ...fieldAllow }`. Omitted: the base policy.
@@ -74,7 +75,7 @@ function createPipeline(options: RenderMdxOptions, allow: ResolvedMdxAllowlist) 
     .use(remarkParse)
     .use(mdxSyntax)
     .use(() => (tree: TreeNode) => {
-      assertShallow(tree)
+      assertReasonable(tree)
       for (const item of refuseInMarkdown(tree, allow)) issues.push(item)
       unravelParagraphs(tree)
     })
@@ -87,14 +88,26 @@ function createPipeline(options: RenderMdxOptions, allow: ResolvedMdxAllowlist) 
 /** Each safe tag under the name `prepareHtml` gives one written out. */
 const PLAIN_TAGS = Object.fromEntries([...SAFE_HTML_TAGS].map((tag) => [`${PLAIN_TAG}${tag}`, tag]))
 
+/** A tag name, a function or class, or an object React made, as `memo` and `forwardRef` do. */
+const isComponent = (value: unknown) =>
+  typeof value === 'function' ||
+  (typeof value === 'string' && value !== '') ||
+  (isRecord(value) && value.$$typeof !== undefined)
+
 function toReact(
   tree: TreeNode,
   earlier: readonly MdxIssue[],
   options: RenderMdxOptions,
   allow: ResolvedMdxAllowlist,
 ): MdxRenderResult {
-  const components = new Map(Object.entries(options.components))
-  const later = prepareHtml(tree, allow, (name) => components.get(name) !== undefined)
+  // Again: the conversion to HTML pads each table row to the width of its table.
+  assertReasonable(tree)
+  const components = new Map(
+    Object.entries(options.components).filter((entry): entry is [string, ElementType] =>
+      isComponent(entry[1]),
+    ),
+  )
+  const later = prepareHtml(tree, allow, (name) => components.has(name))
   components.set(BLOCKED_NAME, options.placeholder ?? DefaultPlaceholder)
 
   const content = toJsxRuntime(tree as Parameters<typeof toJsxRuntime>[0], {
@@ -102,7 +115,6 @@ function toReact(
     jsx,
     jsxs,
     components: { ...Object.fromEntries(components), ...PLAIN_TAGS },
-    ignoreInvalidStyle: true,
     // Named for what it replaces in MDX. It runs nothing: it looks a component up by name, or
     // hands back a value `prepareHtml` read from the syntax.
     createEvaluater: () => ({
@@ -148,10 +160,25 @@ function start(body: string, options: RenderMdxOptions) {
   const { processor, issues } = createPipeline(options, allow)
   const markdown = processor.parse(body)
   return {
+    body,
     markdown,
     processor,
     finish: (html: TreeNode) => toReact(html, issues, options, allow),
   }
+}
+
+/**
+ * Runs the plugins, which must finish at once. Not `runSync`, which rethrows an asynchronous
+ * plugin's later failure where no caller can catch it.
+ */
+function runNow({ processor, markdown, body }: ReturnType<typeof start>): TreeNode {
+  let outcome: { error?: unknown; html?: TreeNode } | undefined
+  processor.run(markdown, body, (error, html) => {
+    outcome ??= { error, html }
+  })
+  if (outcome === undefined) throw new Error('a plugin is asynchronous, so use renderMdxAsync')
+  if (outcome.html === undefined) throw outcome.error
+  return outcome.html
 }
 
 /**
@@ -167,7 +194,7 @@ export function renderMdx(body: string, options: RenderMdxOptions): MdxRenderRes
     return parseFailure(options, err)
   }
   try {
-    return started.finish(started.processor.runSync(started.markdown, body))
+    return started.finish(runNow(started))
   } catch (err: unknown) {
     return convertFailure(options, err)
   }

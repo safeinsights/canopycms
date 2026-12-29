@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 
+import { forwardRef, memo } from 'react'
 import type { ElementType, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import remarkGfm from 'remark-gfm'
@@ -31,7 +32,6 @@ const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom') as {
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var pwned: ((...args: unknown[]) => string) | undefined
 }
 
@@ -356,27 +356,43 @@ describe('renderMdx: literal props', () => {
   it('refuses an object as text, on which React would throw', () => {
     const result = render('a {{ b: 1 }}')
     expect(result.issues).toEqual([{ message: expect.stringMatching(/object/), line: 1 }])
-    expect(render('<Callout children={{ b: 1 }} />').issues).toEqual([])
+    expect(render('<Callout children={[{ b: 1 }]} />').issues).toEqual([
+      { message: expect.stringMatching(/children/), line: 1 },
+    ])
   })
 })
 
 describe('renderMdx: HTML tags', () => {
   it('sets attributes in any spelling, and style from a string or an object', () => {
-    const { html: markup } = render(
+    const { issues, html: markup } = render(
       '<td colspan="2" class="x" style="color: red; margin-top: 1px">a</td>\n\n' +
-        '<div style={{ color: "red", "--gap": 2, bad: { toString: 1 } }} title={{ toString: 1 }}>b</div>',
+        '<div style={{ color: "red", "--gap": 2 }} title={3}>b</div>',
     )
+    expect(issues).toEqual([])
     expect(markup).toContain('<td colSpan="2" class="x" style="color:red;margin-top:1px">')
-    expect(markup).toContain('<div style="color:red;--gap:2">')
+    expect(markup).toContain('<div style="color:red;--gap:2" title="3">')
   })
 
   it.each([
-    ['an unparseable style', '<p style="}{;;:">x</p>'],
-    ['children on a void tag', '<br>x</br>'],
+    ['an unparseable style', '<p style="color">x</p>'],
     ['a style list', '<p style={["a"]}>x</p>'],
     ['a style that is not a declaration', '<p style={3}>x</p>'],
-  ])('renders %s without throwing', (_label, body) => {
-    expect(render(body).issues).toEqual([])
+    ['an object in a style', '<p style={{ color: { toString: 1 } }}>x</p>'],
+    // A browser throws on assigning these to an element's style.
+    ['a read-only style name', '<p style={{ length: 1 }}>x</p>'],
+    ['a read-only style name in text', '<p style="/**/length:1">x</p>'],
+    ['a style method', '<p style={{ setProperty: "x", "--a": 1 }}>x</p>'],
+    ['a style index', '<p style={{ 0: "x" }}>x</p>'],
+    ['a list in an attribute', '<p class={["a", "b"]}>x</p>'],
+    ['an object in an attribute', '<p title={{ toString: 1 }}>x</p>'],
+  ])('refuses %s', (_label, body) => {
+    expect(render(body).issues).toHaveLength(1)
+  })
+
+  it('drops children a void tag cannot have', () => {
+    const { issues, html: markup } = render('a<br>x</br>b')
+    expect(issues).toEqual([])
+    expect(markup).toBe('<p>a<br/>b</p>')
   })
 })
 
@@ -407,6 +423,22 @@ describe('renderMdx: the site map', () => {
     const { issues, html: markup } = render('<Missing />', { components: {} })
     expect(issues).toEqual([{ message: expect.stringContaining('<Missing>'), line: 1 }])
     expect(markup).not.toMatch(/<missing/i)
+  })
+
+  it('counts an entry that is no component as missing', () => {
+    const none = { a: undefined, C: null, D: {}, E: { F: () => null } }
+    expect(render('[x](/y)', { components: none }).html).toBe('<p><a href="/y">x</a></p>')
+    expect(render('<C />\n\n<D />\n\n<E />', { components: none }).issues).toHaveLength(3)
+  })
+
+  it('takes components made by memo and forwardRef', () => {
+    const Bold = () => <b>m</b>
+    const Italic = () => <i>f</i>
+    const { html: markup } = render('<M /><F />', {
+      components: { M: memo(Bold), F: forwardRef(Italic) },
+    })
+    expect(markup).toContain('<b>m</b>')
+    expect(markup).toContain('<i>f</i>')
   })
 
   it("uses the site's placeholder", () => {
@@ -482,9 +514,76 @@ describe('renderMdx: plugins', () => {
     expect(result.html).toContain('data-id="1"')
   })
 
-  it('drop raw HTML and node types React has no element for', () => {
-    const raw = { type: 'raw', value: '<img src=x onerror=pwned()>' }
-    expect(render('x', { components, rehypePlugins: [adding(raw)] }).html).toBe('<p>x</p>')
+  it('may put a whole tree where a code block was, as a syntax highlighter does', () => {
+    const code: HtmlNode = { ...element('pre', { className: 'shiki', style: '--dark:#000' }) }
+    code.children = [{ type: 'text', value: 'lit' }]
+    const highlight = () => (tree: HtmlNode) => {
+      tree.children = tree.children?.map((child) =>
+        child.tagName === 'pre' ? { type: 'root', children: [code] } : child,
+      )
+    }
+    const result = render('a\n\n```js\nx\n```', { components, rehypePlugins: [highlight] })
+    expect(result.issues).toEqual([])
+    expect(result.html).toContain('<pre class="shiki" style="--dark:#000">lit</pre>')
+  })
+
+  it('cannot lose content silently: raw HTML and unknown nodes are issues', () => {
+    for (const type of ['raw', 'mystery']) {
+      const node = { type, value: '<img src=x onerror=pwned()>' }
+      const result = render('x', { components, rehypePlugins: [adding(node)] })
+      expect(result.issues).toHaveLength(1)
+      expect(result.html).not.toContain('<img')
+    }
+    const comment = { type: 'comment', value: 'x' }
+    expect(render('x', { components, rehypePlugins: [adding(comment)] }).issues).toEqual([])
+  })
+
+  describe('that name elements after the text, as a directive handler does', () => {
+    const named = (tagName: string, properties: Record<string, unknown>, options?: object) =>
+      render('x', {
+        components: { ...components, callout: Spread, 'my-card': Spread },
+        rehypePlugins: [adding({ ...element(tagName, properties), children: [] })],
+        ...options,
+      })
+
+    it.each<[string, string, Record<string, unknown>]>([
+      ['a script URL in any prop of a component', 'Callout', { link: 'javascript:pwned()' }],
+      ['a script URL in any prop of a mapped name', 'callout', { link: 'javascript:pwned()' }],
+      ['a script URL split into a list', 'a', { href: ['javascript:pwned()'] }],
+      ['a handler on a component', 'Callout', { onclick: 'pwned()' }],
+      ['an object on a component', 'Callout', { data: { a: 1 } }],
+      ['the page body', 'body', {}],
+      ['the page head', 'HEAD', {}],
+      ['a name every object has', 'constructor', {}],
+      ['a name that is not one', 'a b><script', {}],
+      ['a reserved id', 'p', { id: '__NEXT_DATA__' }],
+    ])('refuse %s', async (_label, tagName, properties) => {
+      const result = named(tagName, properties)
+      expect(result.issues).toHaveLength(1)
+      await expectInert(result.html)
+    })
+
+    it('hold a component to the allowlist', () => {
+      const allow = { components: { Callout: { props: { type: ['info'] } } } }
+      expect(named('Callout', { type: 'info' }, { allow }).issues).toEqual([])
+      expect(named('Callout', { type: 'x' }, { allow }).issues).toHaveLength(1)
+      expect(named('Callout', {}, { allow: { components: {} } }).issues).toHaveLength(1)
+    })
+
+    it('give a component its properties', () => {
+      named('Callout', { className: ['a', 'b'], open: true, size: 2 })
+      expect(given[0]).toEqual({ className: 'a b', open: true, size: 2 })
+    })
+
+    it('render a void tag and a filled textarea without children', () => {
+      for (const [tag, properties] of [
+        ['area', {}],
+        ['textarea', { value: 'v', readOnly: true }],
+      ] as const) {
+        const node = { ...element(tag, properties), children: [{ type: 'text', value: 'x' }] }
+        expect(render('y', { components, rehypePlugins: [adding(node)] }).issues).toEqual([])
+      }
+    })
   })
 
   it('run in the site order, after the body is parsed', () => {
@@ -509,8 +608,24 @@ describe('renderMdx: plugins', () => {
     expect(result.issues).toHaveLength(1)
     expect(calls).toBe(0)
 
-    expect(renderMdx('a', options)).toMatchObject({ failed: true })
+    const sync = renderMdx('a', options)
+    expect(sync.failed).toBe(true)
+    expect(sync.issues[0]?.message).toMatch(/renderMdxAsync/)
     expect((await renderMdxAsync('<Callout', options)).failed).toBe(true)
+  })
+
+  it('that fail after renderMdx gave up on them raise nothing', async () => {
+    const unhandled: unknown[] = []
+    const note = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', note)
+    const late = () => async () => {
+      await Promise.resolve()
+      throw new Error('late')
+    }
+    expect(renderMdx('a', { components, rehypePlugins: [late] }).failed).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    process.off('unhandledRejection', note)
+    expect(unhandled).toEqual([])
   })
 
   it('that throw fail the render rather than the caller', async () => {
@@ -523,6 +638,51 @@ describe('renderMdx: plugins', () => {
   })
 })
 
+describe('renderMdx: a documentation site', () => {
+  it('shows code in fences and spans as text', () => {
+    const { issues, html: markup } = render(
+      '```js\nimport x from "y"\nexport const a = {b: pwned()}\n```\n\nuse `{pwned()}` and `<script>`',
+    )
+    expect(issues).toEqual([])
+    expect(markup).toContain('import x from')
+    expect(markup).toContain('<code>{pwned()}</code> and <code>&lt;script&gt;</code>')
+  })
+
+  it('reads an escaped brace or angle bracket as that character', () => {
+    const { issues, html: markup } = render('a \\{b} \\<Callout> c')
+    expect(issues).toEqual([])
+    expect(markup).toBe('<p>a {b} &lt;Callout&gt; c</p>')
+  })
+
+  it('maps elements in GFM tables, code and images to the site', () => {
+    const mark = (tag: string) => {
+      const Marked = ({ children }: { children?: ReactNode }) => <i title={tag}>{children}</i>
+      return Marked
+    }
+    const tags = ['p', 'a', 'code', 'pre', 'table', 'img', 'h2']
+    const { html: markup } = render(
+      '## h\n\n[l](/x) `c` ![i](/i.png)\n\n```\nf\n```\n\n| t |\n| - |\n| <Callout n={[1, 2]} /> |',
+      {
+        components: { Callout: Spread, ...Object.fromEntries(tags.map((tag) => [tag, mark(tag)])) },
+        remarkPlugins: [remarkGfm],
+      },
+    )
+    for (const tag of tags) expect(markup).toContain(`<i title="${tag}">`)
+    expect(given[0]).toEqual({ n: [1, 2] })
+  })
+
+  it('refuses what the policy does, whatever the site maps', () => {
+    const { issues } = render('<iframe />\n\n<script />\n\n[x](javascript:pwned())', {
+      components: { iframe: 'b', script: 'b', a: 'b' },
+    })
+    expect(issues).toHaveLength(3)
+  })
+
+  it('adds no id of its own, so a site plugin that sets one runs first', () => {
+    expect(render('# A title').html).toBe('<h1>A title</h1>')
+  })
+})
+
 describe('renderMdx: large and deep input', () => {
   it.each([
     ['blockquotes, which only the depth limit stops', '>'.repeat(400) + ' x'],
@@ -531,6 +691,16 @@ describe('renderMdx: large and deep input', () => {
     ['array literals', `<Callout a={${'['.repeat(5000)}${']'.repeat(5000)}} />`],
   ])('fails on %s nested beyond reason, rather than throwing', (_label, body) => {
     expect(render(body).failed).toBe(true)
+  })
+
+  it.each([
+    [
+      'a table of a million empty cells',
+      `|${'a|'.repeat(700)}\n|${'-|'.repeat(700)}\n${'|\n'.repeat(400)}`,
+    ],
+    ['one long URL behind many references', `${'[a] '.repeat(600)}\n\n[a]: /${'x'.repeat(2000)}`],
+  ])('fails on %s', (_label, body) => {
+    expect(render(body).issues[0]?.message).toMatch(/too large/)
   })
 
   it('renders nesting a person could write', () => {

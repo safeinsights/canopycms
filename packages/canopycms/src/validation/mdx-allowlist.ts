@@ -110,20 +110,69 @@ export function isComponentName(name: string): boolean {
 
 /**
  * Attribute names, lower-cased, that put markup or a document into the page, or set the
- * prototype of the props a component is given.
+ * prototype of the props a component is given. React 19 sets `innerHTML` and `outerHTML` on a
+ * custom element as properties.
  */
 export const FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set([
   '__proto__',
   'dangerouslysetinnerhtml',
+  'innerhtml',
+  'outerhtml',
   'srcdoc',
 ])
 
+/** Tags that run code, load a document or change the page around them. */
+export const REFUSED_TAGS: ReadonlySet<string> = new Set([
+  'base',
+  'body',
+  'embed',
+  'head',
+  'html',
+  'link',
+  'meta',
+  'object',
+  'script',
+])
+
+const EVENTS =
+  'abort afterprint animationcancel animationend animationiteration animationstart auxclick ' +
+  'beforecopy beforecut beforeinput beforematch beforepaste beforeprint beforetoggle beforeunload ' +
+  'begin blur cancel canplay canplaythrough change click close command ' +
+  'contentvisibilityautostatechange contextlost contextmenu contextrestored copy cuechange cut ' +
+  'dblclick drag dragend dragenter dragexit dragleave dragover dragstart drop durationchange ' +
+  'emptied end ended error focus focusin focusout formdata fullscreenchange fullscreenerror ' +
+  'gesturechange gestureend gesturestart gotpointercapture hashchange input invalid keydown ' +
+  'keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture ' +
+  'message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup ' +
+  'mousewheel offline online pagehide pagereveal pageshow pageswap paste pause play playing ' +
+  'pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover ' +
+  'pointerrawupdate pointerup popstate progress ratechange rejectionhandled repeat reset resize ' +
+  'scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked ' +
+  'seeking select selectionchange selectstart slotchange stalled storage submit suspend ' +
+  'timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend ' +
+  'transitionrun transitionstart unhandledrejection unload volumechange waiting ' +
+  'webkitanimationend webkitanimationiteration webkitanimationstart webkitfullscreenchange ' +
+  'webkitfullscreenerror webkittransitionend wheel'
+
+const EVENT_HANDLERS = new Set(EVENTS.split(' ').map((event) => `on${event}`))
+
+/** True for a browser's own handler attribute in any case: `onclick`, not `online`. */
+export function isEventHandlerAttribute(name: string): boolean {
+  return EVENT_HANDLERS.has(name.toLowerCase())
+}
+
+/** A component prop that is an event handler: a browser's, or one by React's convention (`onSave`). */
+export function isHandlerProp(name: string): boolean {
+  return /^on[A-Z]/.test(name) || isEventHandlerAttribute(name)
+}
+
 /**
- * A component prop the base policy always refuses: an event handler by React's convention
- * (`onClick`, while `online` stays a plain prop), or one in `FORBIDDEN_ATTRIBUTES`.
+ * A component prop the base policy always refuses: an event handler (while `online` stays a plain
+ * prop), one in `FORBIDDEN_ATTRIBUTES`, or `is`, which makes React 18 write the props beside it
+ * onto a tag unchecked.
  */
 export function isRefusedComponentProp(name: string): boolean {
-  return /^on[A-Z]/.test(name) || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
+  return isHandlerProp(name) || name === 'is' || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
 }
 
 /**

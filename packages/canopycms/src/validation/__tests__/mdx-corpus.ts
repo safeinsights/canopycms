@@ -111,6 +111,40 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
     '<Chart opts={{ "srcDoc": "<p>" }} />',
     /srcDoc inside opts/,
   ],
+  ['a lower-case handler on a component', '<Card onfocus="x()" autofocus="" />', /onfocus/],
+  ['a handler in upper case on a component', '<Card ONCLICK="x()" />', /ONCLICK/],
+  ['a handler nested in an object value', '<Card attrs={{ onmouseover: "x()" }} />', /onmouseover/],
+  ['the is prop', '<Card is="x-y" />', /is on <Card>/],
+  ['outerHTML on a component', '<Card outerHTML="<img>" />', /outerHTML/],
+  ['innerHTML nested in an object value', '<Card attrs={{ innerHTML: "<img>" }} />', /innerHTML/],
+  [
+    'a javascript: URL after a no-break space',
+    '<Card url="&nbsp;javascript:x()" />',
+    /javascript:/,
+  ],
+  [
+    'a javascript: URL after a byte order mark',
+    '<Card link="&#xFEFF;javascript:x()" />',
+    /javascript:/,
+  ],
+  [
+    'a javascript: URL as an object key',
+    '<Card links={{ "javascript:x()": "a" }} />',
+    /javascript:/,
+  ],
+  [
+    'a URL object with a script scheme',
+    '<Card cta={{ protocol: "javascript", pathname: "x()" }} />',
+    /javascript/,
+  ],
+  ['a component told to render a script', '<Card as="script">x()</Card>', /as="script"/],
+  ['a component told so inside an object', '<Card box={{ component: " IFRAME " }} />', /IFRAME/],
+  [
+    'a constructor object, for a deep merge',
+    '<Card a={{ constructor: { prototype: { b: 1 } } }} />',
+    /plain value/,
+  ],
+  ['an id frameworks read', '<div id="__NEXT_DATA__">x</div>', /reserved/],
 ]
 
 /** Label and body. */
@@ -162,6 +196,14 @@ export const ACCEPTED_MDX: Array<[string, string]> = [
   ],
   ['relative and fragment links', '[a](/a) [b](../b) [c](#c) [d](?q=1) [e](//cdn.x.test/e)'],
   ['a raster data: image', '![dot](data:image/png;base64,iVBORw0KGgo=)'],
+  [
+    'props that only resemble refused ones',
+    '<Card as="section" component="button" protocol="https" id="_a" tag="script" issue="1" />',
+  ],
+  [
+    'data keys that only resemble handlers',
+    '<Card data={{ onSale: true, online: "yes", constructor: 1 }} />',
+  ],
   ['an entry link, which the site resolves to a path', '[About](entry:abcdefghijkm#team)'],
   ['a path with a colon after the first slash', '[a](/a:b)'],
 ]

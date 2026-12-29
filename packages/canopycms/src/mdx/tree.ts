@@ -55,11 +55,31 @@ export function blockedIssues(node: TreeNode): readonly MdxIssue[] | undefined {
 /** Deeper than any body needs, and shallow enough for every recursive walk, React's included. */
 const MAX_DEPTH = 250
 
-export function assertShallow(root: TreeNode): void {
+/** More than any body needs: a table of empty rows makes a million cells from a few kilobytes. */
+const MAX_NODES = 200_000
+
+export function assertReasonable(root: TreeNode): void {
   let level: TreeNode[] = [root]
+  let count = 0
   for (let depth = 0; level.length > 0; depth++) {
+    count += level.length
     if (depth > MAX_DEPTH) throw new Error('it is too deeply nested')
+    if (count > MAX_NODES) throw new Error('it is too large')
     level = level.flatMap((node) => node.children ?? [])
+  }
+}
+
+/** Each reference repeats its definition's URL in the page, so a small body could make a huge one. */
+const MAX_REFERENCED = 1_000_000
+
+export function assertReferencesFit(root: TreeNode, urls: ReadonlyMap<string, string>): void {
+  let total = 0
+  const pending = [root]
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    const reference = node.type === 'linkReference' || node.type === 'imageReference'
+    if (reference) total += urls.get(node.identifier ?? '')?.length ?? 0
+    if (total > MAX_REFERENCED) throw new Error('it is too large')
+    for (const child of node.children ?? []) pending.push(child)
   }
 }
 
