@@ -348,7 +348,7 @@ What each construct creates, the `deploymentName` prop, and the operational deta
 - `context-wrapper.ts` — `createNextCanopyContext()`: request-scoped `getCanopy`, `getCanopyForBuild`, phase-selecting reads, bound static helpers, `createPreviewPage`, `guardBuildContext`
 - `static.ts` — `collectStaticParams`, `generateContentSitemap`, `entryToMetadata`
 - `client.tsx` — `NextCanopyEditorPage`, reads URL search params itself
-- `preview.tsx` — `withCanopyPreview(View)` renders `useCanopyPreview`'s live draft plus server `extras`
+- `preview.tsx` — `withCanopyPreview(View, { errorFallback })` renders `useCanopyPreview`'s live draft plus server `extras` in a `PreviewErrorBoundary`
 - `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else `notFound()`; passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
 - `config.ts` — CJS-compatible `canopycms-next/config` entry re-exporting `withCanopy`
 - `test-utils.ts` — `createMockAuthPlugin` and `createRejectingAuthPlugin`
@@ -700,6 +700,7 @@ Message types: `canopycms:draft:update`, `canopycms:preview:focus`, `canopycms:p
 - `PreviewFrame` — editor-side iframe wrapper: pins the preview origin, posts drafts and highlights, validates inbound messages
 - `useCanopyPreview` — site-side hook: draft `data`, `highlightEnabled`, typed `fieldProps()`, `reportError()`
 - `usePreviewData` / `usePreviewHighlight` / `usePreviewFocusEmitter` — site-side primitives it wraps
+- `preview-error-boundary.tsx`'s `PreviewErrorBoundary`, `preview-body.tsx`'s `PreviewBody` / `usePreviewBody` — site-side handling of drafts that throw or do not parse
 - `isTrustedEditorMessage` / `resolveMessageOrigin` — origin resolution and the inbound trust check
 
 All site-side hooks accept an optional `{ editorOrigin }`. The trust model is in
