@@ -213,6 +213,27 @@ describe('createPreviewPageFor with a layout', () => {
     expect(bare.props.previewSiteChrome).toBeUndefined()
   })
 
+  it('gives the layout the branch and entry as plain data, with no server path or context', async () => {
+    readByUrlPath.mockResolvedValue(entry('post', { title: 'Hello' }))
+
+    const { props } = await renderIn({ branch: 'feature/x' })
+    const { children: _, ...data } = props
+
+    expect(data).toStrictEqual({
+      chrome: false,
+      branch: 'feature/x',
+      entry: {
+        data: { title: 'Hello' },
+        slug: 'hello',
+        urlPath: '/posts/hello',
+        path: '/link?branch=feature%2Fx',
+        entryType: 'post',
+        entryId: 'abc',
+      },
+    })
+    expect((await renderIn({})).props).toHaveProperty('branch', undefined)
+  })
+
   it('wraps a view that has a loader too', async () => {
     readByUrlPath.mockResolvedValue(entry('post'))
     const load = vi.fn(() => ({ related: [] }))

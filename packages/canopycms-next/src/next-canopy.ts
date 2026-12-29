@@ -78,6 +78,8 @@ export interface CanopyReads<TEntryTypes extends object = object, TBranch extend
   buildContentTree: <T = unknown, TTreeEntryTypes = DefaultEntryTypes>(
     options?: BuildContentTreeOptions<T, TTreeEntryTypes> & TBranch,
   ) => Promise<ContentTreeNode<T>[]>
+  /** The text of `<entryId>.<name>` beside the entry at `urlPath`; see `CanopyContext`. */
+  readSibling: (urlPath: string, name: string, options?: TBranch) => Promise<string | null>
 }
 
 type RouteContext = { params: Promise<Record<string, string | string[]>> }
@@ -147,6 +149,7 @@ export function createNextCanopy<TRegistry extends Record<string, readonly Field
     readByUrlPath: async (urlPath, opts) => (await context).readByUrlPath(urlPath, opts),
     listEntries: async (opts) => (await context).listEntries(opts),
     buildContentTree: async (opts) => (await context).buildContentTree(opts),
+    readSibling: async (...args) => (await context).readSibling(...args),
   }
 
   const handle: RouteHandler = async (req, ctx) => (await context).handler(req, ctx)

@@ -143,6 +143,10 @@ export function guardBuildContext(
       assertBuildPhase('readByUrlPath')
       return buildCtx.readByUrlPath<T>(urlPath, options)
     },
+    readSibling: (urlPath, name, options) => {
+      assertBuildPhase('readSibling')
+      return buildCtx.readSibling(urlPath, name, options)
+    },
   }
   return {
     ...guarded,
@@ -202,8 +206,10 @@ export interface NextCanopyContextResult {
   listEntries: CanopyContext['listEntries']
   /** Phase-selecting `buildContentTree`, on the same terms as `listEntries`. */
   buildContentTree: CanopyContext['buildContentTree']
+  /** Phase-selecting `readSibling`: a file kept beside an entry, under that entry's access rules. */
+  readSibling: CanopyContext['readSibling']
   /**
-   * The four phase-selecting reads with `branch` already applied, so one loader serves a public
+   * The phase-selecting reads with `branch` already applied, so one loader serves a public
    * page (`onBranch()`) and its preview (`onBranch(branch)` in a `previewView`'s `load`). Branch
    * and path access are checked as for any read naming that branch.
    */
@@ -447,6 +453,10 @@ export async function createNextCanopyContext(
     const ctx = isBuildMode() ? await getCanopyForBuild() : await getCanopy()
     return ctx.buildContentTree<T, TEntryTypes>(opts)
   }
+  const readSibling: CanopyContext['readSibling'] = async (...args) => {
+    const ctx = isBuildMode() ? await getCanopyForBuild() : await getCanopy()
+    return ctx.readSibling(...args)
+  }
 
   // Enumeration-only static-params helper, bound to the (guarded) build context so page modules don't
   // import the admin context just to list paths. generateStaticParams is build-only, so this is safe.
@@ -479,8 +489,12 @@ export async function createNextCanopyContext(
     read,
     listEntries,
     buildContentTree,
+    readSibling,
     onBranch: (branch) =>
-      bindReadsToBranch({ read, readByUrlPath, listEntries, buildContentTree }, branch),
+      bindReadsToBranch(
+        { read, readByUrlPath, listEntries, buildContentTree, readSibling },
+        branch,
+      ),
     generateContentStaticParams,
     generateContentSitemap: boundGenerateContentSitemap,
     entryToMetadata: bindEntryToMetadata(options.config),
