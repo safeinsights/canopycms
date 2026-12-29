@@ -226,8 +226,13 @@ describe('the alert the editor is left with', () => {
     const View = view
     const Page = () => {
       const { data, reportError } = useCanopyPreview<Parts>({ initialData: {} })
+      // As `withCanopyPreview` reports a view that threw.
+      const reportViewError: ReportPreviewError = (message, fieldPath, source) => {
+        if (message !== null) reportError(null)
+        reportError(message, fieldPath, source)
+      }
       return (
-        <PreviewErrorBoundary data={data} reportError={reportError}>
+        <PreviewErrorBoundary data={data} reportError={reportViewError}>
           <View data={data} reportError={reportError} />
         </PreviewErrorBoundary>
       )
@@ -319,6 +324,10 @@ describe('the alert the editor is left with', () => {
     // The site's `reportError(null)` leaves the body's issue, which nothing would report again.
     expect(send({ body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
     expect(send({ body: 'fine' })).toBeNull()
+    // Unmounted broken by the view around it, the site's boundary never clears its own report.
+    expect(send({ broken: ['inside'] })).toEqual(['site: inside', undefined])
+    expect(send({ broken: ['outside'] })).toEqual([`${REPORT}outside`, undefined])
+    expect(send({})).toBeNull()
   })
 
   it('is the one still broken of two boundaries side by side', () => {

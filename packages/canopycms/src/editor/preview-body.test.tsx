@@ -82,18 +82,21 @@ describe('PreviewBody', () => {
     )
   })
 
-  it('reports against the given field, and again when it changes', () => {
+  it('reports against the given field, and clears the old one when it changes', () => {
     const { reports, update } = setup('a!', 'intro')
     expect(reports.mock.calls).toEqual([['refused a!', 'intro']])
     update('a!', 'summary')
-    expect(reports.mock.calls.slice(1)).toEqual([['refused a!', 'summary']])
+    expect(reports.mock.calls.slice(1)).toEqual([
+      [null, 'intro'],
+      ['refused a!', 'summary'],
+    ])
   })
 
   it('clears its report when it leaves the page', () => {
     const { reports, unmount } = setup('a!')
     reports.mockClear()
     unmount()
-    expect(reports.mock.calls).toEqual([[null, undefined]])
+    expect(reports.mock.calls).toEqual([[null, 'body']])
   })
 
   it('leaves its report standing after the unmount StrictMode simulates', () => {
@@ -103,7 +106,7 @@ describe('PreviewBody', () => {
         <PreviewBody body="a!" render={renderBody} reportError={reportError} />
       </StrictMode>,
     )
-    expect(reportError).toHaveBeenCalledWith(null, undefined, expect.anything())
+    expect(reportError).toHaveBeenCalledWith(null, 'body', expect.anything())
     expect(reportError).toHaveBeenLastCalledWith('refused a!', 'body', expect.anything())
   })
 

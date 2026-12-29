@@ -53,7 +53,7 @@ export const usePreviewBody = ({
     reportError(message, fieldPath, reporter)
   }, [message, reportError, fieldPath, reporter])
   // Apart from the report, so one message replacing another never clears the alert between them.
-  useEffect(() => () => reportError(null, undefined, reporter), [reportError, reporter])
+  useEffect(() => () => reportError(null, fieldPath, reporter), [reportError, fieldPath, reporter])
 
   return result.failed && lastGood ? lastGood.content : result.content
 }

@@ -1,7 +1,12 @@
 'use client'
 
 import type { ReactElement, ReactNode } from 'react'
-import { PreviewErrorBoundary, useCanopyPreview, usePreviewAssetBaseGate } from 'canopycms/preview'
+import {
+  PreviewErrorBoundary,
+  useCanopyPreview,
+  usePreviewAssetBaseGate,
+  type ReportPreviewError,
+} from 'canopycms/preview'
 import type { PreviewRouteProps } from './preview-route'
 
 export { PreviewBody, PreviewErrorBoundary, usePreviewBody } from 'canopycms/preview'
@@ -72,9 +77,14 @@ export function withCanopyPreview<T, X = undefined>(
     if (!open) return <></>
     const view = <View {...preview} extras={extras} />
     if (errorFallback === false) return view
+    // A view that threw has unmounted whole, so nothing is left to clear what it reported itself.
+    const reportViewError: ReportPreviewError = (message, fieldPath, source) => {
+      if (message !== null) preview.reportError(null)
+      preview.reportError(message, fieldPath, source)
+    }
     return (
       <PreviewErrorBoundary
-        reportError={preview.reportError}
+        reportError={reportViewError}
         data={preview.data}
         fallback={errorFallback}
       >

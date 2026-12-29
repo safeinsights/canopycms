@@ -1,5 +1,6 @@
 import { Fragment, type ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import type { ReportPreviewError } from 'canopycms/preview'
 
 // Mocked so this stays a node-environment test: calling the wrapper as a function returns the
 // element it would render, with no DOM.
@@ -69,14 +70,28 @@ describe('withCanopyPreview', () => {
     const state = { data: { title: 'Draft' }, reportError: vi.fn() }
     const View = () => null
 
-    it('follows the draft and reports through the bridge', () => {
+    it('follows the draft', () => {
       vi.mocked(useCanopyPreview).mockReturnValue(state as never)
       const element = withCanopyPreview(View)({ initialData: { title: 'Saved' } }) as Element
 
       expect(element.type).toBe(PreviewErrorBoundary)
       expect(element.props.data).toBe(state.data)
-      expect(element.props.reportError).toBe(state.reportError)
       expect(element.props.fallback).toBeUndefined()
+    })
+
+    it("drops the view's own reports before reporting that it threw, and not on recovery", () => {
+      vi.mocked(useCanopyPreview).mockReturnValue(state as never)
+      const element = withCanopyPreview(View)({ initialData: { title: 'Saved' } }) as Element
+      const report = element.props.reportError as ReportPreviewError
+      const source = {}
+
+      state.reportError.mockClear()
+      report('broken', undefined, source)
+      expect(state.reportError.mock.calls).toEqual([[null], ['broken', undefined, source]])
+
+      state.reportError.mockClear()
+      report(null, undefined, source)
+      expect(state.reportError.mock.calls).toEqual([[null, undefined, source]])
     })
 
     it("renders the site's own fallback", () => {
