@@ -1490,7 +1490,7 @@ describe('the base branch as a git argument', () => {
     return { local, remote, manager: new GitManager({ repoPath: localPath, baseBranch: base }) }
   }
 
-  // Every one is a name git itself accepts for a ref. checkoutBranch is the one production calls.
+  // Every one is a name git itself accepts for a ref.
   const optionLike = [
     ...operations.map(([name, run]) => ({ name, run, base: '--upload-p=x' })),
     ...['--upload-pack=x', '-c', '--all'].map((base) => ({

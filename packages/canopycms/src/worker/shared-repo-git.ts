@@ -181,7 +181,7 @@ export function sharedRepoGit(
   })
 }
 
-/** The `-c` settings of every git in the worker's private GitHub mirror, through simple-git or worker/git-process.ts. */
+/** The private GitHub mirror's `-c` settings, for simple-git and worker/git-process.ts alike. */
 export function mirrorPins(): string[] {
   return [...MIRROR_PINS]
 }

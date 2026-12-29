@@ -1850,8 +1850,8 @@ export class CanopyCmsService extends Construct {
         CANOPY_AUTH_CACHE_PATH: `${EFS_MOUNT_PATH}/.cache`,
         // git >= 2.35.2 refuses repos owned by another uid (the access point
         // forces uid 1000; Lambda containers run as a different user).
-        // Env-based GIT_CONFIG_* CANNOT fix this - canopycms never passes it to
-        // the git it runs in a workspace. The fix lives in the image: Dockerfile.cms.template runs
+        // Env-based GIT_CONFIG_* CANNOT fix this - the Lambda drops it from the
+        // git it runs in a workspace. The fix lives in the image: Dockerfile.cms.template runs
         // `git config --system safe.directory '*'`.
         ...props.environment,
         // AFTER the spread, deliberately. The values are already the adopter's

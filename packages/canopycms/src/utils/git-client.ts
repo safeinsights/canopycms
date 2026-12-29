@@ -8,8 +8,9 @@ import { getErrorMessage } from './error'
  * The one place a simple-git instance is made, and the environment its git runs in. ESLint's
  * `no-restricted-imports` rejects a value import of `simple-git` anywhere else outside tests.
  *
- * Every instance is `strict`: git runs only with the config keys and `GIT_*` variables named for it
- * here, so a key or variable nobody listed is an error before git starts, not a setting it obeys.
+ * Every instance is `strict`: a config key or supplied `GIT_*` variable not named for it is an error
+ * before git starts, unless simple-git's own list calls the key harmless, and an inherited one is
+ * dropped.
  * What an instance may do beyond that is its caller's to ask for, option by option; nothing is
  * granted to all of them because one needs it.
  */
@@ -115,7 +116,7 @@ function failOnSignalExit(
 export interface GitClientOptions extends Partial<
   Pick<SimpleGitOptions, 'baseDir' | 'timeout' | 'abort'>
 > {
-  /** Git's whole environment. Without one it inherits the host's, less what is not in {@link INHERITED_GIT_ENV}. */
+  /** Git's whole environment. Without one it inherits the host's, `GIT_*` only as {@link INHERITED_GIT_ENV} allows. */
   env?: Record<string, string>
   /** `key=value` settings given to every command as `-c`. Their keys are allowed. */
   config?: readonly string[]
