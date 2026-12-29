@@ -119,23 +119,10 @@ const PACKAGES = [
   {
     dir: 'canopycms-next',
     subpaths: {
-      '.':
-        'skip: requires a running Next.js app, verified directly. adapter.ts ' +
-        "imports NextResponse from 'next/server'; Next's own package.json " +
-        '"exports" map does not resolve the bare "next/server"/"next/navigation" ' +
-        'specifiers under plain Node ESM (confirmed: `node --input-type=module -e ' +
-        '"import(\'next/server\')"` fails with ERR_MODULE_NOT_FOUND — "Did you mean ' +
-        'to import \\"next/server.js\\"?" — independent of canopycms-next entirely). ' +
-        "This is a limitation of the 'next' peer dependency's own exports map, not " +
-        'of anything built here; canopycms-next\'s "." entry is only ever consumed ' +
-        'from inside a real Next.js app, whose bundler (webpack/Turbopack) resolves ' +
-        "these specifiers specially. dist/index.js's OWN relative imports (the thing " +
-        'this guard exists to check) are still correctly .js-suffixed — see the ' +
-        '"./config" entry below for a same-package entry point that plain Node CAN ' +
-        'load, and packages/canopycms-next/dist/index.js by inspection.',
+      '.': 'test',
       './client':
-        'skip: client-only ("use client"), and hits the same next/navigation ' +
-        'resolution limitation as "." above.',
+        'skip: client-only ("use client") — imports canopycms/client, and so the ' +
+        '.css file that entry is skipped for.',
       './preview': 'test',
       './config': 'test',
     },
@@ -781,8 +768,7 @@ console.log(JSON.stringify(results))
 //     the current graph has TLA, and this is what keeps that true.
 //
 // Uses the same 'test'/'skip' classification as the ESM probe: every documented
-// skip reason (a CSS import Node's loader rejects, a `next/server` specifier
-// only a bundler resolves) is a property of the module, not of how it was
+// skip reason (a CSS import Node's loader rejects, a client-only UI) is a property of the module, not of how it was
 // reached, so it applies identically to require().
 //
 // Why the workspace itself cannot see this, and why the guard has to be here:
@@ -866,8 +852,8 @@ function checkDeclarationResolution(sandbox) {
   // whole .d.ts graph into the program.
   //
   // Deliberately broader than the runtime probe's `test` set. Every `skip` above
-  // is a RUNTIME limitation — a CSS import Node's loader rejects, a `next/server`
-  // specifier only a bundler resolves — and none of them apply to `import type`,
+  // is a RUNTIME limitation — a CSS import Node's loader rejects, a client
+  // entry only a bundler loads — and none of them apply to `import type`,
   // which never executes the module. Restricting this pass to `test` entries
   // left canopycms's entire editor/ declaration subtree unguarded, since only
   // ./client reaches it. `devOnly` subpaths are excluded because they are not
@@ -1108,7 +1094,7 @@ function checkConsumerMatrix(sandbox) {
   }
 
   // Published, runtime-loadable entry points. Restricted to `test` subpaths because a
-  // value import of a `skip` entry (client-only UI, a next/server specifier) says
+  // value import of a `skip` entry (client-only UI) says
   // nothing about consumer configuration — those are module limitations, already
   // documented in PACKAGES, and they would fire in every row identically.
   const allSpecifiers = []

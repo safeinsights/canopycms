@@ -21,7 +21,7 @@ vi.mock('canopycms/server', async (importOriginal) => {
     startDevContentWatcher: vi.fn(),
   }
 })
-vi.mock('next/navigation', () => ({
+vi.mock('next/navigation.js', () => ({
   notFound: () => {
     throw new Error('NEXT_NOT_FOUND')
   },
@@ -29,7 +29,7 @@ vi.mock('next/navigation', () => ({
 }))
 // A request-scoped read starts by reading the request's headers; failing there marks that the
 // page went on to read through getCanopy().
-vi.mock('next/headers', () => ({ headers: () => requestHeaders.read() }))
+vi.mock('next/headers.js', () => ({ headers: () => requestHeaders.read() }))
 requestHeaders.read.mockRejectedValue(new Error('REQUEST_SCOPED_READ'))
 
 const { createNextCanopyContext } = await import('./context-wrapper')

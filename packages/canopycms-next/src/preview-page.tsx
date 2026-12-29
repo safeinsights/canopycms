@@ -1,5 +1,6 @@
-import { cache, type ReactElement, type ReactNode } from 'react'
-import { notFound } from 'next/navigation'
+import type { ReactElement, ReactNode } from 'react'
+// With the extension, so plain Node resolves it; see context-wrapper.ts.
+import { notFound } from 'next/navigation.js'
 import type { CanopyConfig } from 'canopycms'
 import {
   authenticatedAssetBase,
@@ -9,6 +10,7 @@ import {
 } from 'canopycms/server'
 import type { CanopyPreviewProps } from './preview'
 import type { PreviewRouteProps } from './preview-route'
+import { cache } from './request-cache'
 
 type ReadEntry = NonNullable<Awaited<ReturnType<CanopyContext['readByUrlPath']>>>
 
