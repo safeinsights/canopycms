@@ -14,13 +14,29 @@ import type { ReadingBudget } from './mdx-limits'
 const MAX_CODE_LINES = 2_000
 
 /**
- * One reading of this many characters of code with statements in it is charged for twice over, and
- * a longer one for more, since acorn looks for each name or label among all those before it. Only
- * a function, a method or a class can hold a statement, and data holds none of what writes one.
+ * One reading of this many characters of code is charged for twice over, and a longer one for more.
+ * Acorn looks for each name or label among all those before it, and reads a pattern again at each
+ * level of it. Only a function, a method or a class can hold a statement, and only an assignment a
+ * pattern, so data without what writes one is charged for its length alone.
  */
 const FAIR_LENGTH = 2_000
 
-const MAY_HOLD_STATEMENTS = /[(]|=>|\bclass\b/
+const MORE_THAN_DATA = /[(=]|\bclass\b/
+
+/** What finding no end costs: each `opener` in `text` is read from to the end of it. */
+const scans = (text: string, opener: string) => (text.split(opener).length - 1) * text.length
+
+/**
+ * What looking for comments costs, which the MDX syntax does before each reading: every `//` with no
+ * line after it, and every `/*` with no end, is looked through to the end. A hundredth, as it goes
+ * faster than acorn.
+ */
+function commentCharge(code: string): number {
+  const lastLine = code.slice(code.lastIndexOf('\n') + 1)
+  const end = code.lastIndexOf('*/')
+  const unended = end === -1 ? code : code.slice(end + 2)
+  return (scans(lastLine, '//') + scans(unended, '/*')) / 100
+}
 
 const JsxParser = Parser.extend(acornJsx())
 
@@ -45,7 +61,8 @@ export function boundedMdxjs({ budget, readEsm }: BoundedSyntaxOptions): ReturnT
   let spent = 0
   const spend = (code: string) => {
     const charge =
-      code.length * (MAY_HOLD_STATEMENTS.test(code) ? 1 + code.length / FAIR_LENGTH : 1)
+      code.length * (MORE_THAN_DATA.test(code) ? 1 + code.length / FAIR_LENGTH : 1) +
+      commentCharge(code)
     spent += charge
     budget.code -= charge
     if (budget.code >= 0 && code.split('\n').length <= MAX_CODE_LINES) return

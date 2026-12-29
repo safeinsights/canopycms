@@ -43,10 +43,33 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
     /Upload the image instead/,
     ['md', 'mdx'],
   ],
-  ['cells', `${table(400, 6)}\n`.repeat(5), /too many table cells/, ['md', 'mdx']],
+  [
+    'tables with no "|" in their rows',
+    `${`a\n|-|\n${'b\n'.repeat(495)}`}\n`.repeat(15),
+    /too many lines/,
+    ['md', 'mdx'],
+  ],
+  [
+    'blank lines inside a list',
+    `${'- '.repeat(40)}a${'\n'.repeat(20_000)}b`,
+    /too many lines/,
+    ['md', 'mdx'],
+  ],
+  [
+    'a table, which is one paragraph without GFM',
+    table(0, 2) + rows(24, () => `|${'*a_ '.repeat(230)}|b|`),
+    /make two of a table/,
+    ['md', 'mdx'],
+  ],
+  ['cells', `${table(400, 6)}\n`.repeat(5), /too many lines or table cells/, ['md', 'mdx']],
   ['quotes in one line', `${'>'.repeat(60)} a`, /line 1 is too deeply nested/, ['md', 'mdx']],
   ['lists in one line', '- 1. + * '.repeat(20) + 'a', /too deeply nested/, ['md', 'mdx']],
-  ['list items', `${'- a\n'.repeat(1_000)}\n`.repeat(11), /too many list items/, ['md', 'mdx']],
+  [
+    'list items',
+    `${'- a\n'.repeat(1_000)}\n`.repeat(11),
+    /too many (?:list items|lines)/,
+    ['md', 'mdx'],
+  ],
   [
     'braces in a string',
     `{"${'a}'.repeat(5_000)}"}`,
@@ -69,6 +92,19 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
     'values that add up',
     `{"${'a}'.repeat(1_000)}"}\n\n`.repeat(40),
     /value that starts .* too long to read/,
+    ['mdx'],
+  ],
+  ['line comments with no line after', `{"${'}//'.repeat(3_000)}"}`, /value that starts/, ['mdx']],
+  [
+    'comments with no end',
+    `{"${'/*'.repeat(1_500)}${'}'.repeat(800)}"}`,
+    /value that starts/,
+    ['mdx'],
+  ],
+  [
+    'patterns acorn reads again at each level',
+    `{${`${'['.repeat(400)}a${']=1'.repeat(400)},\n`.repeat(4)}"${'}'.repeat(480)}"}`,
+    /value that starts/,
     ['mdx'],
   ],
   [
@@ -116,13 +152,22 @@ describe('a body that would take the parser too long', () => {
       'a table of links and figures',
       table(0, 3) + rows(400, (i) => `| [r](/x/${i}) | ${i}.25 | b |`),
     ],
+    [
+      'a table of long cells',
+      table(0, 4) +
+        rows(30, () => `|${` ${'Some *words* in a cell. '.repeat(10)}|`.repeat(3)} b |`),
+    ],
     ['an aligned table of wide cells', `| a |\n|${'-'.repeat(900)}|\n| ${'b '.repeat(450)}|`],
     ['a rule and a border', `${'-'.repeat(200)}\n\n+${'-'.repeat(200)}+`],
     ['a row of dots', `Contents ${'.'.repeat(600)} 4`],
     ['a long code block', `\`\`\`js\n${rows(500, (i) => `const a${i} = { b: [1, 2] }`)}\n\`\`\``],
     ['a value of many objects', `<A rows={[${'{ name: "a", size: 3 },'.repeat(400)}]} />`],
+    [
+      'a value of many addresses',
+      `<A rows={[\n${rows(450, (i) => `{ to: "https://x.test/${i}" },`)}\n]} />`,
+    ],
     ['a small image pasted in', `![a](data:image/png;base64,${'iVBORw0K'.repeat(1_200)})`],
-    ['lines ended as on Windows', 'A line.\r\n\r\n'.repeat(3_000)],
+    ['lines ended as on Windows', 'A longer line.\r\n\r\n'.repeat(3_000)],
   ])('is not %s', (_label, body) => {
     expect(findUnsafeMarkdown(body, 'mdx')).toEqual([])
     expect(renderMdx(body, { components: { A: () => null } }).issues).toEqual([])

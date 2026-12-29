@@ -69,8 +69,14 @@ export const mergingBudget = (): ReadingBudget => ({
   code: 40_000_000,
 })
 
-/** `|` in the whole body: each cell of a table moves all that was read before it. */
-const MAX_CELLS = 10_000
+/**
+ * Table cells in the whole body, each of which moves all that was read before it. A row needs no
+ * `|`, so any line counts as one.
+ */
+const MAX_CELLS = 5_000
+
+/** Lines, blank ones too: the parser asks every open list about each. */
+const MAX_LINES = 10_000
 
 /** Quotes and lists opened on one line, each inside the one before. */
 const MAX_NESTED = 50
@@ -105,6 +111,8 @@ interface Block {
  * How long the parser could take over a block, in no particular unit. At worst it reads the rest of
  * a line, or of the block, again at each character, so the time grows with the square of either. The
  * weights are measured: a mark costs as much as four characters, and a line three times its block.
+ * A table is one block: its rows are read alone, but not where the parser reads no tables, as in one
+ * of the save check's two readings.
  */
 const costOf = ({ length, marks, lines }: Block) => (length + 4 * marks) ** 2 + 3 * lines
 
@@ -123,12 +131,13 @@ export const opening = (text: string) =>
 
 const IMAGE_ADVICE = 'holds an image pasted in as text. Upload the image instead'
 
-function refuseBlock({ line, start, image }: Block): never {
+function refuseBlock(block: Block): never {
+  const { line, start, image } = block
   const where = `the part that starts ${opening(start)} (line ${line})`
   return refuse(
     image
       ? `${where} ${IMAGE_ADVICE}`
-      : `${where} is too long, or has too much formatting, with no blank line in it. Divide it, such as into two tables or two lists`,
+      : `${where} is too long, or has too much formatting, with no blank line in it. Divide it: make two of a table or a list`,
   )
 }
 
@@ -165,7 +174,9 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     if (worst === undefined || costOf(block) > costOf(worst)) worst = block
     block = undefined
   }
-  for (const [index, line] of text.split('\n').entries()) {
+  const lines = text.split('\n')
+  if (lines.length > MAX_LINES) refuse('it has too many lines or table cells. Divide it')
+  for (const [index, line] of lines.entries()) {
     if (/^[ \t]*$/.test(line)) {
       close()
       continue
@@ -186,8 +197,8 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     if (nested > MAX_NESTED) refuse(`line ${index + 1} is too deeply nested`)
     opened += nested
     if (opened > MAX_OPENED) refuse('it has too many list items and quotes. Divide it')
-    cells += line.split('|').length - 1
-    if (cells > MAX_CELLS) refuse('it has too many table cells, or "|" characters. Divide it')
+    cells += Math.max(1, line.split('|').length - 1)
+    if (cells > MAX_CELLS) refuse('it has too many lines or table cells. Divide it')
   }
   close()
   if (cost > budget.cost) {
