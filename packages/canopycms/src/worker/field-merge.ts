@@ -389,8 +389,7 @@ async function readEntry(
   try {
     if (!holdsRecord(text, format)) return undefined
     const { data, body } = parseEntryParts(text, format)
-    // A copy: gray-matter's cache hands every reader of the same text one object.
-    const side: MergeSide = { data: structuredClone(data) }
+    const side: MergeSide = { data }
     if (body !== undefined) side.body = body
     const type = parseTypedFilename(path.posix.basename(file.path))?.type
     if (type !== undefined) side.entryType = type
