@@ -295,8 +295,8 @@ importers:
         specifier: ^7.14.2
         version: 7.17.8(@mantine/core@7.17.8(@mantine/hooks@7.17.8(react@18.3.1))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@mantine/hooks@7.17.8(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@mdxeditor/editor':
-        specifier: ^4.3.2
-        version: 4.3.2(@codemirror/language@6.12.3)(@lezer/highlight@1.2.3)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3)(yjs@13.6.30)
+        specifier: ^4.6.8
+        version: 4.6.8(@codemirror/language@6.12.3)(@lezer/highlight@1.2.3)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3)(yjs@13.6.30)
       '@octokit/auth-token':
         specifier: ^4.0.0
         version: 4.0.0
@@ -309,6 +309,12 @@ importers:
       '@tabler/icons-react':
         specifier: ^3.36.0
         version: 3.41.0(react@18.3.1)
+      acorn:
+        specifier: ^8.16.0
+        version: 8.16.0
+      acorn-jsx:
+        specifier: ^5.3.2
+        version: 5.3.2(acorn@8.16.0)
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3
@@ -2081,8 +2087,8 @@ packages:
       '@types/react': '>=16'
       react: '>=16'
 
-  '@mdxeditor/editor@4.3.2':
-    resolution: {integrity: sha512-nIFzhxcsTP6p9z2yPzZEItyVWuxOPZMbhZm5VNTVAc1OPeiPb7e7QgIwJZmlwWFpjsbmjU5ouafXbThDiGhv2A==}
+  '@mdxeditor/editor@4.6.8':
+    resolution: {integrity: sha512-1av41cwJWuSUAaTdtKg9BXVpW+I1XZAfQMlwrcpQTsLNpHsUkM04vJZYgztsCimDRxTsqaeuR+JRz3mk4I72vg==}
     engines: {node: '>=16'}
     deprecated: 'Security fixes: upgrade to 5.0.5, or at least 4.6.8 on 4.x. See https://github.com/mdx-editor/editor/security/advisories'
     peerDependencies:
@@ -8239,7 +8245,7 @@ snapshots:
       '@types/react': 18.3.28
       react: 18.3.1
 
-  '@mdxeditor/editor@4.3.2(@codemirror/language@6.12.3)(@lezer/highlight@1.2.3)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3)(yjs@13.6.30)':
+  '@mdxeditor/editor@4.6.8(@codemirror/language@6.12.3)(@lezer/highlight@1.2.3)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3)(yjs@13.6.30)':
     dependencies:
       '@codemirror/commands': 6.10.3
       '@codemirror/lang-markdown': 6.5.0
