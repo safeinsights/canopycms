@@ -159,15 +159,45 @@ export const opening = (text: string) =>
     .replace(/[\s\p{C}]+/gu, ' ')
     .trim()}…"`
 
-const IMAGE_ADVICE = 'holds an image pasted in as text. Upload the image instead'
+/** What a line's markdown adds around its words, each pattern with what it leaves. */
+const MARKUP: ReadonlyArray<readonly [RegExp, string]> = [
+  // What opens a quote, heading or list item, and a task's box.
+  [/^(?:[ \t]*(?:>|(?:#{1,6}|[-+*]|\d{1,9}[.)])(?=\s|$)))+(?:[ \t]*\[[ xX]\](?=\s|$))?/, ''],
+  [/\[\^[^[\]]*\]:?/g, ''],
+  // A link or image, which keeps its text. Twice, for an image inside a link.
+  [/!?\[([^[\]]*)\](?:\((?:[^()]|\([^()]*\))*\)?|\[[^[\]]*\])/g, '$1'],
+  [/!?\[([^[\]]*)\](?:\((?:[^()]|\([^()]*\))*\)?|\[[^[\]]*\])/g, '$1'],
+  [/<\/?[A-Za-z][^<>]*>/g, ''],
+  [/[*`~]+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, ''],
+  [/\|/g, ' '],
+]
+
+/** The words a line starts with, on one line and without its markdown; undefined if it has none. */
+function plainOpening(line: string): string | undefined {
+  // Only the start is read, so a line of any length costs no more.
+  let text = line.slice(0, 200)
+  for (const [markup, left] of MARKUP) text = text.replace(markup, left)
+  // Cut by code point, so no emoji is cut in half.
+  const words = Array.from(text.replace(/[\s\p{C}]+/gu, ' ').trim())
+    .slice(0, 40)
+    .join('')
+    .trim()
+  return /[\p{L}\p{N}]/u.test(words) ? `"${words}…"` : undefined
+}
+
+const PASTED_IMAGE = 'an image is pasted in as text'
+const UPLOAD_IT = 'Upload the image instead'
 
 function refuseBlock(block: Block): never {
   const { line, start, image } = block
-  const where = `the part that starts ${opening(start)} (line ${line})`
+  if (image) return refuse(`${PASTED_IMAGE} (line ${line}). ${UPLOAD_IT}`)
+  const quote = plainOpening(start)
+  const where =
+    quote === undefined
+      ? `the part at line ${line}`
+      : `the part that starts ${quote} (line ${line})`
   return refuse(
-    image
-      ? `${where} ${IMAGE_ADVICE}`
-      : `${where} is too long, or has too much formatting, with no blank line in it. Divide it: make two of a table or a list`,
+    `${where} is too long, or has too much formatting, with no blank line in it. Split that list, table or paragraph in two`,
   )
 }
 
@@ -182,14 +212,14 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
   if (text.length > budget.body) {
     refuse(
       /data:image\/[^\s)"']{5000}/.test(text)
-        ? `it ${IMAGE_ADVICE}`
-        : `it is longer than ${inFigures(budget.body)} characters. Divide it`,
+        ? `${PASTED_IMAGE}. ${UPLOAD_IT}`
+        : `there are more than ${inFigures(budget.body)} characters. Split the text`,
     )
   }
   let charge = text.length + PER_READING
   const spend = (characters: number) => {
     charge += characters
-    if (charge > budget.text) refuse('the entry holds too much text in all. Divide it')
+    if (charge > budget.text) refuse('the entry holds too much text in all. Split it')
   }
   spend(0)
 
@@ -207,11 +237,11 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     block = undefined
   }
   if ((text.split(/\/[/*]/).length - 1) * text.length > MAX_COMMENT_SCAN) {
-    refuse('it has too many "//" or "/*". Divide it')
+    refuse('there are too many "//" or "/*". Split the text')
   }
   const lines = text.split('\n')
   if (lines.length > MAX_LINES)
-    refuse('it has too many lines or table cells. Move some to another page')
+    refuse('there are too many lines or table cells. Move some to another page')
   for (const [index, line] of lines.entries()) {
     if (/^[ \t]*$/.test(line)) {
       close()
@@ -232,16 +262,17 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     const { count, depth, footnotes: defined } = openedOn(line)
     if (count > MAX_NESTED || depth > MAX_OPEN) refuse(`line ${index + 1} is too deeply nested`)
     opened += count
-    if (opened > MAX_OPENED) refuse('it has too many list items and quotes. Divide it')
+    if (opened > MAX_OPENED) refuse('there are too many list items and quotes. Split the text')
     footnotes += defined
-    if (footnotes > MAX_FOOTNOTES) refuse('it has too many footnotes. Divide it')
+    if (footnotes > MAX_FOOTNOTES) refuse('there are too many footnotes. Split the text')
     cells += Math.max(1, line.split('|').length - 1)
-    if (cells > MAX_CELLS) refuse('it has too many lines or table cells. Move some to another page')
+    if (cells > MAX_CELLS)
+      refuse('there are too many lines or table cells. Move some to another page')
   }
   close()
   if (cost > budget.cost) {
     if (cost > MAX_COST && worst !== undefined) refuseBlock(worst)
-    refuse('the text before it in the entry leaves too little time to check it. Divide the entry')
+    refuse('the text earlier in the entry leaves too little time to check this. Split the entry')
   }
   budget.text -= charge
   budget.cost -= cost

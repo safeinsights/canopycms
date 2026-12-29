@@ -43,6 +43,8 @@ export interface EntryFieldError {
   message: string
   /** Set on an over-cap list's error, so a caller can say how to fix it. */
   maxItems?: { count: number; cap: number }
+  /** Set on the last error of a list cut short: how many more fields have one. */
+  moreFields?: number
 }
 
 const KNOWN_FIELD_TYPES = new Set<string>(fieldTypes)
