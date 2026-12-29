@@ -112,6 +112,7 @@ describe('authorization validation', () => {
       'content/docs/page-?',
       'content/docs/[a-c]*',
       'content/docs/[a-c][0-9]/**',
+      `content/${'*/'.repeat(5)}**`,
       `content/${'a'.repeat(1024 - 'content/'.length)}`,
     ])('accepts %s', (rule) => {
       expect(permissionRuleProblem(rule)).toBeUndefined()
@@ -138,6 +139,7 @@ describe('authorization validation', () => {
       ['three * in a middle name', 'content/*a*b*/x', 'folder or entry name'],
       ['three adjacent *', 'content/***/x', 'folder or entry name'],
       ['three [ in a name', 'content/[a][b][c]/x', 'uses "["'],
+      ['wildcards in six names', 'content/?/*/[a]/?/*/[a]', 'more than 5 folder'],
       ['three **', 'content/**/hr/**/2026/**', 'Name more of the folders'],
     ])('refuses %s', (_name, rule, remedy) => {
       expect(permissionRuleProblem(rule)).toContain(remedy)

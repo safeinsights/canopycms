@@ -1683,7 +1683,7 @@ Access control has three layers, and every content read and write must pass **bo
 2. **Path permissions** — glob patterns restrict who can edit specific content paths
 3. **Reserved groups** — `admins` (full access) and `reviewers` (review branches, approve PRs)
 
-Saving refuses a new rule over 1,024 characters, using `{ }`, `[:` or groups like `+(a|b)`, with over two `**`, or with over two `*` or `[` in one folder or entry name. Stored rules stay in force; the server logs any a save would refuse. CMS API content paths are limited to 1,024 characters, each folder or entry name to 255.
+Saving refuses a new rule over 1,024 characters, using `{ }`, `[:` or groups like `+(a|b)`, with over two `**`, or with over two `*` or `[` in one folder or entry name, or with wildcards in over five names. Stored rules stay in force; the server logs any a save would refuse. CMS API content paths are limited to 1,024 characters, each folder or entry name to 255.
 
 Set the fallbacks with `defaultBranchAccess` and `defaultPathAccess`; the [Configuration Reference](#configuration-reference) states what each covers and which grants are exempt. Branch access precedence, highest first: the `admins` and `reviewers` groups; an explicit `managerOrAdminAllowed` lockdown, and anyone the list excludes; an explicit user/group ACL, or a restricted one even when empty; then, only for a branch with no ACL at all, its creator, `defaultBranchAccess`, and the protected base branch. See [ARCHITECTURE.md](ARCHITECTURE.md#the-permission-model) for why the layers are separate.
 

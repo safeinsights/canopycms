@@ -41,6 +41,9 @@ export function parsePermissionPath(
 /** The most `*`, and the most `[`, in one folder or entry name of a rule; the most `**` in a rule. */
 const MAX_RULE_WILDCARDS = 2
 
+/** The most folder and entry names in a rule that may hold a wildcard, `**` aside. */
+const MAX_WILDCARD_NAMES = 5
+
 /**
  * Why a new permission rule is refused, as a sentence about the rule that says what to change,
  * or undefined when it is accepted. Every accepted rule compiles, is quick to match, and has few
@@ -69,6 +72,9 @@ export function permissionRuleProblem(rulePath: string): string | undefined {
   }
   if (names.some((name) => name.split('[').length - 1 > MAX_RULE_WILDCARDS)) {
     return `uses "[" more than ${MAX_RULE_WILDCARDS} times in one folder or entry name. Use fewer, or split it into several rules.`
+  }
+  if (names.filter((name) => name !== '**' && /[*?[]/.test(name)).length > MAX_WILDCARD_NAMES) {
+    return `uses "*", "?" or "[" in more than ${MAX_WILDCARD_NAMES} folder or entry names. Name more of the folders, or use "**" for any number of them.`
   }
   return undefined
 }
