@@ -14,6 +14,7 @@ import {
   Stack,
   Text,
   Tooltip,
+  VisuallyHidden,
   useTree,
 } from '@mantine/core'
 import {
@@ -29,6 +30,7 @@ import { notifications } from '@mantine/notifications'
 type TreeController = ReturnType<typeof useTree>
 
 const noop = (): void => {}
+const NO_PREVIEW = 'No preview for this entry.'
 
 import type {
   ContentFormat,
@@ -136,7 +138,7 @@ import { EDITOR_ACTIONS, NO_EDIT_ACCESS_REASON } from './copy'
 import { EditorHeader, EditorRail, EntryHeader } from './components'
 import { showSaveAllResult } from './components/SaveAllResult'
 import { RenameEntryModal } from './components/RenameEntryModal'
-import { focusIsIdle, rememberOpener, returnTarget } from './utils/focus-return'
+import { focusIfIdle, focusIsIdle, rememberOpener, returnTarget } from './utils/focus-return'
 import { modKeyLabel } from './platform'
 import { EntryCreateModal, type EntryType } from './components/EntryCreateModal'
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal'
@@ -2685,7 +2687,12 @@ const EditorContent: React.FC<EditorProps> = ({
     shownPreviewSrc && (previewFrameData || previewPending) && !currentEntryUnavailable ? (
       <PreviewPane
         src={shownPreviewSrc}
-        onNoView={setNoViewSrc}
+        onNoView={(src, hasFocus) => {
+          setNoViewSrc(src)
+          // The pane unmounts with its focus; Back lands on the entry's menu too.
+          if (!hasFocus || src !== entrySrc) return
+          requestAnimationFrame(() => focusIfIdle(navigatorToggleRef.current))
+        }}
         pending={previewPending}
         data={previewFrameData}
         isLoading={previewLoadingState}
@@ -2766,7 +2773,7 @@ const EditorContent: React.FC<EditorProps> = ({
               : entriesInitializing
                 ? 'Loading content…'
                 : currentEntry && !shownPreviewSrc
-                  ? 'No preview for this entry.'
+                  ? NO_PREVIEW
                   : 'Select an item to start editing.'}
           </Text>
         )}
@@ -3170,6 +3177,10 @@ const EditorContent: React.FC<EditorProps> = ({
                   lastSaved.contentId === currentEntry?.contentId
                 }
               />
+              {/* Always mounted, so screen readers hear a preview give way after the entry opened. */}
+              <VisuallyHidden role="status" data-testid="no-view-status">
+                {noViewSrc !== undefined && noViewSrc === entrySrc && NO_PREVIEW}
+              </VisuallyHidden>
               {/* A maximized preview covers the panes only, so the entry header stays above it. */}
               <Box style={{ flex: '1 1 0%', minHeight: 0 }}>
                 <PaneLayout

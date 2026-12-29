@@ -2,7 +2,16 @@ import React, { memo } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 
 import {
   CANOPY_PREVIEW_ERROR,
@@ -15,6 +24,7 @@ import {
   MARK_REPORT_LIMITS,
   resolveMessageOrigin,
   useCanopyPreview,
+  usePreviewNoViewSentence,
   usePreviewAssetBaseGate,
   type PreviewLoadingState,
   type PreviewMarksMessage,
@@ -656,6 +666,41 @@ describe('PreviewFrame', () => {
         window.location.origin,
       ),
     )
+  })
+})
+
+describe('usePreviewNoViewSentence', () => {
+  const Page = ({ noView }: { noView?: boolean }) => (
+    <p>{usePreviewNoViewSentence(noView) ? 'shown' : 'blank'}</p>
+  )
+  const textAfter = (ms: number) => {
+    act(() => {
+      vi.advanceTimersByTime(ms)
+    })
+    return document.querySelector('p')?.textContent
+  }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+  })
+
+  it('shows at once in a tab of its own', () => {
+    render(<Page noView />)
+    expect(textAfter(0)).toBe('shown')
+  })
+
+  it('waits in a frame, which the editor should replace first', () => {
+    simulateFramed()
+    render(<Page noView />)
+    expect(textAfter(999)).toBe('blank')
+    expect(textAfter(1)).toBe('shown')
+  })
+
+  it('never shows on a page that has a view', () => {
+    render(<Page />)
+    expect(textAfter(5000)).toBe('blank')
   })
 })
 

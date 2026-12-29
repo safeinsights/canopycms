@@ -150,8 +150,11 @@ export const PreviewFrame = ({
   onReload?: () => void
   /** Called with what the page's handshake says of the site's header and footer. */
   onSiteChrome?: (support: SiteChromeSupport) => void
-  /** Called when the page says it has nothing to show for its entry. */
-  onNoView?: () => void
+  /**
+   * Called when the page says it has nothing to show for its entry; `focusDue` when a followed
+   * link's focus was still to land in it.
+   */
+  onNoView?: (focusDue: boolean) => void
   /** A preview link's absolute URL, unfollowed; focus follows into the next page unless moved. */
   onNavigate?: (href: string) => void
   /** The editor is loading the next page's data: this page stays in view, dimmed and inert. */
@@ -252,7 +255,7 @@ export const PreviewFrame = ({
   const onPreviewErrorRef = useRef(onPreviewError)
   const onMarksRef = useRef(onMarks)
   const onSiteChromeRef = useRef(onSiteChrome)
-  const onNoViewRef = useRef(onNoView)
+  const onNoViewRef = useRef<() => void>(undefined)
   const onNavigateRef = useRef(onNavigate)
   useEffect(() => {
     postRef.current = post
@@ -260,7 +263,7 @@ export const PreviewFrame = ({
     onPreviewErrorRef.current = onPreviewError
     onMarksRef.current = onMarks
     onSiteChromeRef.current = onSiteChrome
-    onNoViewRef.current = onNoView
+    onNoViewRef.current = () => onNoView?.(focusOnLoad)
     onNavigateRef.current = onNavigate
   })
 

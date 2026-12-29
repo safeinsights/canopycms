@@ -318,6 +318,26 @@ export const usePreviewAssetBaseGate = (assetBase: unknown): boolean => {
   return open
 }
 
+/** How long a framed page with no view waits for the editor to replace it. */
+const NO_VIEW_SENTENCE_MS = 1000
+
+/**
+ * Whether a `noView` page shows its own sentence: at once in a tab of its own, and in a frame only
+ * if it is still there after `NO_VIEW_SENTENCE_MS`, so the sentence never flashes before the
+ * editor's own replaces it.
+ * @internal `withCanopyPreview` is its only caller.
+ */
+export const usePreviewNoViewSentence = (noView: boolean | undefined): boolean => {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!noView) return
+    const wait = window.parent === window ? 0 : NO_VIEW_SENTENCE_MS
+    const timer = setTimeout(() => setShown(true), wait)
+    return () => clearTimeout(timer)
+  }, [noView])
+  return shown
+}
+
 /**
  * Hook for preview pages to listen for highlight mode and toggle an outline on clickable elements.
  */

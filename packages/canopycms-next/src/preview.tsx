@@ -5,6 +5,7 @@ import {
   PreviewErrorBoundary,
   useCanopyPreview,
   usePreviewAssetBaseGate,
+  usePreviewNoViewSentence,
   type ReportPreviewError,
 } from 'canopycms/preview'
 import type { PreviewRouteProps } from './preview-route'
@@ -76,7 +77,10 @@ export function withCanopyPreview<T, X = undefined>(
     // On `createPreviewPage`'s route the view renders only once the gate has set the asset
     // prefix; see `usePreviewAssetBaseGate`.
     const open = usePreviewAssetBaseGate(previewAssetBase)
-    if (previewNoView) return <p style={{ textAlign: 'center' }}>No preview for this entry.</p>
+    const showNoView = usePreviewNoViewSentence(previewNoView)
+    if (previewNoView) {
+      return showNoView ? <p style={{ textAlign: 'center' }}>No preview for this entry.</p> : <></>
+    }
     // `extras` is a prop of its own, never spread into the hook's result, so it cannot shadow
     // `data` or `fieldProps`.
     if (!open) return <></>

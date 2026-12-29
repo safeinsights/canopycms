@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SWRConfig } from 'swr'
 
@@ -8,7 +8,11 @@ import type { EditorEntry } from './Editor'
 import { Editor } from './Editor'
 import { ApiClientProvider } from './context'
 import { editorLayoutStorageKey } from './hooks/useEditorLayout'
-import { CANOPY_PREVIEW_MESSAGE, CANOPY_PREVIEW_READY } from './preview-bridge'
+import {
+  CANOPY_PREVIEW_MESSAGE,
+  CANOPY_PREVIEW_NAVIGATE,
+  CANOPY_PREVIEW_READY,
+} from './preview-bridge'
 import { unsafeAsContentId, unsafeAsLogicalPath } from '../paths/test-utils'
 import { mockConsole } from '../test-utils/console-spy'
 import { plainBranchPath } from '../test-utils/branch-wire'
@@ -383,6 +387,7 @@ describe('the site header and footer toggle', () => {
 
 describe('an entry with no preview', () => {
   const NO_PREVIEW = 'No preview for this entry.'
+  const entryMenu = () => screen.getByTestId('file-dropdown-button')
   const open = async (entry: EditorEntry) => {
     fireEvent.click(await screen.findByTestId(`entry-nav-item-${entry.slug}`))
   }
@@ -393,10 +398,15 @@ describe('an entry with no preview', () => {
     await api.release(hello, 'Hello title')
     await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
     fireEvent.click(screen.getByRole('button', { name: 'Maximize preview' }))
+    const status = screen.getByTestId('no-view-status')
+    expect(status.textContent).toBe('')
 
     sayReady({ noView: true })
     expect(iframe()).toBeNull()
-    expect(screen.getByText(NO_PREVIEW)).toBeTruthy()
+    expect(within(screen.getByTestId('preview-pane')).getByText(NO_PREVIEW)).toBeTruthy()
+    expect(status.textContent).toBe(NO_PREVIEW)
+    // Maximizing put focus on Restore, which left with the pane.
+    await waitFor(() => expect(document.activeElement).toBe(entryMenu()))
     expect(screen.queryByTestId('preview-toolbar')).toBeNull()
     expect(screen.getByDisplayValue('Hello title')).toBeTruthy()
 
@@ -409,6 +419,52 @@ describe('an entry with no preview', () => {
 
     await open(hello)
     await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+  })
+
+  it('leaves focus where it is when that is outside the pane', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    const title = screen.getByDisplayValue('Hello title')
+    act(() => title.focus())
+
+    sayReady({ noView: true })
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(document.activeElement).toBe(title)
+
+    // Nor does it take focus nobody had placed.
+    fireEvent.click(screen.getByTestId('content-panel-toggle'))
+    await open(world)
+    await api.release(world, 'World title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(worldSrc))
+    act(() => (document.activeElement as HTMLElement).blur())
+    sayReady({ noView: true })
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('hands on the focus a followed link was bringing to its page', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    sayReady()
+    const from = iframe() as HTMLIFrameElement
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: CANOPY_PREVIEW_NAVIGATE, href: `${window.location.origin}/posts/world` },
+          origin: window.location.origin,
+          source: from.contentWindow,
+        }),
+      )
+    })
+    await api.release(world, 'World title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(worldSrc))
+
+    sayReady({ noView: true })
+    await waitFor(() => expect(document.activeElement).toBe(entryMenu()))
   })
 
   it.each([

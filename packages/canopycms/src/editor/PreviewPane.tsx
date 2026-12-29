@@ -107,8 +107,11 @@ export interface PreviewPaneProps {
    * them, and whenever `siteChrome` is on, so it can always be turned off.
    */
   onSiteChromeChange?: (siteChrome: boolean) => void
-  /** Called with the entry page `src` that says it has nothing to show for its entry. */
-  onNoView?: (src: string) => void
+  /**
+   * Called with the entry page `src` that says it has nothing to show for its entry, and whether
+   * focus is in this pane or due in its page.
+   */
+  onNoView?: (src: string, hasFocus: boolean) => void
   /** Called with the absolute URL of a link clicked in the preview; see `PreviewFrame`. */
   onNavigate?: (href: string) => void
   /** The field the form is on, for the preview to bring into view; see `usePreviewFollow`. */
@@ -448,7 +451,12 @@ export const PreviewPane = ({
             onPreviewError={pending ? undefined : frameProps.onPreviewError}
             busy={pending}
             onSiteChrome={onSiteChrome}
-            onNoView={() => onNoView?.(frame.page)}
+            onNoView={(focusDue) =>
+              onNoView?.(
+                frame.page,
+                focusDue || Boolean(rootRef.current?.contains(document.activeElement)),
+              )
+            }
             onReload={() => {
               // Retry goes with the frame it sits in; the toolbar's reload offers the same action.
               reload()
