@@ -5,8 +5,8 @@ import { unsafeAsPermissionPath } from '../test-utils'
 import { unsafeAsLogicalPath } from '../../paths/test-utils'
 
 /**
- * What a stored rule covers, for the two shapes the Permission Manager writes: an entry's exact
- * path, and `<folder>/**`. These decide who can read and edit what, so a change of matching
+ * What a stored rule covers, for an entry's exact path and for `<folder>/**`, the shape the
+ * Permission Manager writes. These decide who can read and edit what, so a change of matching
  * library must leave every row as it is.
  */
 const MATCHES: Array<[rule: string, path: string, covered: boolean]> = [

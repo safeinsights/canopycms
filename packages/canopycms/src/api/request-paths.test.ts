@@ -9,8 +9,9 @@ const LONG_NAME = `content/${'a'.repeat(256)}`
 const ORDINARY = 'content/docs/getting-started'
 
 /**
- * A route's fields that hold a content path, by name. Not `canopyPath`, a field path, nor
- * `parentPath`, which only names an existing folder and meets no permission rule.
+ * A route's top-level fields that hold a content path, by name. Not `canopyPath`, a field path;
+ * `parentPath`, which meets no permission rule; nor the `collections` list of reference options,
+ * which reference-options.test.ts covers.
  */
 const PATH_FIELD = /^(path|from|collection|entryPath|collectionPath|logicalPath)$/
 

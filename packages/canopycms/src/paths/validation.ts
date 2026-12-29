@@ -103,8 +103,7 @@ export const MAX_PATH_NAME_LENGTH = 255
 
 /**
  * Validate an incoming path string at an API boundary and cast it to the
- * branded LogicalPath type. The lengths are bounded because the path goes on to
- * be matched against every permission rule.
+ * branded LogicalPath type. Both lengths are bounded.
  */
 export function parseLogicalPath(
   path: string,

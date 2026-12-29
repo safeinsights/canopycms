@@ -124,7 +124,7 @@ describe('authorization validation', () => {
         `content/${'a'.repeat(1025 - 'content/'.length)}`,
         'Shorten',
       ],
-      ['a rule the matcher cannot compile', 'a'.repeat(65_600), 'Shorten'],
+      ['a rule far over the length limit', 'a'.repeat(65_600), 'Shorten'],
       ['alternatives in braces', 'content/{hr,legal}/**', 'one rule for each path'],
       ['a numeric range', 'content/{1..9}/**', 'one rule for each path'],
       ['an unclosed brace', 'content/{hr', 'one rule for each path'],
