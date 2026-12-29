@@ -75,22 +75,52 @@ export const mergingBudget = (): ReadingBudget => ({
  */
 const MAX_CELLS = 5_000
 
+/**
+ * The `//` and `/*` in a body, times its length: in a `{…}` the MDX syntax may look from each to the
+ * end for the comment's. A page of two thousand links is well within it.
+ */
+const MAX_COMMENT_SCAN = 400_000_000
+
 /** Lines, blank ones too: the parser asks every open list about each. */
 const MAX_LINES = 10_000
 
-/** Quotes and lists opened on one line, each inside the one before. */
+/** Deeper than any body needs, and shallow enough for every recursive walk, React's included. */
+const MAX_DEPTH = 250
+
+/**
+ * What opens a container, each inside the one before: a quote, a list item and, with GFM, a footnote's
+ * definition. They are the parser's `document` constructs, which a test compares with this.
+ */
+const OPENER = /([ \t]*)(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)|(\[\^(?:\\.|[^\]\\ \t])+\]:))/y
+
+/** Openers on one line. */
 const MAX_NESTED = 50
 
-/** Those opened in the whole body. */
+/** As deep as `MAX_DEPTH` lets a list go, which takes two nodes a level. */
+const MAX_OPEN = MAX_DEPTH / 2
+
+/** All openers in the body. */
 const MAX_OPENED = 10_000
 
-const NESTING = /[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$))/y
+/** A definition stays open while lines are indented by four, however many are open already. */
+const MAX_FOOTNOTES = 200
 
-function nestedAt(line: string): number {
-  NESTING.lastIndex = 0
-  let depth = 0
-  while (depth <= MAX_NESTED && NESTING.test(line)) depth++
-  return depth
+interface Opened {
+  count: number
+  /** At most how many are open after it: one of an earlier line takes two columns or more. */
+  depth: number
+  footnotes: number
+}
+
+function openedOn(line: string): Opened {
+  OPENER.lastIndex = 0
+  let [count, columns, footnotes] = [0, 0, 0]
+  for (let found = OPENER.exec(line); found && count <= MAX_NESTED; found = OPENER.exec(line)) {
+    count++
+    columns += (found[1] ?? '').replace(/\t/g, '    ').length
+    if (found[2] !== undefined) footnotes++
+  }
+  return { count, depth: count === 0 ? 0 : count + columns / 2, footnotes }
 }
 
 /** What opens or closes something. The parser looks back from each, or ahead for its end. */
@@ -167,6 +197,7 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
   let cost = 0
   let cells = 0
   let opened = 0
+  let footnotes = 0
   const close = () => {
     if (block === undefined) return
     spend(PER_BLOCK)
@@ -174,8 +205,12 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     if (worst === undefined || costOf(block) > costOf(worst)) worst = block
     block = undefined
   }
+  if ((text.split(/\/[/*]/).length - 1) * text.length > MAX_COMMENT_SCAN) {
+    refuse('it has too many "//" or "/*". Divide it')
+  }
   const lines = text.split('\n')
-  if (lines.length > MAX_LINES) refuse('it has too many lines or table cells. Divide it')
+  if (lines.length > MAX_LINES)
+    refuse('it has too many lines or table cells. Move some to another page')
   for (const [index, line] of lines.entries()) {
     if (/^[ \t]*$/.test(line)) {
       close()
@@ -193,12 +228,14 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     block.marks += line.match(MARKS)?.length ?? 0
     block.lines += line.length ** 2
     block.image ||= line.length > 5_000 && line.includes('data:image/')
-    const nested = nestedAt(line)
-    if (nested > MAX_NESTED) refuse(`line ${index + 1} is too deeply nested`)
-    opened += nested
+    const { count, depth, footnotes: defined } = openedOn(line)
+    if (count > MAX_NESTED || depth > MAX_OPEN) refuse(`line ${index + 1} is too deeply nested`)
+    opened += count
     if (opened > MAX_OPENED) refuse('it has too many list items and quotes. Divide it')
+    footnotes += defined
+    if (footnotes > MAX_FOOTNOTES) refuse('it has too many footnotes. Divide it')
     cells += Math.max(1, line.split('|').length - 1)
-    if (cells > MAX_CELLS) refuse('it has too many lines or table cells. Divide it')
+    if (cells > MAX_CELLS) refuse('it has too many lines or table cells. Move some to another page')
   }
   close()
   if (cost > budget.cost) {
@@ -217,9 +254,6 @@ interface SizedNode {
   readonly url?: string
   readonly title?: string | null
 }
-
-/** Deeper than any body needs, and shallow enough for every recursive walk, React's included. */
-const MAX_DEPTH = 250
 
 /** More than any body needs. */
 const MAX_NODES = 200_000

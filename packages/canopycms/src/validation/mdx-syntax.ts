@@ -28,14 +28,16 @@ const scans = (text: string, opener: string) => (text.split(opener).length - 1) 
 
 /**
  * What looking for comments costs, which the MDX syntax does before each reading: every `//` with no
- * line after it, and every `/*` with no end, is looked through to the end. A hundredth, as it goes
- * faster than acorn.
+ * line after it, and every `/*` with no end, is looked through to the end. It takes the ended ones
+ * out first, which can join lines, so beside a `/*` every `//` counts. A hundredth, as it goes faster
+ * than acorn. The first reading's is in `assertReadable`, which comes before it.
  */
 function commentCharge(code: string): number {
-  const lastLine = code.slice(code.lastIndexOf('\n') + 1)
-  const end = code.lastIndexOf('*/')
-  const unended = end === -1 ? code : code.slice(end + 2)
-  return (scans(lastLine, '//') + scans(unended, '/*')) / 100
+  const mayJoin = code.includes('/*')
+  const lines = mayJoin ? code : code.slice(code.lastIndexOf('\n') + 1)
+  return (
+    (scans(lines, '//') + (mayJoin ? scans(code.slice(code.lastIndexOf('*/') + 1), '/*') : 0)) / 100
+  )
 }
 
 const JsxParser = Parser.extend(acornJsx())

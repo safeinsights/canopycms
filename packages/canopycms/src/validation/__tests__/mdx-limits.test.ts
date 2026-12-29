@@ -1,3 +1,8 @@
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+
+import { gfm } from 'micromark-extension-gfm'
+import { mdxjs } from 'micromark-extension-mdxjs'
 import { describe, expect, it } from 'vitest'
 
 import type { EntrySchema } from '../../config'
@@ -6,6 +11,7 @@ import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../
 import { markdownBlocks, preserveMarkdownSource } from '../../utils/markdown-body-splice'
 import { parseMarkdownBody } from '../../utils/markdown-parse'
 import { assertReadable, checkingBudget, splicingBudget } from '../mdx-limits'
+import { isRecord } from '../mdx-values'
 
 const table = (rows: number, columns: number) => {
   const line = (cell: string) => `|${`${cell}|`.repeat(columns)}\n`
@@ -65,6 +71,18 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
   ['quotes in one line', `${'>'.repeat(60)} a`, /line 1 is too deeply nested/, ['md', 'mdx']],
   ['lists in one line', '- 1. + * '.repeat(20) + 'a', /too deeply nested/, ['md', 'mdx']],
   [
+    'footnotes, each inside the last',
+    '[^a]: \n\n    '.repeat(300),
+    /too many footnotes/,
+    ['md', 'mdx'],
+  ],
+  [
+    'lists that go on nesting over lines',
+    rows(4, (i) => `${' '.repeat(96 * i)}${'- '.repeat(48)}a`),
+    /line 3 is too deeply nested/,
+    ['md', 'mdx'],
+  ],
+  [
     'list items',
     `${'- a\n'.repeat(1_000)}\n`.repeat(11),
     /too many (?:list items|lines)/,
@@ -95,6 +113,18 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
     ['mdx'],
   ],
   ['line comments with no line after', `{"${'}//'.repeat(3_000)}"}`, /value that starts/, ['mdx']],
+  [
+    'line comments that a block comment joins',
+    `{\`${`${'//'.repeat(1_400)}/*\n\n*/`.repeat(4)}${'}'.repeat(100)}\`}`,
+    /value that starts/,
+    ['mdx'],
+  ],
+  [
+    'comments looked for before any reading',
+    `{\`${`${'//'.repeat(1_000)}/*\n\n*/`.repeat(43)}\`}`,
+    /too many "\/\/"/,
+    ['md', 'mdx'],
+  ],
   [
     'comments with no end',
     `{"${'/* '.repeat(1_500)}${'}'.repeat(800)}"}`,
@@ -160,6 +190,9 @@ describe('a body that would take the parser too long', () => {
     ['an aligned table of wide cells', `| a |\n|${'-'.repeat(900)}|\n| ${'b '.repeat(450)}|`],
     ['a rule and a border', `${'-'.repeat(200)}\n\n+${'-'.repeat(200)}+`],
     ['a row of dots', `Contents ${'.'.repeat(600)} 4`],
+    ['a page of links', rows(1_500, (i) => `[${i}](https://x.test/page/${i})\n`)],
+    ['a page of footnotes', rows(150, (i) => `Text[^${i}].\n\n[^${i}]: A note.\n`)],
+    ['an outline', rows(40, (i) => `${'  '.repeat(i)}- ${i}`)],
     ['a long code block', `\`\`\`js\n${rows(500, (i) => `const a${i} = { b: [1, 2] }`)}\n\`\`\``],
     ['a value of many objects', `<A rows={[${'{ name: "a", size: 3 },'.repeat(400)}]} />`],
     [
@@ -222,6 +255,34 @@ describe('what one entry may hold in all', () => {
     const found = find(Array<string>(40).fill(costly))
     expect(found.length).toBeGreaterThan(20)
     expect(performance.now() - started).toBeLessThan(6_000)
+  })
+})
+
+describe('containers', () => {
+  const OPENERS: Record<string, string[]> = {
+    blockQuote: ['> ', '>'],
+    gfmFootnoteDefinition: ['[^a]: ', '[^a\\]b]:', '[^\u00a0\u2003]:'],
+    list: ['- ', '+ ', '* ', '1. ', '12) '],
+  }
+
+  it("are the parser's own, so that none opens uncounted", async () => {
+    // What `mdast-util-from-markdown` parses with, by way of it, as it is no dependency of ours.
+    const from = createRequire(createRequire(import.meta.url).resolve('mdast-util-from-markdown'))
+    const { parse } = (await import(pathToFileURL(from.resolve('micromark')).href)) as {
+      parse: (options: object) => { constructs: { document: Record<string, unknown> } }
+    }
+    const { constructs } = parse({ extensions: [gfm(), mdxjs()] })
+    const names = Object.values(constructs.document)
+      .flat()
+      .map((construct) => (isRecord(construct) ? construct.name : undefined))
+    expect([...new Set(names)].sort()).toEqual(Object.keys(OPENERS).sort())
+  })
+
+  it.each(Object.values(OPENERS).flat())('are counted for %j', (opener) => {
+    const read = (body: string) => () => assertReadable(body, checkingBudget())
+    expect(read(`${opener.repeat(20)}a`)).not.toThrow()
+    expect(read(`${opener.repeat(60)}a`)).toThrow(/too deeply nested/)
+    expect(read(`${opener}a\n\n`.repeat(150))).not.toThrow()
   })
 })
 
