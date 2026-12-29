@@ -8,6 +8,7 @@ import type { AuthPlugin } from '../../auth/plugin'
 import type { EntryLinkUrlResolver } from '../../entry-link-resolver'
 import type { SeoFields } from '../../static/seo'
 import type { EditorSignInProps, ValidateEntryHook } from '../types'
+import { parseBranchRef } from '../../paths/validation'
 import { relativePathSchema } from './collection'
 import { mdxAllowlistSchema } from './field'
 import { mediaSchema } from './media'
@@ -28,6 +29,15 @@ const defaultPathAccessLevelsSchema = z
 const defaultPathAccessSchema = z
   .union([defaultPathAccessLevelSchema, defaultPathAccessLevelsSchema])
   .default('deny')
+// The name reaches git as an argument, so it must be one git takes as a branch. An empty string
+// stays legal and means unset, as `resolveBaseBranch` (utils/git.ts) reads it.
+const defaultBaseBranchSchema = z.string().superRefine((name, ctx) => {
+  if (name === '') return
+  const parsed = parseBranchRef(name)
+  if (!parsed.ok) {
+    ctx.addIssue({ code: 'custom', message: `defaultBaseBranch: ${parsed.error}` })
+  }
+})
 const defaultRemoteUrlSchema = z.string().min(1)
 const gitBotAuthorNameSchema = z.string().min(1)
 const gitBotAuthorEmailSchema = z.string().email()
@@ -106,7 +116,7 @@ export const CanopyConfigSchema = z
     // No .default() on this or any field below that must stay undefined when unset: zod fills a
     // default in even inside .optional(). Unset lets dev and prod detect the fork point (see
     // resolveBaseBranch in utils/git.ts).
-    defaultBaseBranch: z.string().optional(),
+    defaultBaseBranch: defaultBaseBranchSchema.optional(),
     defaultActiveBranch: z.string().min(1).optional(),
     defaultRemoteName: z.string().optional(),
     defaultRemoteUrl: defaultRemoteUrlSchema.optional(),

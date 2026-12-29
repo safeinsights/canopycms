@@ -17,6 +17,7 @@ import { enqueueTask, dequeueTask, getTask, listTasks } from '../task-queue/cms-
 import { WORKER_STATUS_FILE } from '../task-queue/worker-status'
 import { BranchMetadataFileManager, getBranchMetadataFileManager } from '../branch-metadata'
 import {
+  openBareRepo,
   initTestRepo,
   mockConsole,
   noCommitsBetweenError,
@@ -1383,13 +1384,7 @@ describe('CmsWorker.pushBranchToGitHub() [push-rejection classification]', () =>
     // refuses it as a non-fast-forward.
     await seedBranchInRemoteGit('canopycms/prod/feature-behind', 'ours')
     const ours = await shaOf(remoteGitPath, 'refs/heads/canopycms/prod/feature-behind')
-    await simpleGit().raw([
-      '--git-dir',
-      remoteGitPath,
-      'push',
-      githubFixture,
-      'canopycms/prod/feature-behind',
-    ])
+    await openBareRepo(remoteGitPath).raw(['push', githubFixture, 'canopycms/prod/feature-behind'])
     const aheadPath = path.join(tmpDir, 'ahead-work')
     await simpleGit().clone(githubFixture, aheadPath, ['--branch', 'canopycms/prod/feature-behind'])
     const aheadGit = await initTestRepo(aheadPath)
@@ -1502,7 +1497,7 @@ describe('CmsWorker.pushBranchToGitHub() [push-rejection classification]', () =>
   }
 
   const shaOf = async (repo: string, ref: string): Promise<string> =>
-    (await simpleGit().raw(['--git-dir', repo, 'rev-parse', '--verify', ref])).trim()
+    (await openBareRepo(repo).raw(['rev-parse', '--verify', ref])).trim()
 
   it('force-pushes rewritten history over exactly the commit it replaced, then clears the marker', async () => {
     // GitHub holds the pre-rebase commit; remote.git holds the rewritten one.
@@ -1536,9 +1531,7 @@ describe('CmsWorker.pushBranchToGitHub() [push-rejection classification]', () =>
     await seedBranchInRemoteGit('canopycms/prod/feature-relanded', 'rewritten')
     const tip = await shaOf(remoteGitPath, 'refs/heads/canopycms/prod/feature-relanded')
     // The earlier attempt: the same commit already reached GitHub.
-    await simpleGit().raw([
-      '--git-dir',
-      remoteGitPath,
+    await openBareRepo(remoteGitPath).raw([
       'push',
       githubFixture,
       'canopycms/prod/feature-relanded:canopycms/prod/feature-relanded',
@@ -1589,9 +1582,7 @@ describe('CmsWorker.pushBranchToGitHub() [push-rejection classification]', () =>
     // the marker was never cleared -- pushing under it fails, and would keep
     // failing for every later submit on this branch.
     await seedBranchInRemoteGit('canopycms/prod/feature-moved-on', 'rewritten')
-    await simpleGit().raw([
-      '--git-dir',
-      remoteGitPath,
+    await openBareRepo(remoteGitPath).raw([
       'push',
       githubFixture,
       'canopycms/prod/feature-moved-on:canopycms/prod/feature-moved-on',
@@ -2400,9 +2391,7 @@ describe('CmsWorker.pushBranchToGitHub() [push-rejection classification]', () =>
     // GitHub already holds an earlier push, so the zero-sha lease is stale and
     // the plain fast-forward retry is the push GitHub refuses.
     await seedBranchInRemoteGit('canopycms/prod/feature-wf-moved-on', 'rewritten')
-    await simpleGit().raw([
-      '--git-dir',
-      remoteGitPath,
+    await openBareRepo(remoteGitPath).raw([
       'push',
       githubFixture,
       'canopycms/prod/feature-wf-moved-on:canopycms/prod/feature-wf-moved-on',
@@ -2484,9 +2473,7 @@ describe('CmsWorker.pushBranchToGitHub() [push-rejection classification]', () =>
     await seedBranchInRemoteGit('canopycms/prod/feature-once', 'ours')
     // Parked on GitHub, so the push needs no bundle and is one gateway operation: the URL is
     // resolved once per operation, and the bundle path has its own test (github-gateway.test.ts).
-    await simpleGit().raw([
-      '--git-dir',
-      remoteGitPath,
+    await openBareRepo(remoteGitPath).raw([
       'push',
       githubFixture,
       'canopycms/prod/feature-once:refs/heads/parked',
@@ -2541,9 +2528,7 @@ describe('CmsWorker.pushBranchToGitHub() [push-rejection classification]', () =>
     await seedBranchInRemoteGit('canopycms/prod/feature-window', 'v1')
     const published = await shaOf(remoteGitPath, 'refs/heads/canopycms/prod/feature-window')
     // GitHub holds exactly the marker commit, so the lease is satisfied.
-    await simpleGit().raw([
-      '--git-dir',
-      remoteGitPath,
+    await openBareRepo(remoteGitPath).raw([
       'push',
       githubFixture,
       'canopycms/prod/feature-window:canopycms/prod/feature-window',
@@ -3081,7 +3066,7 @@ describe('CmsWorker.syncGit() worker-status.json bookkeeping', () => {
     const seedGit = simpleGit({ baseDir: path.join(tmpDir, 'fixture-seed') })
     await seedGit.push('origin', 'main:refs/heads/gone')
     await makeSyncWorker().syncGit()
-    await simpleGit().raw(['--git-dir', fixtureRemote, 'update-ref', '-d', 'refs/heads/gone'])
+    await openBareRepo(fixtureRemote).raw(['update-ref', '-d', 'refs/heads/gone'])
     await advanceGitHubMain()
     // As a git killed while it deleted a branch leaves it, eleven minutes ago.
     const lock = path.join(workspacePath, 'remote.git', 'packed-refs.lock')

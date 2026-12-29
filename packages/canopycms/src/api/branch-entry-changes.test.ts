@@ -5,7 +5,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { simpleGit, type SimpleGit } from 'simple-git'
+import type { SimpleGit } from 'simple-git'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { defineCanopyTestConfig } from '../config-test'
@@ -134,7 +134,7 @@ beforeEach(async () => {
   await seed.push('origin', 'main')
   branchRoot = path.join(tmpDir, 'feature')
   await GitManager.cloneRepo(remotePath, branchRoot, 'main')
-  clone = simpleGit({ baseDir: branchRoot })
+  clone = await initTestRepo(branchRoot)
   await clone.raw(['checkout', '-q', '-b', 'feature', 'origin/main'])
 })
 

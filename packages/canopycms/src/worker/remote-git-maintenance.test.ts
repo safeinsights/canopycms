@@ -3,7 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
 import { simpleGit } from 'simple-git'
+
+import { openBareRepo } from '../test-utils'
 
 import { REMOTE_GIT_CONFIG, ensureRemoteGitConfig } from '../git-manager'
 import { maintainRemoteGit } from './remote-git-maintenance'
@@ -11,7 +14,7 @@ import { maintainRemoteGit } from './remote-git-maintenance'
 let tmpDir: string
 let gitDir: string
 
-const bare = (args: string[]) => simpleGit().raw(['--git-dir', gitDir, ...args])
+const bare = (args: string[]) => openBareRepo(gitDir).raw([...args])
 
 beforeEach(async () => {
   tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canopy-remote-git-maint-'))

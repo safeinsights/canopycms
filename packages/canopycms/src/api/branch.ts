@@ -17,6 +17,7 @@ import { getErrorMessage } from '../utils/error'
 import { isEmailAddress } from '../utils/email-address'
 import { filePathExists } from '../utils/fs'
 import { isNetworkRemoteUrl, readHeadCommitFromFiles } from '../utils/git'
+import { isGitKilled } from '../utils/git-client'
 import { parseCreatedBranchName, sanitizeBranchName, isSettingsBranchName } from '../paths'
 import { GitManager } from '../git-manager'
 import { syncDeleteRemoteBranch } from './github-sync'
@@ -645,6 +646,14 @@ export const createBranchHandler = async (
           })
         }
       } catch (err: unknown) {
+        // A killed git says nothing about the mirror, and asking again is likely to work.
+        if (isGitKilled(err)) {
+          return {
+            ok: false,
+            status: 503,
+            error: `Couldn't check whether "${shortName}" is free. Try again in a moment.`,
+          }
+        }
         // Mirror EXISTS but is unreadable (corrupt, permissions, wrong git
         // version, ...) -- distinct from "not found" above. Same
         // purely-additive rationale: skip rather than fail closed; a

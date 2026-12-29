@@ -20,7 +20,7 @@ import { createMockAuthPlugin } from '../test-utils/multi-user'
 import { createApiClient } from '../test-utils/api-client'
 import { branchRef } from '../test-utils/branch-names'
 import { defineCanopyTestConfig } from '../../config-test'
-import { initTestRepo } from '../../test-utils'
+import { pathWithGitFailingOnce, initTestRepo } from '../../test-utils'
 import { GITHUB_TRACKING_REF_PREFIX } from '../../git-manager'
 import type { BranchListItemResponse } from '../../api/branch'
 
@@ -81,6 +81,25 @@ describe('Branch creation: remote-mirror collision guard (L2)', () => {
       const body = await res.json<BranchListItemResponse>()
       expect(body.error).toMatch(/already exists on the remote/)
       expect(body.code).toBe('BRANCH_NAME_REFUSED')
+    })
+
+    it('creates nothing (503) when the git asking about the name is killed', async () => {
+      await simpleGit({ baseDir: workspace.seedPath }).raw([
+        'push',
+        'origin',
+        `main:${GITHUB_TRACKING_REF_PREFIX}${branchRef('tracked-only-branch')}`,
+      ])
+      const shimDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canopy-collision-shim-'))
+      vi.stubEnv('PATH', await pathWithGitFailingOnce(shimDir, 'for-each-ref'))
+      try {
+        const create = () =>
+          client.post('/api/canopycms/branches', { branch: 'tracked-only-branch' })
+        expect((await create()).status).toBe(503)
+        expect((await create()).status).toBe(409)
+      } finally {
+        vi.unstubAllEnvs()
+        await fs.rm(shimDir, { recursive: true, force: true })
+      }
     })
 
     it.each([

@@ -12,7 +12,13 @@ import { simpleGit } from 'simple-git'
 
 import { recordSchemaRegistry } from '../schema-registry-record'
 import { WORKER_STATUS_FILE } from '../task-queue/worker-status'
-import { mockConsole, openBareRepo, useLocalGitHubGateway, type MockConsole } from '../test-utils'
+import {
+  pathWithGitFailingOnce,
+  mockConsole,
+  openBareRepo,
+  useLocalGitHubGateway,
+  type MockConsole,
+} from '../test-utils'
 import type { WorkerStatusReport } from '../types'
 import { CmsWorker } from './cms-worker'
 
@@ -159,6 +165,24 @@ describe('CmsWorker.syncGit() schema gate', () => {
     commitOnto(tmpDir, githubPath, 'main', {
       'content/people/.collection.json': collectionMeta('people', ['personSchema']),
     })
+
+  it("holds when the git reading base's own schemas is killed", async () => {
+    await editorDefines(['pageSchema', 'postSchema'])
+    await mergePeopleCollection()
+
+    const match = `ls-tree -r -z --full-tree ${baseSha}`
+    vi.stubEnv('PATH', await pathWithGitFailingOnce(tmpDir, match))
+    try {
+      await makeWorker().syncGit()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    // Not vacuous: the shim marks that it was asked, and died.
+    await expect(fs.access(path.join(tmpDir, 'bin', 'spent'))).resolves.toBeUndefined()
+    expect(await refSha(remoteGitPath, 'refs/heads/main')).toBe(baseSha)
+    expect((await readStatus()).baseHold).toMatchObject({ missingSchemas: ['personSchema'] })
+  })
 
   it('holds the base branch while the editor lacks a schema the incoming content names', async () => {
     await editorDefines(['pageSchema', 'postSchema'])

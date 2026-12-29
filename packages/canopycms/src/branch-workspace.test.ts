@@ -15,6 +15,7 @@ import { BranchRegistry } from './branch-registry'
 import { GitManager } from './git-manager'
 import { initBareRepo } from './__integration__/test-utils/test-workspace'
 import type { OperatingMode } from './operating-mode'
+import { initTestRepo } from './test-utils'
 
 const tmpDir = async () => fs.mkdtemp(path.join(os.tmpdir(), 'canopycms-branchws-'))
 
@@ -137,8 +138,7 @@ describe('BranchWorkspaceManager', () => {
     // Set up a bare remote repo
     await initBareRepo(remotePath)
     await fs.mkdir(seedPath, { recursive: true })
-    const seedGit = simpleGit({ baseDir: seedPath })
-    await seedGit.init()
+    const seedGit = await initTestRepo(seedPath)
     await seedGit.raw(['branch', '-M', 'main'])
     await fs.writeFile(path.join(seedPath, 'README.md'), '# seed\n', 'utf8')
     await seedGit.add(['.'])
@@ -219,8 +219,7 @@ describe('BranchWorkspaceManager', () => {
     await initBareRepo(remotePath)
 
     await fs.mkdir(seedPath, { recursive: true })
-    const seedGit = simpleGit({ baseDir: seedPath })
-    await seedGit.init()
+    const seedGit = await initTestRepo(seedPath)
     await seedGit.raw(['branch', '-M', 'main'])
     await fs.writeFile(path.join(seedPath, 'README.md'), '# seed\n', 'utf8')
     await seedGit.add(['.'])
@@ -436,8 +435,7 @@ describe('BranchWorkspaceManager', () => {
 
     await initBareRepo(remotePath)
     await fs.mkdir(seedPath, { recursive: true })
-    const seedGit = simpleGit({ baseDir: seedPath })
-    await seedGit.init()
+    const seedGit = await initTestRepo(seedPath)
     await seedGit.raw(['branch', '-M', 'main'])
     await fs.writeFile(path.join(seedPath, 'README.md'), '# seed\n', 'utf8')
     await seedGit.add(['.'])

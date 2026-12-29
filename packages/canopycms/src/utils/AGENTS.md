@@ -22,8 +22,9 @@ span files.
 - `error.ts` (`sanitizeErrorMessage`): owns the `[REDACT]` tag; grep it for every site that
   serves raw error text to a browser.
 - `git.ts` (each predicate's comment): `isNonFastForwardRejection` serves api/branch-status.ts
-  and worker/task-runner.ts and needs git-manager.ts's `LC_ALL=C`; `isRebaseInProgress` serves
+  and worker/task-runner.ts and needs git-client.ts's `LC_ALL=C`; `isRebaseInProgress` serves
   worker/rebase.ts and branch-health.ts.
+- `git-client.ts` (module header): the one maker of simple-git instances, and git's env.
 - `logger.ts` (module header): `canopyLog*` for code that runs in both the worker and Lambda;
   worker/log.ts owns the timestamp invariant.
 - `occ-json-write.ts` (module header): OCC JSON writes for comment-store.ts and

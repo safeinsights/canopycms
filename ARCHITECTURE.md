@@ -199,7 +199,7 @@ Two branch concepts serve different purposes:
 - Both resolved values are baked into the config at service creation, and refreshed per request by `refreshActiveBranch()` in dev mode only, outside a build, with a 5-second cache; only fields the adopter left unset are refreshed.
 - On detached HEAD, or no git repo, dev detection falls back to `defaultBaseBranch ?? 'main'`.
 - Prod never assumes `'main'`: until the worker creates `remote.git`, each request retries the read (`resolvePendingBaseBranch()`) and answers the not-ready 503; a HEAD naming no branch, or a network remote, fails service creation. The value is read once per process; set `defaultBaseBranch` to change it.
-- The Zod schema intentionally leaves `defaultBaseBranch` undefined when unset (`.optional()` defeats the `.default('main')`), which is what makes "unset" detectable for HEAD detection.
+- The config schema refuses a `defaultBaseBranch` that is no valid branch name, and applies no default, so detection can tell it is unset.
 
 **The recorded fork point is immutable.** When a branch workspace is created, the resolved base branch is recorded in `.canopy-meta/branch.json` (`branch.baseBranch`) and never changes. Git operations on an existing branch — commits, submit, PR base — prefer that recorded value over the config, so a developer switching git branches mid-session cannot retarget an existing branch's base.
 
@@ -406,7 +406,7 @@ Glob patterns over logical paths (e.g. `content/posts/**`, never the id-suffixed
 
 Git work is layered so that primitives stay testable and handlers stay readable:
 
-1. **GitManager** wraps simple-git with plain primitives and knows nothing about CanopyCMS concepts, so it can be tested and reused independently. It reads configuration values from the operating mode strategy while owning the logic itself, so strategies stay simple value objects.
+1. **GitManager** wraps simple-git with plain primitives and knows nothing about CanopyCMS concepts, so it can be tested and reused independently. Every instance comes from one [factory](packages/canopycms/src/utils/git-client.ts) that refuses config and `GIT_*` variables it was not given.
 2. **`CanopyServices` git methods** are context-aware: `commitFiles({ context, files, message })` and `submitBranch({ context, message? })` inject the git author from config automatically and take their paths from the `BranchContext` branch resolution already produced. Centralizing the author is the point — a forgotten `ensureAuthor()` produces a cryptic git error, and the pattern appeared in 18+ handlers.
 3. **API handlers** call those service methods and stay focused on workflow: permissions, metadata updates, PR creation.
 

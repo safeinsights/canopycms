@@ -335,6 +335,12 @@ const eslintConfig = [
               message:
                 "Reach MDXEditor only through MarkdownField.tsx's lazy import('@mdxeditor/editor'), passing the module to whatever needs it, and use `import type` for its types. A named import can enter MDXEditor's jsx import cycle mid-cycle, which Turbopack can evaluate twice (see editor/fields/mdx-jsx-support.tsx).",
             },
+            {
+              name: 'simple-git',
+              allowTypeImports: true,
+              message:
+                'Make every simple-git instance with createGit() or createGitIn() from canopycms/src/utils/git-client.ts, and use `import type` for its types. A bare simpleGit() resolves when a signal kills git, so an unfinished merge or push reads as done, and it takes any config key simple-git does not know to be unsafe.',
+            },
           ],
         },
       ],

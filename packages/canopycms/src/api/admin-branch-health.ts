@@ -14,7 +14,6 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import * as z from 'zod'
-import { simpleGit } from 'simple-git'
 
 import type { BranchAccessControl, BranchAddBy, BranchMetadata } from '../types'
 import { BranchMetadataFileManager, getBranchMetadataFileManager } from '../branch-metadata'
@@ -42,7 +41,6 @@ import {
   type BranchHealthEntry,
 } from '../branch-health'
 import { formatDirStamp } from '../branch-provisioning'
-import { gitChildEnv } from '../git-manager'
 import { ContentIdIndex } from '../content-id-index'
 import { invalidateContentIndexesDurable } from '../content-index-generation'
 import { getDefaultBranchBase, sanitizeBranchName } from '../paths'
@@ -54,6 +52,7 @@ import {
   DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS,
 } from '../utils/content-write-lock'
 import { getErrorMessage, isNodeError, isNotFoundError, sanitizeErrorMessage } from '../utils/error'
+import { createGitIn } from '../utils/git-client'
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import { defineEndpoint } from './route-builder'
 import { baseBranchOf } from '../utils/base-branch'
@@ -633,9 +632,7 @@ async function checkedOutBranch(
   try {
     // `-q` makes a detached HEAD a quiet failure, which simple-git resolves as empty output.
     ref = (
-      await simpleGit({ baseDir: dirPath })
-        .env(gitChildEnv({ GIT_CEILING_DIRECTORIES: path.dirname(dirPath) }))
-        .raw(['--git-dir', gitDir, '--work-tree', dirPath, 'symbolic-ref', '-q', 'HEAD'])
+      await createGitIn(gitDir, { baseDir: dirPath }).raw(['symbolic-ref', '-q', 'HEAD'])
     ).trim()
   } catch (err: unknown) {
     return {

@@ -15,7 +15,6 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { simpleGit } from 'simple-git'
 import * as p from '@clack/prompts'
 import * as z from 'zod'
 import { resolveBranchParam, type BranchParamConfig } from '../branch-param'
@@ -30,6 +29,7 @@ import {
 import { getErrorMessage } from '../utils/error'
 import { filePathExists } from '../utils/fs'
 import { detectHeadBranch, isCanopyInternalPath, stageAllExceptCanopyState } from '../utils/git'
+import { createGit } from '../utils/git-client'
 import {
   assertWithinDir,
   copyDir,
@@ -98,7 +98,7 @@ async function withWorkspaceLock<T>(
  */
 async function abortWorkspaceMerge(branchPath: string, branchName: string): Promise<boolean> {
   return withWorkspaceLock(branchPath, branchName, async () => {
-    const wsGit = simpleGit({ baseDir: branchPath })
+    const wsGit = createGit({ baseDir: branchPath })
     if ((await wsGit.status()).conflicted.length === 0) return false
     await wsGit.merge(['--abort'])
     // The abort rewrote the clone's working tree — tell ContentStore ID
@@ -110,7 +110,7 @@ async function abortWorkspaceMerge(branchPath: string, branchName: string): Prom
 
 /** Detect the current git branch name from the working tree. */
 async function detectCurrentBranch(projectDir: string): Promise<string> {
-  const git = simpleGit({ baseDir: projectDir })
+  const git = createGit({ baseDir: projectDir })
   const branch = (await git.revparse(['--abbrev-ref', 'HEAD'])).trim()
   if (branch === 'HEAD') throw new Error('Detached HEAD — use --branch to specify a branch name')
   return branch
@@ -170,7 +170,7 @@ async function loadBranchParamConfig(projectDir: string): Promise<BranchParamCon
  * to the developer's own repository and commit and tag in it.
  */
 async function assertOwnRepository(branchPath: string): Promise<void> {
-  const top = await simpleGit({ baseDir: branchPath })
+  const top = await createGit({ baseDir: branchPath })
     .revparse(['--show-toplevel'])
     .then((out) => out.trim())
     .catch(() => '')
@@ -182,7 +182,7 @@ async function assertOwnRepository(branchPath: string): Promise<void> {
 
 /** The branch a workspace's HEAD is on (an unborn one included), or null when it is detached. */
 async function workspaceHead(branchPath: string): Promise<string | null> {
-  return simpleGit({ baseDir: branchPath })
+  return createGit({ baseDir: branchPath })
     .raw(['symbolic-ref', '--short', '-q', 'HEAD'])
     .then((out) => out.trim() || null)
     .catch(() => null)
@@ -291,7 +291,7 @@ async function createSyncWorkspace(name: string, projectDir: string): Promise<Sy
   if (!parsed.ok) throw new SyncError(`"${ref}" is not a valid branch name: ${parsed.error}`)
   const branchPath = refKeyPath(ref, projectDir)
   await fs.mkdir(branchPath, { recursive: true })
-  const wsGit = simpleGit({ baseDir: branchPath })
+  const wsGit = createGit({ baseDir: branchPath })
   await wsGit.init()
   await wsGit.checkoutLocalBranch(ref)
   await wsGit.raw(['commit', '--allow-empty', '-m', 'init: workspace created by sync'])
@@ -379,7 +379,7 @@ async function syncPush(options: SyncOptions): Promise<{ fileCount: number }> {
   const ws = await selectBranch({ ...options, projectDir, autoCreate: true })
   if (!ws) return { fileCount: 0 }
   const { branchName, branchPath } = ws
-  const wsGit = simpleGit({ baseDir: branchPath })
+  const wsGit = createGit({ baseDir: branchPath })
 
   const status = await wsGit.status()
   if (status.conflicted.length > 0) {
@@ -480,7 +480,7 @@ async function pullFromWorkspace(
   // Check for uncommitted changes AND untracked files in the content directory
   // before overwriting. The pull replaces the entire content directory, so any
   // file not in the branch workspace will be lost.
-  const sourceGit = simpleGit({ baseDir: projectDir })
+  const sourceGit = createGit({ baseDir: projectDir })
   const status = await sourceGit.status()
   const uncommittedContent = status.files.filter(
     (f) => f.path.startsWith(contentRoot + '/') || f.path === contentRoot,
@@ -592,7 +592,7 @@ async function syncBoth(options: SyncOptions): Promise<{ pushed: number; pulled:
   const ws = await selectBranch({ ...options, projectDir, autoCreate: true })
   if (!ws) return { pushed: 0, pulled: 0 }
   const { branchName, branchPath } = ws
-  const wsGit = simpleGit({ baseDir: branchPath })
+  const wsGit = createGit({ baseDir: branchPath })
 
   const status = await wsGit.status()
   if (status.conflicted.length > 0) {
@@ -622,7 +622,7 @@ async function mergeIntoWorkspace(
   ws: { branchName: string; branchPath: string; srcContentDir: string; contentRoot: string },
 ): Promise<{ pushed: number; pulled: number }> {
   const { branchPath, srcContentDir, contentRoot } = ws
-  const wsGit = simpleGit({ baseDir: branchPath })
+  const wsGit = createGit({ baseDir: branchPath })
   const status = await wsGit.status()
 
   // Auto-commit uncommitted workspace changes (preserves editor work for the merge)
@@ -632,14 +632,21 @@ async function mergeIntoWorkspace(
     p.log.info('Committed editor changes before merge')
   }
 
-  let baseRef: string
-  try {
-    await wsGit.raw(['rev-parse', SYNC_BASE_TAG])
-    baseRef = SYNC_BASE_TAG
-  } catch {
-    // First time: no tag exists. Use current HEAD as base.
-    baseRef = 'HEAD'
+  // First time, no tag exists and the current HEAD is the base. From HEAD, the merge below drops the
+  // editor's committed changes, so a git that failed must not read as no tag: the branch, which
+  // always exists here, is listed too, and an answer without it is no answer.
+  const refs = (
+    await wsGit.raw([
+      'for-each-ref',
+      '--format=%(refname)',
+      `refs/tags/${SYNC_BASE_TAG}`,
+      'refs/heads',
+    ])
+  ).split('\n')
+  if (!refs.some((ref) => ref.startsWith('refs/heads/'))) {
+    throw new SyncError('Could not read the refs of the branch workspace. Run the sync again.')
   }
+  const baseRef = refs.includes(`refs/tags/${SYNC_BASE_TAG}`) ? SYNC_BASE_TAG : 'HEAD'
 
   const currentBranch = (await wsGit.revparse(['--abbrev-ref', 'HEAD'])).trim()
 
