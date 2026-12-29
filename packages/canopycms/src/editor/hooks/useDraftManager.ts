@@ -69,6 +69,7 @@ export const RECREATE_TIMED_OUT_MESSAGE =
 const entryGoneToastId = (contentId: string) => `canopy-entry-gone:${contentId}`
 
 const ENTRY_GONE_CODE = 'ENTRY_GONE' satisfies ApiErrorCode
+const EDITOR_USER_MISMATCH_CODE = 'EDITOR_USER_MISMATCH' satisfies ApiErrorCode
 
 /** Collapse a list of per-field errors into a path → message map (first error per path wins). */
 const toFieldErrorMap = (errors: EntryFieldError[]): Record<string, string> => {
@@ -274,7 +275,7 @@ export interface UseDraftManagerReturn {
    * errors disappear as fields are fixed.
    */
   fieldErrors: Record<string, string>
-  /** True while the last write of drafts to localStorage failed. */
+  /** True while the drafts are not in localStorage: the last write failed, or no user is known. */
   draftStorageFailed: boolean
   /** Moves loaded values, tokens and drafts onto the versions a submit's stamps left. */
   applySubmitStamps: (stamped: readonly StampedEntry[]) => void
@@ -313,7 +314,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
   //             preceded the entry's first load); treated as safe, matching
   //             the behavior before base versions existed.
   const draftBaseVersionsRef = useRef<Record<string, number | null>>({})
-  const [draftStorageFailed, setDraftStorageFailed] = useState(false)
+  const [draftWriteFailed, setDraftWriteFailed] = useState(false)
   const [lastSaved, setLastSaved] = useState<UseDraftManagerReturn['lastSaved']>(null)
   const [singleSaving, setSingleSaving] = useState<UseDraftManagerReturn['singleSaving']>(null)
   const [saveInFlight, setSaveInFlight] = useState(false)
@@ -463,6 +464,10 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
   }
   const latestOptionsRef = useRef(options)
   latestOptionsRef.current = options
+  // Whether an async step begun on `branch` still has this editor to act on. Unmounted, as when
+  // the user changes, it must not raise toasts into the editor that replaced this one.
+  const isCurrent = (branch: string) =>
+    mountedRef.current && latestOptionsRef.current.branchName === branch
 
   // Clear drafts when the branch or the user changes (before localStorage restore). A user or
   // branch becoming known is no change: what the form already holds is theirs.
@@ -509,6 +514,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     }
   }, [])
 
+  const initialDraftsRef = useRef(drafts)
   // Restore drafts from localStorage on mount or when storageKey changes
   useEffect(() => {
     if (typeof window === 'undefined' || !storageKey) return
@@ -521,9 +527,17 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         // recording them here is what stops a restored draft from being
         // (wrongly) stamped with the version of the load that happens next.
         for (const id of Object.keys(restored)) {
-          draftBaseVersionsRef.current[id] = baseVersions[id] ?? null
+          if (!(id in draftBaseVersionsRef.current)) {
+            draftBaseVersionsRef.current[id] = baseVersions[id] ?? null
+          }
         }
-        setDrafts((prev) => ({ ...prev, ...restored }))
+        // An edit made before the user was known is newer than their stored draft; the values the
+        // editor was opened with are not.
+        const opened = initialDraftsRef.current
+        setDrafts((prev) => {
+          const typed = Object.entries(prev).filter(([id, value]) => value !== opened[id])
+          return { ...prev, ...restored, ...Object.fromEntries(typed) }
+        })
       } else {
         // Edits made before the user was known are stored now, not at the next keystroke.
         setDrafts((prev) => (Object.keys(prev).length > 0 ? { ...prev } : prev))
@@ -569,7 +583,6 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
   // itself has been reset/restored for the new key), which is what lets the
   // persist effect below detect and skip the stale write. Null while `drafts` is
   // still the empty set it started as, so a load stores nothing under its first key.
-  const initialDraftsRef = useRef(drafts)
   const draftsStorageKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (drafts === initialDraftsRef.current && Object.keys(drafts).length === 0) return
@@ -618,12 +631,15 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         baseVersions: draftBaseVersionsRef.current,
       }
       window.localStorage.setItem(storageKey, JSON.stringify(payload))
-      setDraftStorageFailed(false)
+      setDraftWriteFailed(false)
     } catch (err) {
       console.warn('Failed to persist drafts', err)
-      setDraftStorageFailed(true)
+      setDraftWriteFailed(true)
     }
   }, [drafts, storageKey])
+
+  // With no user known there is nowhere to store them.
+  const draftStorageFailed = draftWriteFailed || (!storageKey && modifiedCount > 0)
 
   // Drafts survive a reload in localStorage, so leaving is guarded only when it loses work.
   const leaveLosesWork = saveInFlight || (draftStorageFailed && modifiedCount > 0)
@@ -686,7 +702,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     }
     try {
       const server = await read(job.entry)
-      if (latestOptionsRef.current.branchName !== job.branch) return
+      if (!isCurrent(job.branch)) return
       const { drafts: latestDrafts, loadedValues: latestLoaded } = latestRef.current
       // Gone, or the entry's own load has taken over as the baseline.
       if (latestDrafts[id] === undefined || latestLoaded[id] !== undefined) return
@@ -702,7 +718,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       }
     } catch {
       // Stays unverified, so the draft keeps counting as dirty.
-      if (latestOptionsRef.current.branchName !== job.branch) return
+      if (!isCurrent(job.branch)) return
       setUnreadableIds((prev) => new Set(prev).add(id))
     }
   }
@@ -845,10 +861,9 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
   /** "Save as new entry", once at a time, and only on its branch: after a switch the drafts are another branch's. */
   const recreateGoneEntry = async (entry: EditorEntry, branch: string) => {
     const id = entry.contentId
-    const onBranch = () => latestOptionsRef.current.branchName === branch
     const inFlightKey = `${branch}:${id}`
     if (recreatingRef.current.has(inFlightKey)) return
-    if (!onBranch()) {
+    if (!isCurrent(branch)) {
       notifications.hide(entryGoneToastId(id))
       return
     }
@@ -861,7 +876,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     options.setBusy(true)
     try {
       const created = await recreate(entry, value)
-      if (!onBranch()) return
+      if (!isCurrent(branch)) return
       if (created) {
         // The changes now live in the new entry, under a new content ID; edits made while the
         // create was in flight follow it there.
@@ -880,7 +895,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       })
     } catch (err) {
       console.error(err)
-      if (!onBranch()) return
+      if (!isCurrent(branch)) return
       if (err instanceof SaveApiError && err.status === 409) {
         showEntryGone(entry, branch, RECREATE_TAKEN_MESSAGE)
       } else if (isUnanswered(err)) {
@@ -946,13 +961,12 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         resolve(value)
       }
       openConfirm({
-        title: 'Save over the current version?',
+        title: `Save over the current version of "${options.currentEntry?.label ?? 'this entry'}"?`,
         children:
           "The editor can't tell which version of this entry your unsaved changes started from. " +
-          'Saving them will overwrite the copy ' +
-          'currently on the server, including any changes made by someone else since. ' +
-          'Choose "Refresh from server" or "Discard changes" in the entry\'s menu, on its name, ' +
-          'instead if you would rather not risk that.',
+          'Saving replaces the version on the server, including any changes someone else has made ' +
+          'since. To keep the version on the server, cancel and choose "Refresh from server" in ' +
+          "the entry's menu, on its name; your unsaved changes will be lost.",
         labels: { confirm: 'Save anyway', cancel: 'Cancel' },
         confirmProps: { color: 'red' },
         onConfirm: () => settle(true),
@@ -1021,7 +1035,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     singleSaveRef.current = true
     try {
       const saved = await options.saveEntry(entry, effectiveValue)
-      if (latestOptionsRef.current.branchName !== branch) return
+      if (!isCurrent(branch)) return
       // Drop the draft now that it has been persisted, rather than
       // overwriting it with `saved`. `effectiveValue` is `drafts[currentId]
       // ?? loadedValues[currentId]`, and `loadedValues[currentId]` is about
@@ -1048,7 +1062,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     } catch (err) {
       console.error(err)
       // Content ids repeat across branches: none of what follows belongs on the next one.
-      if (latestOptionsRef.current.branchName !== branch) return
+      if (!isCurrent(branch)) return
       const isConflict = err instanceof SaveApiError && err.status === 409
       // 422 = rejected by server-side schema validation or the adopter's
       // validateEntry hook; show its message and map per-field errors (e.g.
@@ -1094,7 +1108,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
           checked = false
         }
         // A branch switch meanwhile cleared this branch's toasts; none of these belong on the next.
-        if (latestOptionsRef.current.branchName !== branch) return
+        if (!isCurrent(branch)) return
         if (moved) {
           hideEntryGone(currentId)
           notifications.show({
@@ -1140,7 +1154,8 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
           withCloseButton: true,
         })
       } else {
-        const explained = isValidation || isForbidden || isUnavailable
+        const isOtherUser = err instanceof SaveApiError && err.code === EDITOR_USER_MISMATCH_CODE
+        const explained = isValidation || isForbidden || isUnavailable || isOtherUser
         const lostBranch = isBranchLockout(err)
         notifications.show({
           ...(lostBranch ? { id: branchLockoutToastId(branch) } : {}),
@@ -1202,7 +1217,6 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         ? latestRef.current.loadedValues[id]
         : undefined)
     if (sent === undefined) return undefined
-    const onBranch = () => latestOptionsRef.current.branchName === branch
     const fail = (
       kind: SaveAllFailure['kind'],
       reason: string,
@@ -1229,7 +1243,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         console.error(err)
         return fail('error', SAVE_ALL_REASONS.loadFailed)
       }
-      if (!onBranch()) return undefined
+      if (!isCurrent(branch)) return undefined
     }
     const base = draftBaseVersionsRef.current[id]
     if (base === null) return fail('conflict', SAVE_ALL_REASONS.unknownBase)
@@ -1268,12 +1282,12 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     try {
       const saved = await saveEntry(entry, sent)
       // Another branch's state now: its loaded values and draft bases are not this write's.
-      if (!onBranch()) return undefined
+      if (!isCurrent(branch)) return undefined
       commitSaved(saved)
       return { saved: true }
     } catch (err) {
       console.error(err)
-      if (!onBranch()) return undefined
+      if (!isCurrent(branch)) return undefined
       const outcome = classifySaveAllError(err, timedOutSavesRef.current.has(id))
       if (outcome.kind === 'blocked' && isBranchLockout(err)) {
         return { ...fail('blocked', outcome.reason), lockout: true }
@@ -1281,7 +1295,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       switch (outcome.kind) {
         case 'unanswered': {
           const landed = await settleUnansweredSave(entry, sent)
-          if (!onBranch()) return undefined
+          if (!isCurrent(branch)) return undefined
           if (landed) {
             commitSaved(landed)
             return { saved: true }
@@ -1339,7 +1353,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     try {
       // A restored draft identical to the server is not a change, so it isn't saved.
       await whenDraftsVerified()
-      if (latestOptionsRef.current.branchName !== branch) return undefined
+      if (!isCurrent(branch)) return undefined
       const { dirtyIds: ids, entryById: byId } = latestRef.current
       const current = currentIdRef.current
       const queue = [...ids]
@@ -1354,7 +1368,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       setSaveAllProgress({ done: 0, total: queue.length })
       let lockedOut = false
       for (const [index, entry] of queue.entries()) {
-        if (latestOptionsRef.current.branchName !== branch || !mountedRef.current) return undefined
+        if (!isCurrent(branch)) return undefined
         const outcome = await saveOneOfAll(entry, branch)
         if (outcome?.saved) {
           result.saved.push({ contentId: entry.contentId, label: entry.label, path: entry.path })
@@ -1378,7 +1392,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         setSaveAllProgress({ done: index + 1, total: queue.length })
       }
       // Unmounted: a result would act through this gone instance's callbacks.
-      if (latestOptionsRef.current.branchName !== branch || !mountedRef.current) return undefined
+      if (!isCurrent(branch)) return undefined
       // Discarded, refreshed or saved mid-run, so neither saved nor failed by this run.
       const { drafts: remaining } = latestRef.current
       const settled = settledDuringRunRef.current
@@ -1524,7 +1538,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         loaded = await options.loadEntry(entry, () => readGeneration.current === read)
       } while (readGeneration.current !== generation)
       // Content ids repeat across branches; the next branch's state is not this read's.
-      if (latestOptionsRef.current.branchName !== branch) return
+      if (!isCurrent(branch)) return
       options.onDraftsReset?.(currentId)
       delete reloadRequiredRef.current[currentId]
       notifications.hide(saveMayHaveLandedToastId(currentId))
@@ -1552,7 +1566,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         withCloseButton: true,
       })
     } catch (err) {
-      if (latestOptionsRef.current.branchName !== branch) return
+      if (!isCurrent(branch)) return
       if (err instanceof EntrySchemaUnavailableError) {
         notifications.show({
           title: 'Not available yet',

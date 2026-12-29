@@ -177,7 +177,8 @@ the dependency-free modules above.
 - `caching-auth-plugin.ts` — `CachingAuthPlugin`, `AuthCacheProvider`, `TokenVerifier`: local token verify plus cached metadata
 - `file-based-auth-cache.ts` — `FileBasedAuthCache` reads the EFS JSON cache; `writeAuthCacheSnapshot` writes it atomically
 - `cache.ts` — server-only re-exports for the `canopycms/auth/cache` import path
-- `index.ts` — public exports; cache implementations come from `canopycms/auth/cache`
+- `editor-user-check.ts` — refuses another user's editor
+- `index.ts` — public exports
 
 A plugin must set `verifiesCredentials: true` to be usable under `mode: 'prod'`, and is asserted
 before any wrapping. See

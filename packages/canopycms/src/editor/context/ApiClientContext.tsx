@@ -6,7 +6,7 @@
  * provider instead of resetting global state between tests.
  */
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { createApiClient } from '../../api'
 import { joinUrlPrefix } from '../../utils/url-prefix'
 import { unlistedSegment } from '../branch-names'
@@ -16,7 +16,7 @@ export type ApiClient = ReturnType<typeof createApiClient>
 
 const ApiClientContext = createContext<ApiClient | null>(null)
 
-/** Fan-out for one of the client's notifications (`onUnauthorized`, `onEditorModeMismatch`). */
+/** Fan-out for one of the client's notifications (`onUnauthorized` and the mismatches). */
 interface ClientSignal {
   emit: () => void
   subscribe: (listener: () => void) => () => void
@@ -54,6 +54,10 @@ const BranchSegmentsContext = createContext<((segments: BranchSegments) => void)
 
 const UnauthorizedSignalContext = createContext<ClientSignal | null>(null)
 const EditorModeMismatchSignalContext = createContext<ClientSignal | null>(null)
+const EditorUserMismatchSignalContext = createContext<ClientSignal | null>(null)
+
+/** Builds the provider's client, bound to `editorUserId` when given one. */
+const ClientFactoryContext = createContext<((editorUserId?: string) => ApiClient) | null>(null)
 
 export interface ApiClientProviderProps {
   children: React.ReactNode
@@ -82,33 +86,41 @@ export function ApiClientProvider({
 }: ApiClientProviderProps) {
   const [unauthorized] = useState(createClientSignal)
   const [modeMismatch] = useState(createClientSignal)
+  const [userMismatch] = useState(createClientSignal)
   // Memoized on identity, not just for cost: several consumers now list the client in their
   // effect deps (useUserContext, useReferenceResolution, ReferenceField), so a fresh client each
   // render would turn those one-shot fetches into a loop. A caller injecting an inline
   // `client={createApiClient()}` would reintroduce exactly that.
   //
-  // Only a client built HERE reports to `useOnUnauthorized` and `useOnEditorModeMismatch`; an
-  // injected `client` is used as-is, so its 401s and mode mismatches reach the auth gate only
+  // Only a client built HERE reports to `useOnUnauthorized` and the mismatch hooks; an injected
+  // `client` is used as-is, so its 401s and mode mismatches reach the auth gate only
   // through the gate's own whoami result.
   const [segmentTable] = useState(createSegmentTable)
-  const apiClient = useMemo(() => {
-    return (
+  const buildClient = useCallback(
+    (editorUserId?: string): ApiClient =>
       client ??
       createApiClient({
         baseUrl: joinUrlPrefix(basePath, '/api/canopycms'),
         onUnauthorized: unauthorized.emit,
         editorMode,
         onEditorModeMismatch: modeMismatch.emit,
+        editorUserId,
+        onEditorUserMismatch: userMismatch.emit,
         branchSegment: segmentTable.lookup,
-      })
-    )
-  }, [client, basePath, editorMode, unauthorized, modeMismatch, segmentTable])
+      }),
+    [client, basePath, editorMode, unauthorized, modeMismatch, userMismatch, segmentTable],
+  )
+  const apiClient = useMemo(() => buildClient(), [buildClient])
 
   return (
     <UnauthorizedSignalContext.Provider value={unauthorized}>
       <EditorModeMismatchSignalContext.Provider value={modeMismatch}>
         <BranchSegmentsContext.Provider value={segmentTable.replace}>
-          <ApiClientContext.Provider value={apiClient}>{children}</ApiClientContext.Provider>
+          <EditorUserMismatchSignalContext.Provider value={userMismatch}>
+            <ClientFactoryContext.Provider value={buildClient}>
+              <ApiClientContext.Provider value={apiClient}>{children}</ApiClientContext.Provider>
+            </ClientFactoryContext.Provider>
+          </EditorUserMismatchSignalContext.Provider>
         </BranchSegmentsContext.Provider>
       </EditorModeMismatchSignalContext.Provider>
     </UnauthorizedSignalContext.Provider>
@@ -129,6 +141,30 @@ export function useOnUnauthorized(listener: () => void): void {
 export function useOnEditorModeMismatch(listener: () => void): void {
   const signal = useContext(EditorModeMismatchSignalContext)
   useEffect(() => signal?.subscribe(listener), [signal, listener])
+}
+
+/** As {@link useOnUnauthorized}, for requests refused as another user's (`EDITOR_USER_MISMATCH`). */
+export function useOnEditorUserMismatch(listener: () => void): void {
+  const signal = useContext(EditorUserMismatchSignalContext)
+  useEffect(() => signal?.subscribe(listener), [signal, listener])
+}
+
+/**
+ * Gives the editor below it a client of its own, bound to its user: whatever of that editor
+ * outlives it (a save in flight, a toast's button) still sends as that user, so the server refuses
+ * it once the browser's session is someone else's. An injected `client` is passed through.
+ */
+export function EditorUserApiClient({
+  userId,
+  children,
+}: {
+  userId: string
+  children: React.ReactNode
+}) {
+  const buildClient = useContext(ClientFactoryContext)
+  const outer = useContext(ApiClientContext)
+  const bound = useMemo(() => buildClient?.(userId) ?? outer, [buildClient, outer, userId])
+  return <ApiClientContext.Provider value={bound}>{children}</ApiClientContext.Provider>
 }
 
 /**

@@ -6,17 +6,14 @@ import React from 'react'
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { notifications } from '@mantine/notifications'
 
 import type { EditorSignInProps, EntrySchema } from '../config'
 import { Editor } from './Editor'
 import { EditorAuthGate } from './EditorAuthGate'
 import { ApiClientProvider } from './context'
+import { EDITOR_USER_HEADER, isEditorUserMismatch } from '../auth/editor-user-check'
 import { plainBranchPath } from '../test-utils/branch-wire'
-
-vi.mock('@mantine/notifications', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@mantine/notifications')>()
-  return { ...actual, notifications: { show: vi.fn(), hide: vi.fn() } }
-})
 
 const CONTENT_ID = 'def456ABC123'
 const ENTRY_PATH = 'content/posts/hello'
@@ -26,6 +23,10 @@ const schema: EntrySchema = [{ name: 'title', type: 'string', label: 'Title' }]
 let session: string | null
 /** What each accepted write sent, and whose session it went out under. */
 let writes: Array<{ user: string | null; body: string }>
+/** Set to answer whoami with a failure. */
+let whoamiDown: boolean
+/** Answers an accepted write; a promise holds it. */
+let answerWrite: () => Response | Promise<Response>
 
 const json = (status: number, body: Record<string, unknown>) =>
   new Response(JSON.stringify({ ok: status < 400, status, ...body }), {
@@ -33,10 +34,16 @@ const json = (status: number, body: Record<string, unknown>) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
-const answer = (url: string, init?: RequestInit): Response => {
+const entryGone = () => json(409, { code: 'ENTRY_GONE', error: 'This entry was deleted or moved.' })
+
+const answer = (url: string, init?: RequestInit): Response | Promise<Response> => {
   if (session === null) return json(401, { error: 'Unauthorized' })
   const method = init?.method ?? 'GET'
+  if (url.endsWith('/whoami') && whoamiDown) return json(503, { error: 'Unavailable' })
   if (url.endsWith('/whoami')) return json(200, { data: { userId: session, groups: [] } })
+  if (isEditorUserMismatch(new Headers(init?.headers).get(EDITOR_USER_HEADER), session)) {
+    return json(412, { code: 'EDITOR_USER_MISMATCH', error: 'Another user is signed in.' })
+  }
   if (url.endsWith('/api/canopycms/branches')) {
     return json(200, {
       data: {
@@ -97,9 +104,10 @@ const answer = (url: string, init?: RequestInit): Response => {
       },
     })
   }
-  if (plainBranchPath(url).endsWith(`/main/content/${ENTRY_PATH}`)) {
+  if (plainBranchPath(url).split('?')[0].endsWith(`/main/content/${ENTRY_PATH}`)) {
     if (method === 'GET') return json(200, { data: { title: 'Loaded title', version: 100 } })
     writes.push({ user: session, body: String(init?.body) })
+    return answerWrite()
   }
   return json(200, { data: {} })
 }
@@ -155,6 +163,9 @@ const expectNoDraft = async () => {
 beforeEach(() => {
   session = 'alice'
   writes = []
+  whoamiDown = false
+  answerWrite = () => json(200, { data: { title: 'Saved title', version: 101 } })
+  notifications.clean()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init?: RequestInit) => answer(input, init)),
@@ -222,6 +233,65 @@ describe('drafts across users of one browser', () => {
     fireEvent.focus(window)
     await expectNoDraft()
     expect(storedText()).toContain('Alice private edit')
+    expect(writes).toEqual([])
+  })
+
+  const save = () => fireEvent.click(screen.getByTestId('save-button'))
+  const saveAsNew = () => screen.queryByRole('button', { name: 'Save as new entry' })
+
+  it('saves the signed-in user their own draft', async () => {
+    openEditor()
+    await typeDraft('Alice private edit')
+    save()
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({ user: 'alice' })
+    expect(writes[0].body).toContain('Alice private edit')
+  })
+
+  it('takes the previous user\'s "Save as new entry" toast down with their editor', async () => {
+    answerWrite = entryGone
+    openEditor()
+    await typeDraft('Alice private edit')
+    save()
+    await waitFor(() => expect(saveAsNew()).not.toBeNull())
+
+    session = 'bob'
+    fireEvent.focus(window)
+    await expectNoDraft()
+    expect(saveAsNew()).toBeNull()
+  })
+
+  it('raises no toast for a save that fails after its editor has gone', async () => {
+    let release = () => {}
+    answerWrite = () => new Promise((resolve) => (release = () => resolve(entryGone())))
+    openEditor()
+    await typeDraft('Alice private edit')
+    save()
+    await waitFor(() => expect(writes).toHaveLength(1))
+
+    session = 'bob'
+    fireEvent.focus(window)
+    await expectNoDraft()
+    release()
+    await settle()
+    expect(document.body.textContent).not.toContain('not saved')
+    expect(document.body.textContent).toContain('Signed in as a different user')
+  })
+
+  it("refuses the previous user's save while the editor cannot learn who is signed in", async () => {
+    openEditor()
+    await typeDraft('Alice private edit')
+    session = 'bob'
+    whoamiDown = true
+    fireEvent.focus(window)
+    await settle()
+    save()
+    await screen.findByText('Another user is signed in.')
+    expect(writes).toEqual([])
+
+    whoamiDown = false
+    fireEvent.focus(window)
+    await expectNoDraft()
     expect(writes).toEqual([])
   })
 

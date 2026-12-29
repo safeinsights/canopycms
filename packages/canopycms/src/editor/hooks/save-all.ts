@@ -50,7 +50,7 @@ export const SAVE_ALL_REASONS = {
   earlierUnanswered: `An earlier save of it may have gone through even though the server didn't answer. Open it and choose "${EDITOR_ACTIONS.refreshFromServer}" to check before saving again.`,
   staleBase: `It changed on the server since your edits started, so saving would overwrite someone else's changes. Open it and choose "${EDITOR_ACTIONS.refreshFromServer}" to see the latest version (your unsaved edits will be lost).`,
   unknownBase:
-    'Its unsaved changes come from an older version of the editor. Open it and save it on its own to confirm the overwrite.',
+    "The editor can't tell which version of it your unsaved changes started from. Open it and save it on its own to confirm the overwrite.",
   unavailable: "Its entry type isn't available in this version of the site, so it can't be saved.",
   noEditAccess: "You don't have edit access to it.",
   forbidden: "You don't have permission to save it. Ask a CanopyCMS admin for access.",

@@ -585,7 +585,7 @@ describe('useDraftManager - Save all', () => {
     expect(server.stored.get(idOf(c))?.version).toBe(2)
   })
 
-  it('asks for a draft from an older editor to be saved on its own', async () => {
+  it('asks for a draft with no recorded base to be saved on its own', async () => {
     persistDrafts('feature', { [idOf(b)]: { title: 'B2' } }, { [idOf(b)]: null })
     const { result } = setup()
     await waitFor(() => expect(result.current.modifiedCount).toBe(1))

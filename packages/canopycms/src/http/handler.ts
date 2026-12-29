@@ -32,6 +32,12 @@ import {
   parseEditorModeHeader,
 } from '../operating-mode/editor-mode-check'
 import {
+  EDITOR_USER_HEADER,
+  EDITOR_USER_MISMATCH_MESSAGE,
+  EDITOR_USER_MISMATCH_STATUS,
+  isEditorUserMismatch,
+} from '../auth/editor-user-check'
+import {
   runWithRequestTiming,
   setRequestTimingRoute,
   timeRequestPhase,
@@ -242,6 +248,22 @@ export function createCanopyRequestHandler(options: CanopyHandlerOptions): Canop
     // git operations nor read provisioning error details.
     if (!authResult.success || !authResult.user) {
       return unauthenticatedResponse(apiCtx.services.config, authResult.error)
+    }
+
+    // whoami is exempt: see editor-user-check.ts.
+    if (
+      pathSegments[0] !== 'whoami' &&
+      isEditorUserMismatch(req.header(EDITOR_USER_HEADER), authResult.user.userId)
+    ) {
+      return jsonResponse<ApiResponse>(
+        {
+          ok: false,
+          status: EDITOR_USER_MISMATCH_STATUS,
+          code: 'EDITOR_USER_MISMATCH',
+          error: EDITOR_USER_MISMATCH_MESSAGE,
+        },
+        EDITOR_USER_MISMATCH_STATUS,
+      )
     }
 
     // Whether a worker's recorded failure may be named in a not-ready 503: admins only, as in

@@ -2735,13 +2735,13 @@ describe('useDraftManager', () => {
         })
 
         expect(modals.openConfirmModal).toHaveBeenCalledWith(
-          expect.objectContaining({ title: 'Save over the current version?' }),
+          expect.objectContaining({ title: 'Save over the current version of "Test Entry"?' }),
         )
         const { children } = vi.mocked(modals.openConfirmModal).mock.calls.at(-1)![0] as {
           children: string
         }
         expect(children).toContain(
-          `Choose "Refresh from server" or "Discard changes" in the entry's menu, on its name`,
+          `choose "Refresh from server" in the entry's menu, on its name; your unsaved changes will be lost`,
         )
         expect(children).not.toMatch(/\bfile\b/)
       })
@@ -3479,6 +3479,28 @@ describe('useDraftManager across users', () => {
     rerender({ userId: 'alice' })
     expect(result.current.drafts).toEqual({ [entry.contentId]: { title: 'Early edit' } })
     expect(storedFor('alice')).toContain('Early edit')
+  })
+
+  it('says the drafts are not stored while no user is known', () => {
+    const { result, rerender } = renderFor(undefined)
+    expect(result.current.draftStorageFailed).toBe(false)
+    act(() => result.current.setDrafts({ [entry.contentId]: { title: 'Early edit' } }))
+    expect(result.current.draftStorageFailed).toBe(true)
+    rerender({ userId: 'alice' })
+    expect(result.current.draftStorageFailed).toBe(false)
+  })
+
+  it('keeps an edit made before the user was known over their older stored draft', () => {
+    const stored = { [entry.contentId]: { title: 'Last week' }, other0000001: { title: 'Kept' } }
+    window.localStorage.setItem(
+      draftStorageKey('alice', 'main'),
+      JSON.stringify({ v: 2, drafts: stored, baseVersions: {} }),
+    )
+    const { result, rerender } = renderFor(undefined)
+    act(() => result.current.setDrafts({ [entry.contentId]: { title: 'Just now' } }))
+    rerender({ userId: 'alice' })
+    expect(result.current.drafts).toEqual({ ...stored, [entry.contentId]: { title: 'Just now' } })
+    expect(storedFor('alice')).toContain('Just now')
   })
 
   it("merges another tab's drafts only when that tab is the same user's", () => {
