@@ -97,7 +97,7 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
   ['line comments with no line after', `{"${'}//'.repeat(3_000)}"}`, /value that starts/, ['mdx']],
   [
     'comments with no end',
-    `{"${'/*'.repeat(1_500)}${'}'.repeat(800)}"}`,
+    `{"${'/* '.repeat(1_500)}${'}'.repeat(800)}"}`,
     /value that starts/,
     ['mdx'],
   ],
