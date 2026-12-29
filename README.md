@@ -1544,7 +1544,7 @@ const entries = await canopy.listEntries<PostMeta>({
 // entries[0].data.title is typed as string
 ```
 
-Without `extract`, `listEntries({ entryType: 'post' })` from `lib/canopy.ts` types `data` from the schema, as [`readByUrlPath`](#load-content-by-url-path) does. To leave out entries marked `noindex`, filter with `isNoindexEntry` from `canopycms/server`.
+Without `extract`, `listEntries({ entryType: 'post' })` from `lib/canopy.ts` types `data` from the schema, with references as ids unless resolved. To leave out entries marked `noindex`, filter with `isNoindexEntry` from `canopycms/server`.
 
 ### Resolving References in a Listing
 

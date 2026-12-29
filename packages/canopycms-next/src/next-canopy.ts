@@ -1,4 +1,4 @@
-import type { FieldConfig } from 'canopycms'
+import type { FieldConfig, UnavailableReference } from 'canopycms'
 import {
   bindReadsToBranch,
   type BranchReads,
@@ -27,9 +27,22 @@ type EntryTypeName<TEntryTypes> = keyof TEntryTypes & string
 type EntryTypesOf<TRegistry extends Record<string, readonly FieldConfig[]>> =
   string extends keyof TRegistry ? object : EntryTypesFromRegistry<TRegistry>
 
+/** `T` as read without resolving references: each reference is its bare id. */
+type WithReferenceIds<T> = [Extract<T, UnavailableReference>] extends [never]
+  ? ReferenceIdsWithin<T>
+  : string | Extract<T, null | undefined>
+type ReferenceIdsWithin<T> = T extends readonly (infer I)[]
+  ? WithReferenceIds<I>[]
+  : T extends object
+    ? { [P in keyof T]: WithReferenceIds<T[P]> }
+    : T
+
+/** An entry type's data as a read with `resolveReferences: R` returns it. */
+type EntryData<T, R extends boolean> = R extends true ? T : WithReferenceIds<T>
+
 /** One entry type's listing items: `entryType` is the literal, so a union of them narrows on it. */
-type TypedListItem<TEntryTypes, K extends EntryTypeName<TEntryTypes>> = {
-  [P in K]: ListEntriesItem<TEntryTypes[P]> & { entryType: P }
+type TypedListItem<TEntryTypes, K extends EntryTypeName<TEntryTypes>, R extends boolean> = {
+  [P in K]: ListEntriesItem<EntryData<TEntryTypes[P], R>> & { entryType: P }
 }[K]
 
 /**
@@ -42,13 +55,11 @@ type TypedListItem<TEntryTypes, K extends EntryTypeName<TEntryTypes>> = {
  */
 export interface CanopyReads<TEntryTypes extends object = object, TBranch extends object = object> {
   readByUrlPath: {
-    <K extends EntryTypeName<TEntryTypes>>(
+    <K extends EntryTypeName<TEntryTypes>, R extends boolean = true>(
       urlPath: string,
-      options: Omit<ReadByUrlPathOptions, 'entryType'> & {
-        entryType: K | readonly K[]
-      } & TBranch,
+      options: { entryType: K | readonly K[]; resolveReferences?: R } & TBranch,
     ): Promise<{
-      data: TEntryTypes[K]
+      data: EntryData<TEntryTypes[K], R>
       path: string
       meta: ContentReadMeta & { entryType: K }
     } | null>
@@ -60,17 +71,17 @@ export interface CanopyReads<TEntryTypes extends object = object, TBranch extend
   read: <T = unknown>(
     input: { entryPath: string; slug?: string; resolveReferences?: boolean } & TBranch,
   ) => Promise<ContentReadResult<T>>
-  /** References are bare ids unless `resolveReferences` is on, whatever the entry type's shape says. */
   listEntries: {
-    <K extends EntryTypeName<TEntryTypes>>(
+    <K extends EntryTypeName<TEntryTypes>, R extends boolean = false>(
       options: {
         entryType: K | readonly K[]
-        extract?: undefined
-        filter?: (entry: TypedListItem<TEntryTypes, K>) => boolean
-        sort?: (a: TypedListItem<TEntryTypes, K>, b: TypedListItem<TEntryTypes, K>) => number
-      } & Pick<ListEntriesOptions, 'rootPath' | 'resolveReferences'> &
-        TBranch,
-    ): Promise<TypedListItem<TEntryTypes, K>[]>
+        extract?: never
+        filter?: (entry: TypedListItem<TEntryTypes, K, R>) => boolean
+        sort?: (a: TypedListItem<TEntryTypes, K, R>, b: TypedListItem<TEntryTypes, K, R>) => number
+        rootPath?: string
+        resolveReferences?: R
+      } & TBranch,
+    ): Promise<TypedListItem<TEntryTypes, K, R>[]>
     <T = Record<string, unknown>>(
       options?: ListEntriesOptions<T> & TBranch,
     ): Promise<ListEntriesItem<T>[]>
