@@ -128,9 +128,9 @@ const readPreviewRequestAssetBase = (): string | undefined => previewRequest().a
 
 /**
  * The page for an entry whose type has no view. The frame's status and body are unreadable to an
- * editor on another origin, so a page has to post that there is none, and only a client module
- * can. Importing one here would ship it with every public page, so the first of the adopter's own
- * views posts it: `withCanopyPreview` renders no view for `previewNoView`. `undefined` with no views.
+ * editor on another origin, so the page posts that there is none, from client code. Importing a
+ * client module here would ship it with every public page, so the first of the adopter's own views
+ * posts it: `withCanopyPreview` renders no view for `previewNoView`. `undefined` with no views.
  */
 const noViewPage = ({
   views,
