@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MAX_SIBLING_BYTES, readEntrySibling, readRegularFile } from './sibling-file'
 
@@ -32,7 +32,10 @@ describe('readEntrySibling', () => {
     await write(`post.hello.${ID}.json`, '{"title":"entry"}')
     await write(`${ID}.profile.json`, '{"rows":3}')
   })
-  afterEach(() => fs.rm(tmp, { recursive: true, force: true }))
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await fs.rm(tmp, { recursive: true, force: true })
+  })
 
   it("reads the entry's own sibling as text, and null for one it does not have", async () => {
     await write(`${ID}.notes.v2.txt`, 'naïve ✓')
@@ -82,6 +85,10 @@ describe('readEntrySibling', () => {
       '\uFF0E\uFF0E/secret.json',
       'pro\u202Efile.json',
       'a'.repeat(5000),
+      `${'a'.repeat(200)}.json`,
+      'json',
+      'profile.',
+      `profile.${'.json'.repeat(2)}`,
     ]
     for (const name of names) expect([name, await read(name)]).toEqual([name, null])
     for (const name of [undefined, null, 7, ['profile.json'], { toString: () => 'profile.json' }]) {
@@ -101,6 +108,35 @@ describe('readEntrySibling', () => {
     ]) {
       expect(await read(name)).toBeNull()
     }
+  })
+
+  it('returns nothing that is itself an entry, whatever id and type its name spells', async () => {
+    // 'announcement' is both a valid id and a plausible entry type.
+    await write('post.mine.announcement.json', '{}')
+    await write(`announcement.secret.${OTHER_ID}.json`, 'TOPSECRET')
+    await write('announcement.json', 'TOPSECRET')
+    await write('announcement.profile.json', 'mine')
+    const mine = {
+      entryFile: path.join(dir, 'post.mine.announcement.json'),
+      entryId: 'announcement',
+    }
+    expect(await read(`secret.${OTHER_ID}.json`, mine)).toBeNull()
+    expect(await read('json', mine)).toBeNull()
+    expect(await read('profile.json', mine)).toBe('mine')
+  })
+
+  it('returns nothing when another entry in the directory has the id, in any case', async () => {
+    await write(`post.secret.${ID}.json`, '{}')
+    expect(await read('profile.json')).toBeNull()
+
+    await fs.rm(path.join(dir, `post.secret.${ID}.json`))
+    expect(await read('profile.json')).toBe('{"rows":3}')
+    await write(`note.low.${ID.toLowerCase()}.md`, '')
+    expect(await read('profile.json')).toBeNull()
+  })
+
+  it('asks for the exact spelling, as a case-sensitive filesystem would', async () => {
+    expect(await read('PROFILE.json')).toBeNull()
   })
 
   it('refuses a symlink, to a file, a directory, a missing file or another sibling', async () => {
@@ -164,6 +200,66 @@ describe('readEntrySibling', () => {
     expect(serialized(err)).toContain(`${ID}.profile.json could not be read (EACCES)`)
     expect(serialized(err)).not.toContain(tmp)
   })
+
+  it('stops at the cap when the file grows after its size is read', async () => {
+    const file = path.join(dir, `${ID}.grows.txt`)
+    await fs.writeFile(file, '')
+    const open = fs.open
+    vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      const stat = handle.stat.bind(handle)
+      vi.spyOn(handle, 'stat').mockImplementation((async () => {
+        const stats = await stat()
+        await fs.appendFile(file, 'x'.repeat(MAX_SIBLING_BYTES + 1))
+        return stats
+      }) as typeof handle.stat)
+      return handle
+    })
+    await expect(read('grows.txt')).rejects.toThrow(/larger than/)
+  })
+
+  it('refuses a directory swapped for a symlink between the check and the open', async () => {
+    const outside = path.join(tmp, 'elsewhere')
+    await fs.mkdir(outside)
+    await fs.writeFile(path.join(outside, `${ID}.profile.json`), 'TOPSECRET')
+    const open = fs.open
+    const swap = async () => {
+      await fs.rename(dir, `${dir}-moved`)
+      await fs.symlink(outside, dir)
+    }
+    vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      await swap()
+      return open(...args)
+    })
+    await expect(read('profile.json')).rejects.toThrow(/changed while it was being read/)
+
+    // Swapped back before the last check, so only the file's identity gives it away.
+    await fs.rm(dir)
+    await fs.rename(`${dir}-moved`, dir)
+    vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      await swap()
+      const handle = await open(...args)
+      await fs.rm(dir)
+      await fs.rename(`${dir}-moved`, dir)
+      return handle
+    })
+    await expect(read('profile.json')).rejects.toThrow(/changed while it was being read/)
+  })
+
+  it.each(['realpath', 'readdir', 'lstat', 'open'] as const)(
+    'throws rather than report a file missing when %s fails, without the path',
+    async (method) => {
+      for (const code of ['EMFILE', 'EIO', 'ESTALE', 'EACCES']) {
+        vi.spyOn(fs, method).mockRejectedValue(
+          Object.assign(new Error(`${code}: ${method} '${dir}'`), { code, path: dir }),
+        )
+        const err = await read('profile.json').catch((e: unknown) => e)
+        expect(serialized(err)).toContain(`could not be read (${code})`)
+        expect(serialized(err)).not.toContain(tmp)
+        vi.restoreAllMocks()
+      }
+    },
+  )
 
   it('readRegularFile applies no cap unless given one', async () => {
     await write('big.txt', 'x'.repeat(MAX_SIBLING_BYTES + 1))

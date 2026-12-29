@@ -418,6 +418,27 @@ describe('read / readByUrlPath with a branch option', () => {
     expect(await denied.readSibling('/posts/hello', 'profile.json')).toBeNull()
   })
 
+  it("readSibling throws neither a server path nor content when the entry's own read fails", async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { ctx } = await contextFor()
+    const entryFile = path.join(branchRoot('main'), 'content/posts/post.hello.RRMDbToFJNTf.json')
+    const failure = () =>
+      ctx.readSibling('/posts/hello', 'profile.json').then(
+        () => 'resolved',
+        (e: Error & { cause?: unknown }) =>
+          JSON.stringify({ ...e, message: e.message, cause: e.cause ?? null }),
+      )
+
+    await fs.writeFile(entryFile, 'TOPSECRET not json')
+    expect(await failure()).toContain('The entry could not be read')
+    expect(await failure()).not.toMatch(/TOPSECRET/)
+    expect(logged).toHaveBeenCalled()
+
+    await fs.rm(entryFile)
+    await fs.symlink(entryFile, entryFile)
+    expect(await failure()).not.toContain(workspaceRoot)
+  })
+
   it('readByUrlPath returns an entry only when it is of the entryType asked for', async () => {
     const { ctx } = await contextFor()
     const byType = (entryType: string | string[]) =>

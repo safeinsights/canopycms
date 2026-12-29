@@ -57,7 +57,9 @@ import {
 } from './content-listing'
 import { createDebugLogger } from './utils/debug'
 import { baseBranchOf } from './utils/base-branch'
-import { readEntrySibling } from './utils/sibling-file'
+import { getErrorMessage } from './utils/error'
+import { canopyLogError } from './utils/logger'
+import { readEntrySibling, SiblingFileError } from './utils/sibling-file'
 import { CONTEXT_USER_ID } from './system-users'
 
 const log = createDebugLogger({ prefix: 'Context' })
@@ -243,12 +245,13 @@ export interface CanopyBuildContext {
    * `urlPath` that is not itself an entry: `readSibling('/data/x',
    * 'profile.json')` reads `<x's id>.profile.json`. No other name in the
    * directory is reachable, because it may belong to an entry this user
-   * cannot read.
+   * cannot read; nor is this one when two entries there share the id.
    *
    * It reads the entry first, so branch and path access are the entry's own.
    * Null when `readByUrlPath` is null, when there is no such file, when `name`
-   * is not a plain filename, and for a symlink. A file over 5 MB throws. The
-   * caller parses: a `JSON.parse` error quotes the content, so do not render it.
+   * is not a plain filename with an extension, and for a symlink. A file over
+   * 5 MB throws, as does an entry that fails to parse; no error carries a path
+   * or content. The caller parses: a `JSON.parse` error quotes the content.
    */
   readSibling: (
     urlPath: string,
@@ -613,16 +616,24 @@ export function createCanopyContext(options: CanopyContextOptions) {
 
     const readSibling: CanopyContext['readSibling'] = async (urlPath, name, options) => {
       const branch = options?.branch
-      const entry = await readByUrlPath(urlPath, { branch, resolveReferences: false })
-      if (!entry?.meta.entryId) return null
-      const branchContext = await resolveBranch(otherBranch(branch))
-      if (!branchContext) return null
-      return readEntrySibling({
-        root: resolveBranchPaths(branchContext, services.config.mode).branchRoot,
-        entryFile: entry.meta.physicalPath,
-        entryId: entry.meta.entryId,
-        name,
-      })
+      try {
+        const entry = await readByUrlPath(urlPath, { branch, resolveReferences: false })
+        if (!entry?.meta.entryId) return null
+        const branchContext = await resolveBranch(otherBranch(branch))
+        if (!branchContext) return null
+        return await readEntrySibling({
+          root: resolveBranchPaths(branchContext, services.config.mode).branchRoot,
+          entryFile: entry.meta.physicalPath,
+          entryId: entry.meta.entryId,
+          name,
+        })
+      } catch (err) {
+        if (err instanceof SiblingFileError) throw err
+        // The entry's own read can fail with a server path, or with the file's content quoted by
+        // a parser. The log keeps it; the caller, whose page may show the error, does not get it.
+        canopyLogError('CanopyCMS: readSibling could not read its entry:', getErrorMessage(err))
+        throw new SiblingFileError('The entry could not be read; the server log has the cause')
+      }
     }
 
     const reads = { read, readByUrlPath, buildContentTree, listEntries, readSibling }
