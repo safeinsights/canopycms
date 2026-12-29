@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEFAULT_USER_ID,
   getDevSessionUser,
   setDevSignedOutCookie,
   setDevUserCookie,
@@ -17,26 +16,23 @@ describe('the dev session', () => {
     vi.unstubAllGlobals()
   })
 
-  it('is the default user with no cookie, the chosen one after a switch, and nobody signed out', () => {
-    expect(getDevSessionUser()).toBe(DEFAULT_USER_ID)
+  it('is unknown with no cookie, the chosen user after a switch, and nobody once signed out', () => {
+    expect(getDevSessionUser()).toBeUndefined()
     setDevUserCookie('bob')
     expect(getDevSessionUser()).toBe('bob')
     setDevSignedOutCookie()
     expect(getDevSessionUser()).toBeNull()
   })
 
-  it('tells listeners of a switch here and on focus, until they unsubscribe', () => {
-    const seen: Array<string | null> = []
+  it('tells listeners of a switch, until they unsubscribe', () => {
+    const seen: Array<string | null | undefined> = []
     const stop = subscribeToDevUser(() => seen.push(getDevSessionUser()))
     setDevUserCookie('bob')
     setDevSignedOutCookie()
-    document.cookie = 'canopy-dev-user=carol'
-    window.dispatchEvent(new Event('focus'))
-    expect(seen).toEqual(['bob', null, 'carol'])
+    expect(seen).toEqual(['bob', null])
 
     stop()
     setDevUserCookie('dave')
-    window.dispatchEvent(new Event('focus'))
-    expect(seen).toHaveLength(3)
+    expect(seen).toHaveLength(2)
   })
 })

@@ -41,20 +41,19 @@ export function setDevUserCookie(userId: string): void {
 
 const DEV_USER_CHANGE_EVENT = 'canopy-dev-user-change'
 
-/** Client-side: who the cookie says is signed in, or null when signed out. */
-export function getDevSessionUser(): string | null {
+/**
+ * Client-side: who the cookie says is signed in, null when signed out, or undefined with no cookie,
+ * when the server's configurable default user applies and the browser cannot name it.
+ */
+export function getDevSessionUser(): string | null | undefined {
   const cookie = getDevUserCookie()
-  return cookie === DEV_SIGNED_OUT ? null : (cookie ?? DEFAULT_USER_ID)
+  return cookie === DEV_SIGNED_OUT ? null : (cookie ?? undefined)
 }
 
-/** Client-side: calls `listener` on a switch in this tab, and on focus, for one in another tab. */
+/** Client-side: calls `listener` on a switch in this tab. Another tab's shows as a 401, or not at all. */
 export function subscribeToDevUser(listener: () => void): () => void {
   window.addEventListener(DEV_USER_CHANGE_EVENT, listener)
-  window.addEventListener('focus', listener)
-  return () => {
-    window.removeEventListener(DEV_USER_CHANGE_EVENT, listener)
-    window.removeEventListener('focus', listener)
-  }
+  return () => window.removeEventListener(DEV_USER_CHANGE_EVENT, listener)
 }
 
 /** Client-side: sign out (clearing the cookie would only return to the default user). */

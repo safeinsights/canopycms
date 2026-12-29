@@ -7,7 +7,7 @@ import useSWR from 'swr'
 import type { EditorSessionObserverProps, EditorSignInProps } from '../config'
 import { createApiClient } from '../api/client'
 import { ApiClientProvider, useApiClient } from './context'
-import { EditorAuthGate } from './EditorAuthGate'
+import { EditorAuthGate, SLOW_CHECK_MS } from './EditorAuthGate'
 import { useUserContext } from './hooks/useUserContext'
 
 // A fake CMS API behind the real client. Each test sets what whoami and every other endpoint
@@ -568,14 +568,136 @@ describe('EditorAuthGate', () => {
       expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
     })
 
-    it('asks again when the first report comes while the server is being asked', async () => {
+    it('uses the answer to a check already under way when it names the first user reported', async () => {
       const early = held(signedInAs('alice'))
-      whoamiQueue = [early.reply, signedInAs('bob')]
+      whoamiQueue = [early.reply]
       renderGate({ observer: Observer })
-      report('bob')
+      report('alice')
       await early.release()
 
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('alice')
+      expect(calls.whoami).toBe(1)
+    })
+
+    it("asks once more, then says so, when the server's answer names someone else", async () => {
+      await mountAsAlice()
+      report('bob')
+
+      expect(await screen.findByText(/answered for a different user/)).toBeTruthy()
+      expectNoEditor()
+      expect(calls.whoami).toBe(3)
+
+      whoamiReply = signedInAs('bob')
+      fireEvent.click(screen.getByText('Retry'))
       expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
+    })
+
+    it('waits out a cookie that lags its provider', async () => {
+      await mountAsAlice()
+      whoamiQueue = [signedInAs('alice'), signedInAs('bob')]
+      report('bob')
+
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
+    })
+
+    it('drops an older check when someone signs in at the sign-in screen', async () => {
+      const old = held(signedInAs('alice'))
+      const EagerObserver = ({ onUserChange }: EditorSessionObserverProps) => {
+        React.useEffect(() => onUserChange(null), [onUserChange])
+        return <Observer onUserChange={onUserChange} />
+      }
+      whoamiQueue = [old.reply]
+      whoamiReply = unavailable
+      renderGate({ observer: EagerObserver })
+      report('bob')
+      expect(await screen.findByText('Retry')).toBeTruthy()
+
+      await old.release()
+      await settle()
+      expectNoEditor()
+    })
+
+    it('does not uncover the editor while a session change is under way', async () => {
+      await mountAsAlice()
+      otherReply = unauthorized
+      fireEvent.click(screen.getByText('call api'))
+      await screen.findByTestId('canopy-sign-in-overlay')
+      otherReply = ok
+      const answer = held(signedInAs('alice'))
+      whoamiQueue = [answer.reply]
+      fireEvent.click(screen.getByText('report signed in'))
+      report(undefined)
+      await answer.release()
+      await settle()
+      expect(screen.getByTestId('canopy-sign-in-overlay')).toBeTruthy()
+
+      report(null)
+      expectNoEditor()
+    })
+
+    it('forgets a sign-in still being checked when nobody is signed in after all', async () => {
+      await mountAsAlice()
+      report(null)
+      const answer = held(signedInAs('alice'))
+      whoamiQueue = [answer.reply]
+      report('alice')
+      fireEvent.click(screen.getByText('report signed in'))
+      report(null)
+      await answer.release()
+      await settle()
+      expectNoEditor()
+
+      whoamiReply = unauthorized
+      report('bob')
+      await settle()
+      expect(screen.getByTestId('rejected').textContent).toBe('false')
+    })
+
+    it('keeps the sign-in screen up while someone signing in there is checked', async () => {
+      await mountAsAlice()
+      report(null)
+      const answer = held(signedInAs('bob'))
+      whoamiQueue = [answer.reply]
+      report('bob')
+      expect(screen.getByTestId('canopy-sign-in-screen')).toBeTruthy()
+
+      await answer.release()
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
+    })
+
+    it('closes an editor opened since the last report of nobody, when nobody is reported again', async () => {
+      await mountAsAlice()
+      report(null)
+      fireEvent.click(screen.getByText('report signed in'))
+      await screen.findByTestId('probe-user')
+      report(null)
+
+      expectNoEditor()
+    })
+
+    it('leaves the editor alone when a late report names its user', async () => {
+      await mountAsAlice()
+      report(null)
+      fireEvent.click(screen.getByText('report signed in'))
+      await screen.findByTestId('probe-user')
+      const asked = calls.whoami
+      report('alice')
+
+      expect(screen.getByTestId('probe-user').textContent).toBe('alice')
+      expect(calls.whoami).toBe(asked)
+    })
+
+    it('offers a reload when a session change never finishes', async () => {
+      await mountAsAlice()
+      vi.useFakeTimers()
+      try {
+        report(undefined)
+        expect(screen.queryByText('Reload the page')).toBeNull()
+        act(() => void vi.advanceTimersByTime(SLOW_CHECK_MS))
+        expect(screen.getByText('Reload the page')).toBeTruthy()
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('opens the editor after a sign-in in another tab', async () => {
@@ -598,7 +720,6 @@ describe('EditorAuthGate', () => {
       otherReply = ok
       report(undefined)
       report('alice')
-      fireEvent.click(screen.getByText('report signed in'))
       await waitFor(() => expect(screen.queryByTestId('canopy-sign-in-overlay')).toBeNull())
       expect(screen.getByDisplayValue('unsaved edit')).toBeTruthy()
     })

@@ -1,4 +1,5 @@
 <!-- This file is maintained by the update-codebase-guide agent (.claude/agents/update-codebase-guide.md). -->
+
 <!-- Do not edit manually — changes will be overwritten. -->
 
 A map: which file does what, one line each. Why a thing is designed that way lives in
