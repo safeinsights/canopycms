@@ -331,9 +331,9 @@ export function validateEntryData(
 }
 
 /**
- * Validate an editor FormValue (client-side entry point). For md/mdx formats
- * the editor keeps the body under the literal `body` key; remap it to the
- * schema's body field before validating so required/type checks see it.
+ * Validate an editor FormValue (client-side entry point). It holds an md/mdx body under the
+ * schema's body field. A value without that key is not judged on it: the body was never loaded
+ * there, which the save settles (`writePayloadOf` in editor/hooks/useEntryManager.ts).
  */
 export function validateEntryFormValue(
   fields: EntrySchema,
@@ -341,10 +341,14 @@ export function validateEntryFormValue(
   value: Record<string, unknown>,
 ): EntryFieldError[] {
   if (format && !isDataOnlyFormat(format)) {
-    const { body, ...rest } = value
+    const bodyField = findBodyFieldName(fields)
+    if (!(bodyField in value)) {
+      return validateEntryData(fields, value).filter((error) => error.fieldPath !== bodyField)
+    }
+    const body = value[bodyField]
     return validateEntryData(
       fields,
-      mergeBodyIntoData(fields, rest, typeof body === 'string' ? body : ''),
+      mergeBodyIntoData(fields, value, typeof body === 'string' ? body : ''),
     )
   }
   return validateEntryData(fields, value)

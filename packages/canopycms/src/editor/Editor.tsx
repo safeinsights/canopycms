@@ -104,7 +104,6 @@ import type { EntryConflictChoice, MergeConflictListItem } from '../api/merge-co
 import type { FieldConflict } from './conflict-cards'
 import { placeOf } from './conflict-choices'
 import type { EntryChoiceRefusal } from './components/ConflictsGroup'
-import { findBodyFieldName } from '../utils/body-field'
 import { entryConflictNotice } from './conflict-notice'
 import type {
   EntryChangesSubject,
@@ -2014,11 +2013,7 @@ const EditorContent: React.FC<EditorProps> = ({
       const value = id && (draftsRef.current[id] ?? loadedValuesRef.current[id])
       const schema = currentEntry?.schema
       if (!value || !schema) return
-      const bodyField =
-        currentEntry.format === 'md' || currentEntry.format === 'mdx'
-          ? findBodyFieldName(schema)
-          : undefined
-      const at = canopyPathOf(value, placeOf(field), bodyField)
+      const at = canopyPathOf(value, placeOf(field))
       const target = at && findFieldTarget(formatCanopyPath(at))
       if (target) focusFieldTarget(target.element)
     })
