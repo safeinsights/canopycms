@@ -77,7 +77,7 @@ Content, git and branch files have their own sections below; the rest:
 - `config.ts` — re-export shim over the `config/` module
 - `types.ts` — core types: `BranchContext`, `BranchMetadata`, `SyncStatus`, `PullRequestState`, `WorkerStatusReport`, `BaseRefreshReport`
 - `services.ts` — `CanopyServices` factory; resolves and bakes both branch-identity fields (`resolvePendingBaseBranch()` per request in prod), see [ARCHITECTURE.md](ARCHITECTURE.md#branch-identity-defaultbasebranch-vs-defaultactivebranch)
-- `context.ts` — `CanopyContext` / `CanopyBuildContext` creation, `onBranch` (`bindReadsToBranch`, `BranchReads`), `ReadByUrlPathOptions.entryType`; see [ARCHITECTURE.md](ARCHITECTURE.md#context-architecture)
+- `context.ts` — `CanopyContext` / `CanopyBuildContext` creation, `onBranch` (`bindReadsToBranch`, `BranchReads`), `readSibling`, `ReadByUrlPathOptions.entryType`; see [ARCHITECTURE.md](ARCHITECTURE.md#context-architecture)
 - `build-canopy.ts` — `createBuildCanopy`, one-call build/admin context for standalone scripts; bypasses ACLs
 - `build-mode.ts` — `isDeployedStatic` / `isBuildMode` / `readsFromCheckout`; see [ARCHITECTURE.md](ARCHITECTURE.md#static-deployment-and-build-mode)
 - `version.ts` / `build-identity.ts` — generated `CANOPYCMS_VERSION`; `getBuildIdentity` (version + `CANOPY_SOURCE_SHA`) for System health and admin `whoami`
