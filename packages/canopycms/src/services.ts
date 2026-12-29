@@ -56,7 +56,11 @@ import {
 import { getBranchMetadataFileManager, recordBranchEditor } from './branch-metadata'
 import { readBranchMetadataFile } from './branch-metadata-file'
 import { getErrorMessage, redactCredentials } from './utils/error'
-import { withContentWriteLock, type ContentWriteLease } from './utils/content-write-lock'
+import {
+  personsRebase,
+  withContentWriteLock,
+  type ContentWriteLease,
+} from './utils/content-write-lock'
 import { assertNoOpenConflicts } from './merge-conflicts'
 import { ContentStore } from './content-store'
 import { entryLogicalPathOfFile } from './content-id-index'
@@ -256,7 +260,8 @@ export interface CanopyServices {
   /**
    * Undo a rebase that a killed process left in the branch, where no worker loop will: every write
    * is refused until then. Does nothing in a mode whose worker does it, nor while another process
-   * holds the branch. Resolves whether it undid one. Absent only from services a test builds by hand.
+   * holds the branch. Resolves whether it undid one. Rejects with `UnfinishedRebaseError` for a
+   * rebase a person runs in the clone. Absent only from services a test builds by hand.
    */
   undoInterruptedRebase?: (context: BranchContext) => Promise<boolean>
   /** Commit to the settings branch (for permissions/groups) and push it; never opens a PR */
@@ -862,8 +867,10 @@ async function _createCanopyServicesInternal(
   const undoInterruptedRebase = async (context: BranchContext): Promise<boolean> => {
     if (!operatingStrategy(services.config.mode).baseUpdateRunsInRequest()) return false
     if (!(await isRebaseInProgress(context.branchRoot))) return false
+    // This never rebases a clone of another remote, so such a rebase is a person's too.
     const worker = await localWorkerFor(context)
-    return worker !== null && (await worker.recoverBranchNow(context.branch.name))
+    if (worker === null) throw personsRebase(context.branchRoot)
+    return worker.recoverBranchNow(context.branch.name)
   }
 
   const operatingMode = config.mode

@@ -1745,9 +1745,9 @@ export class CmsWorker {
     return syncBranchNow(this.ctx(), branchName)
   }
 
-  /** Undo a rebase left unfinished in one branch now (rebase.ts `recoverBranchNow`). */
+  /** Undo a rebase of ours left unfinished in one branch now (rebase.ts `recoverBranchNow`). */
   async recoverBranchNow(branchName: string): Promise<boolean> {
-    return recoverBranchNow(this.ctx(), sanitizeBranchName(branchName))
+    return recoverBranchNow(this.ctx(), sanitizeBranchName(branchName), true)
   }
 
   /** Bring the base into every branch now, answering their requests from this run's start. */

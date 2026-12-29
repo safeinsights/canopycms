@@ -10,12 +10,15 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simpleGit, type SimpleGit } from 'simple-git'
 
+import { approveBranch, requestChanges } from '../api/branch-review'
 import { executeGuards } from '../api/guards'
 import { BranchMetadataFileManager } from '../branch-metadata'
 import { createTestServices } from '../config-test'
 import { readContentIndexGeneration } from '../content-index-generation'
 import { initTestRepo, mockConsole, useLocalGitHubGateway, type MockConsole } from '../test-utils'
+import { unsafeAsBranchName } from '../paths/test-utils'
 import type { BranchContext, BranchStatus } from '../types'
+import type { CanopyUser } from '../user'
 import {
   tryAcquireContentWriteLock,
   UnfinishedRebaseError,
@@ -25,8 +28,30 @@ import { filePathExists } from '../utils/fs'
 import { readRebaseState } from '../utils/git'
 import { branchProvisioningLockName, tryAcquireProvisioningLock } from '../utils/provisioning-lock'
 import { CmsWorker } from './cms-worker'
-import { LEFTOVER_GIT_LOCK_MS, undoUnfinishedRebase } from './rebase-recovery'
+import { LEFTOVER_GIT_LOCK_MS, undoUnfinishedRebase, writeRebaseMarker } from './rebase-recovery'
 import { sharedRepoGit } from './shared-repo-git'
+
+/** Told of each git command the worker runs in a clone, before it runs. */
+const gitHook = vi.hoisted(() => ({
+  before: undefined as ((args: string[]) => void | Promise<void>) | undefined,
+}))
+
+vi.mock('./shared-repo-git', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./shared-repo-git')>()
+  return {
+    ...actual,
+    sharedRepoGit: (...params: Parameters<typeof actual.sharedRepoGit>) => {
+      const made = actual.sharedRepoGit(...params)
+      const raw = made.raw.bind(made) as (args: string[]) => Promise<string>
+      return Object.assign(made, {
+        raw: async (args: string[]) => {
+          await gitHook.before?.(args)
+          return raw(args)
+        },
+      })
+    },
+  }
+})
 
 const BRANCH = 'my-feature'
 /** Both sides edit it, so a replay stops there. */
@@ -37,8 +62,23 @@ const BASE_EDITED = 'content/base-edited.json'
 const BRANCH_EDITED = 'content/branch-edited.json'
 /** Neither side edits it. */
 const UNTOUCHED = 'content/untouched.json'
-/** Only the base has it. */
+/** Neither side edits it, and its name carries a content ID. */
+const ENTRY = 'content/post.old.aB3cD4eF5gH6.json'
+/** The base deletes it. */
+const BASE_DELETED = 'content/base-deleted.json'
+/** Only the base has these: a file, a link, and a file its .gitignore excludes. */
 const BASE_ADDED = 'content/added/base-added.json'
+const BASE_LINK = 'content/base-link'
+const BASE_IGNORED = 'content/base.gen'
+/** The base renames it while the branch edits it. */
+const SLUG_OLD = 'content/page.old.bC4dE5fG6hJ7.json'
+const SLUG_NEW = 'content/page.new.bC4dE5fG6hJ7.json'
+/** The branch adds it before the commit that conflicts, and deletes it after. */
+const PASSING = 'content/passing.json'
+/** A file the base replaces with a directory. */
+const FILE_THEN_DIRECTORY = 'content/section'
+/** A submodule, never populated, that the base removes. */
+const SUBMODULE = 'vendor'
 
 let tmpDir: string
 let clone: string
@@ -51,6 +91,8 @@ const gitFile = (file: string) => path.join(clone, '.git', file)
 const text = (value: string) => `{\n  "title": "${value}"\n}\n`
 const read = (file: string) => fs.readFile(inClone(file), 'utf8')
 const sha = async (rev: string) => (await git.revparse([rev])).trim()
+const long = (last: string) =>
+  `${Array.from({ length: 9 }, (_, i) => `"${i}"`).join('\n')}\n${last}\n`
 const isOld = async (file: string, ageMs = LEFTOVER_GIT_LOCK_MS + 60_000) => {
   const at = new Date(Date.now() - ageMs)
   await fs.utimes(file, at, at)
@@ -82,8 +124,15 @@ beforeEach(async () => {
     [BASE_EDITED]: 'fork',
     [BRANCH_EDITED]: 'fork',
     [UNTOUCHED]: 'fork',
+    [ENTRY]: 'fork',
+    [BASE_DELETED]: 'fork',
+    [FILE_THEN_DIRECTORY]: 'fork',
   })
+  await fs.writeFile(path.join(upstream, SLUG_OLD), long('fork'))
   await base.add(['.'])
+  await base.commit('seed')
+  const seed = (await base.revparse(['HEAD'])).trim()
+  await base.raw(['update-index', '--add', '--cacheinfo', `160000,${seed},${SUBMODULE}`])
   await base.commit('fork')
   await simpleGit().raw(['clone', '-q', '--bare', upstream, remote])
 
@@ -94,12 +143,31 @@ beforeEach(async () => {
   await git.addConfig('user.email', 'test@canopycms.test')
   await fs.appendFile(gitFile('info/exclude'), '\n.canopy-meta/\n')
   await git.checkoutLocalBranch(BRANCH)
+  await writeAll(clone, { [PASSING]: 'passing' })
+  await fs.writeFile(inClone(SLUG_OLD), long('branch'))
+  await git.add(['.'])
+  await git.commit('branch edits a page')
   await writeAll(clone, { [CONTESTED]: 'branch', [BRANCH_EDITED]: 'branch' })
   await git.commit('branch edits', ['-a'])
+  await git.rm([PASSING])
+  await git.commit('branch deletes')
   tip = await sha('HEAD')
 
-  await writeAll(upstream, { [CONTESTED]: 'base', [BASE_EDITED]: 'base', [BASE_ADDED]: 'base' })
+  await base.raw(['rm', '-q', FILE_THEN_DIRECTORY, BASE_DELETED])
+  await base.raw(['rm', '-q', '--cached', SUBMODULE])
+  await fs.rm(path.join(upstream, SUBMODULE), { recursive: true, force: true })
+  await writeAll(upstream, {
+    [CONTESTED]: 'base',
+    [BASE_EDITED]: 'base',
+    [BASE_ADDED]: 'base',
+    [`${FILE_THEN_DIRECTORY}/inside.json`]: 'base',
+  })
+  await fs.symlink('untouched.json', path.join(upstream, BASE_LINK))
+  await fs.writeFile(path.join(upstream, '.gitignore'), '*.gen\n')
+  await fs.writeFile(path.join(upstream, BASE_IGNORED), 'generated\n')
+  await base.raw(['mv', SLUG_OLD, SLUG_NEW])
   await base.add(['.'])
+  await base.raw(['add', '-f', BASE_IGNORED])
   await base.commit('base edits')
   await base.raw(['push', '-q', remote, 'main'])
   await git.fetch('origin')
@@ -107,6 +175,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  gitHook.before = undefined
   vi.restoreAllMocks()
   consoleSpy.restore()
   await fs.rm(tmpDir, { recursive: true, force: true })
@@ -139,18 +208,43 @@ async function stopAtConflict(): Promise<void> {
   expect(await read(CONTESTED)).toContain('<<<<<<<')
 }
 
-/** A rebase whose conflicting commit replays, stopped between commits with a clean tree. */
+/** A rebase stopped between commits with a clean tree. */
 async function stopBetweenCommits(): Promise<void> {
+  const breakAfterFirst = `perl -pi -e '$_ .= "break\\n" if $. == 1'`
   await git
-    .raw(['-c', 'core.editor=true', 'rebase', '-X', 'theirs', '--exec', 'false', 'origin/main'])
+    .raw([
+      '-c',
+      `sequence.editor=${breakAfterFirst}`,
+      'rebase',
+      '-i',
+      '-X',
+      'theirs',
+      'origin/main',
+    ])
     .catch(() => {})
   expect(await readRebaseState(clone)).toBe(true)
   expect((await git.status()).isClean()).toBe(true)
 }
 
+/** A rebase killed as it cleared up: the branch is at the replays, and `lost` state files are gone. */
+async function finishButForClearingUp(lost: string[] = []): Promise<string> {
+  await stopBetweenCommits()
+  await fs.cp(gitFile('rebase-merge'), path.join(tmpDir, 'state'), {
+    recursive: true,
+    preserveTimestamps: true,
+  })
+  await git.raw(['-c', 'core.editor=true', 'rebase', '--continue'])
+  await fs.rename(path.join(tmpDir, 'state'), gitFile('rebase-merge'))
+  for (const name of lost) await fs.rm(gitFile(`rebase-merge/${name}`))
+  const rebased = await sha(BRANCH)
+  expect(rebased).not.toBe(tip)
+  return rebased
+}
+
 /** Kill a real rebase's process group while it checks the base out, so it holds index.lock. */
 async function killMidCheckout(): Promise<void> {
   const reached = path.join(tmpDir, 'reached')
+  await fs.rm(reached, { force: true })
   // git runs a smudge filter under index.lock, once it has written the files that sort before.
   await fs.writeFile(gitFile('info/attributes'), `${CONTESTED} filter=stall\n`)
   const rebase = spawn(
@@ -170,10 +264,19 @@ async function killMidCheckout(): Promise<void> {
 
 /** The clone is on its branch at `at`, holding exactly its files, and takes saves. */
 async function expectRecovered(at = tip): Promise<void> {
+  expect((await fs.readdir(gitFile('.'))).filter((name) => name.startsWith('canopy-re'))).toEqual(
+    [],
+  )
   expect(await readRebaseState(clone)).toBe(false)
   expect((await git.raw(['symbolic-ref', 'HEAD'])).trim()).toBe(`refs/heads/${BRANCH}`)
   expect(await sha('HEAD')).toBe(at)
   expect((await git.status()).files).toEqual([])
+  if (at === tip) {
+    for (const file of [BASE_LINK, BASE_IGNORED, BASE_ADDED, SLUG_NEW, PASSING]) {
+      await expect(fs.lstat(inClone(file)), file).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+    expect((await fs.stat(inClone(SUBMODULE))).isDirectory()).toBe(true)
+  }
   expect(await recordedFailure()).toBeUndefined()
   await save(UNTOUCHED, 'saved after')
 }
@@ -292,19 +395,75 @@ describe('undoing an unfinished rebase', () => {
   it.each(['the branch', 'its last replayed commit'])(
     'returns a branch the rebase had already moved, with HEAD on %s',
     async (headOn) => {
-      await stopBetweenCommits()
-      await fs.cp(gitFile('rebase-merge'), path.join(tmpDir, 'state'), { recursive: true })
-      await git.raw(['-c', 'core.editor=true', 'rebase', '--continue'])
-      const rebased = await sha(BRANCH)
-      expect(rebased).not.toBe(tip)
+      await finishButForClearingUp()
       if (headOn !== 'the branch') await git.raw(['checkout', '-q', '--detach'])
-      await fs.rename(path.join(tmpDir, 'state'), gitFile('rebase-merge'))
-
       await cycleWithGitHubDown()
-
       await expectRecovered()
     },
   )
+
+  it('returns it by its own marker once git has deleted where the rebase began, or all it kept', async () => {
+    for (const lost of [['orig-head'], ['head-name', 'orig-head', 'onto']]) {
+      await finishButForClearingUp(lost)
+      await writeRebaseMarker(clone, { branch: BRANCH, tip })
+      await cycleWithGitHubDown()
+      await expectRecovered()
+      await git.raw(['checkout', '-q', '--', UNTOUCHED])
+    }
+    await finishButForClearingUp()
+    await fs.rm(gitFile('rebase-merge'), { recursive: true })
+    await writeRebaseMarker(clone, { branch: BRANCH, tip })
+    await expect(save(UNTOUCHED, 'refused')).rejects.toBeInstanceOf(UnfinishedRebaseError)
+    await cycleWithGitHubDown()
+    await expectRecovered()
+  }, 30_000)
+
+  it('keeps a rewrite the branch already records', async () => {
+    const rebased = await finishButForClearingUp()
+    await writeRebaseMarker(clone, { branch: BRANCH, tip })
+    await BranchMetadataFileManager.get(clone, path.dirname(clone)).save({
+      branch: { historyRewrittenFrom: tip, historyRewrittenTo: rebased },
+    })
+    await cycleWithGitHubDown()
+    await expectRecovered(rebased)
+  })
+
+  it('keeps a submit made after the rebase had moved the branch', async () => {
+    await finishButForClearingUp()
+    await writeAll(clone, { [UNTOUCHED]: 'submitted' })
+    await git.commit('submit', ['-a'])
+    const submitted = await sha('HEAD')
+
+    await cycleWithGitHubDown()
+
+    await expectRecovered(submitted)
+  })
+
+  it('moves no branch but its own, and records that HEAD is on another', async () => {
+    await git.raw(['branch', 'other', 'HEAD~1'])
+    await git.raw(['rebase', '-X', 'theirs', 'origin/main', 'other'])
+    const other = await sha('other')
+    await git.checkout(BRANCH)
+    await stopBetweenCommits()
+    await git.checkout('other')
+
+    await cycleWithGitHubDown()
+
+    expect([await sha('other'), await sha(BRANCH)]).toEqual([other, tip])
+    expect(await recordedFailure()).toContain('HEAD is on other')
+  })
+
+  it('keeps a branch whose finished rebase is not the one left unfinished', async () => {
+    await git.rebase(['-X', 'theirs', 'origin/main'])
+    const rebased = await sha('HEAD')
+    // A later one, killed before it recorded where it began.
+    await fs.mkdir(gitFile('rebase-merge'))
+    await fs.writeFile(gitFile('rebase-merge/head-name'), `refs/heads/${BRANCH}\n`)
+    const later = new Date(Date.now() + 60_000)
+    await fs.utimes(gitFile('rebase-merge'), later, later)
+    await cycleWithGitHubDown()
+    await expectRecovered(rebased)
+  })
 
   it('keeps a submit made after the rebase had moved the branch', async () => {
     await stopBetweenCommits()
@@ -342,15 +501,155 @@ describe('undoing an unfinished rebase', () => {
       expect(await read(file)).toBe(text('saved'))
     }
     expect(await read(BRANCH_EDITED)).toBe(text('branch'))
-    expect(consoleSpy).toHaveWarned(/kept 4 file\(s\) saved/)
+    expect(consoleSpy).toHaveWarned(/4 file\(s\) kept, changed since/)
   })
 
   it('does not take a file cut off mid-write for a save', async () => {
-    await stopAtConflict()
+    await killMidCheckout()
     await fs.writeFile(inClone(BASE_EDITED), text('base').slice(0, 5))
     await fs.truncate(inClone(BRANCH_EDITED))
+    await isOld(gitFile('index.lock'))
     await cycleWithGitHubDown()
     await expectRecovered()
+  }, 30_000)
+
+  describe("a save whose content is also git's", () => {
+    const cutShort = text('fork').slice(0, 8)
+
+    it('is kept when made after the rebase stopped', async () => {
+      await stopAtConflict()
+      // A paragraph deleted from the end, a value set back to what an earlier commit held, and the
+      // base's own version.
+      await fs.writeFile(inClone(UNTOUCHED), cutShort)
+      await fs.writeFile(inClone(BRANCH_EDITED), text('fork'))
+      await fs.writeFile(inClone(CONTESTED), text('base'))
+
+      await cycleWithGitHubDown()
+
+      expect(await sha('HEAD')).toBe(tip)
+      expect(await read(UNTOUCHED)).toBe(cutShort)
+      expect(await read(BRANCH_EDITED)).toBe(text('fork'))
+      expect(await read(CONTESTED)).toBe(text('base'))
+    })
+
+    it('is kept when made well after git was killed at work', async () => {
+      await killMidCheckout()
+      await fs.writeFile(inClone(UNTOUCHED), cutShort)
+      const later = new Date(Date.now() + 60_000)
+      await fs.utimes(inClone(UNTOUCHED), later, later)
+      await isOld(gitFile('index.lock'))
+
+      await cycleWithGitHubDown()
+
+      expect(await read(UNTOUCHED)).toBe(cutShort)
+      expect((await git.status()).files.map((f) => f.path)).toEqual([UNTOUCHED])
+    }, 30_000)
+  })
+
+  it('keeps an entry deleted, and one renamed, after the rebase stopped', async () => {
+    await stopAtConflict()
+    const renamed = 'content/post.new.aB3cD4eF5gH6.json'
+    await fs.rm(inClone(UNTOUCHED))
+    // As a rename writes it: a link, then an unlink, so the file keeps its old time.
+    await fs.link(inClone(ENTRY), inClone(renamed))
+    await fs.unlink(inClone(ENTRY))
+
+    await cycleWithGitHubDown()
+
+    expect(await readRebaseState(clone)).toBe(false)
+    expect((await git.raw(['status', '--porcelain'])).split('\n').filter(Boolean).sort()).toEqual([
+      ` D ${ENTRY}`,
+      ` D ${UNTOUCHED}`,
+      `?? ${renamed}`,
+    ])
+    expect(consoleSpy).toHaveWarned(/2 file\(s\) kept deleted/)
+  })
+
+  it('restores a file missing when git was killed at work, unless plainly deleted since', async () => {
+    await killMidCheckout()
+    await fs.rm(inClone(UNTOUCHED))
+    await fs.rm(inClone(BRANCH_EDITED), { force: true })
+    await isOld(gitFile('index.lock'))
+    await cycleWithGitHubDown()
+    await expectRecovered()
+    await git.raw(['checkout', '-q', '--', UNTOUCHED])
+
+    await killMidCheckout()
+    await fs.rm(inClone(UNTOUCHED))
+    const later = new Date(Date.now() + 60_000)
+    await fs.utimes(path.dirname(inClone(UNTOUCHED)), later, later)
+    await isOld(gitFile('index.lock'))
+    await cycleWithGitHubDown()
+    expect((await git.raw(['status', '--porcelain'])).trim()).toBe(`D ${UNTOUCHED}`)
+  }, 40_000)
+
+  it('keeps a save where the branch has a file for its directory, and records the clash', async () => {
+    await stopAtConflict()
+    await writeAll(clone, { [`${FILE_THEN_DIRECTORY}/new.json`]: 'saved' })
+
+    await cycleWithGitHubDown()
+
+    expect(await readRebaseState(clone)).toBe(false)
+    expect(await fs.readdir(inClone(FILE_THEN_DIRECTORY))).toEqual(['new.json'])
+    expect(await recordedFailure()).toContain(`in the way of ${FILE_THEN_DIRECTORY}`)
+  })
+
+  it('copies everything it finds first, and keeps ten such copies', async () => {
+    const copies = async () =>
+      (await git.raw(['for-each-ref', '--format=%(refname)', 'refs/canopy/recovered/']))
+        .split('\n')
+        .filter(Boolean)
+    for (let i = 0; i < 10; i++) {
+      await git.raw(['update-ref', `refs/canopy/recovered/2020010100000${i}-old`, tip])
+    }
+    await stopAtConflict()
+    const markers = await read(CONTESTED)
+    await writeAll(clone, { [UNTOUCHED]: 'saved' })
+
+    await cycleWithGitHubDown()
+
+    const kept = await copies()
+    expect(kept).toHaveLength(10)
+    const copy = kept[9]
+    expect(consoleSpy).toHaveWarned(`git show ${copy}:<path>`)
+    expect(await git.raw(['show', `${copy}:${CONTESTED}`])).toBe(markers)
+    expect(await git.raw(['show', `${copy}:${UNTOUCHED}`])).toBe(text('saved'))
+    expect(await git.raw(['show', `${copy}:${BASE_IGNORED}`])).toBe('generated\n')
+    expect((await git.branch()).all).not.toContain(copy)
+  })
+
+  it('changes nothing when it cannot make the copy', async () => {
+    await stopAtConflict()
+    const before = await git.raw(['status', '--porcelain'])
+    gitHook.before = (args) => {
+      if (args[0] === 'commit-tree') throw new Error('No space left on device')
+    }
+    await cycleWithGitHubDown()
+    expect(await recordedFailure()).toContain('No space left on device')
+    expect(await git.raw(['status', '--porcelain'])).toBe(before)
+
+    gitHook.before = undefined
+    await cycleWithGitHubDown()
+    await expectRecovered()
+  })
+
+  it('finishes what a killed undo began, not taking its half-written file for a save', async () => {
+    await stopAtConflict()
+    await writeAll(clone, { [UNTOUCHED]: 'saved' })
+    gitHook.before = async (args) => {
+      if (args[0] !== 'read-tree' || !args.includes('-u')) return
+      await fs.writeFile(inClone(CONTESTED), '{')
+      await fs.rm(inClone(BASE_EDITED))
+      throw new Error('killed')
+    }
+    await cycleWithGitHubDown()
+
+    gitHook.before = undefined
+    await cycleWithGitHubDown()
+
+    expect(await readRebaseState(clone)).toBe(false)
+    expect((await git.raw(['status', '--porcelain'])).trim()).toBe(`M ${UNTOUCHED}`)
+    expect(await read(UNTOUCHED)).toBe(text('saved'))
   })
 
   it('leaves nothing of the replay for the next commit to pick up', async () => {
@@ -370,24 +669,69 @@ describe('undoing an unfinished rebase', () => {
 
     expect(await readRebaseState(clone)).toBe(false)
     expect((await git.status()).files).toEqual([])
-    expect((await git.raw(['ls-files', '-t', UNTOUCHED])).trim()).toBe(`S ${UNTOUCHED}`)
-    expect(await filePathExists(inClone(UNTOUCHED))).toBe(false)
+    for (const file of [UNTOUCHED, BASE_DELETED, CONTESTED]) {
+      expect((await git.raw(['ls-files', '-t', file])).trim()).toBe(`S ${file}`)
+      expect(await filePathExists(inClone(file))).toBe(false)
+    }
   })
 
-  it.each([
-    ['before it starts', 0],
-    ['once it has read the tree', 1],
-  ])('stops when a lock is lost %s, leaving the rest to a later run', async (_, checks) => {
-    await stopAtConflict()
-    let left = checks
-    const undo = (locksHeld: () => Promise<boolean>) =>
-      undoUnfinishedRebase(sharedRepoGit(clone, 'worktree'), clone, { locksHeld })
-    await expect(undo(async () => left-- > 0)).rejects.toThrow(/lock it held was lost/)
-    expect(await readRebaseState(clone)).toBe(true)
-    expect(await read(CONTESTED)).toContain('<<<<<<<')
+  it('checks the locks before each step that changes anything', async () => {
+    await finishButForClearingUp()
+    await git.raw(['checkout', '-q', '--detach'])
+    const events: string[] = []
+    gitHook.before = ([command, ...args]) => {
+      const changes =
+        ['update-ref', 'symbolic-ref', 'reset', 'rebase'].includes(command) ||
+        (command === 'read-tree' && args.includes('-u'))
+      // Those of its own: the copy's ref, and unstaging in its own index.
+      if (changes && !args.some((arg) => arg === '--' || arg.startsWith('refs/canopy/'))) {
+        events.push(command)
+      }
+    }
 
-    await undo(async () => true)
+    await undoUnfinishedRebase(sharedRepoGit(clone, 'worktree'), clone, {
+      branch: BRANCH,
+      locksHeld: async () => {
+        events.push('locks')
+        return true
+      },
+    })
+
+    const commands = ['read-tree', 'update-ref', 'symbolic-ref', 'reset', 'rebase']
+    expect(events.filter((event) => event !== 'locks')).toEqual(commands)
+    for (const command of commands) expect(events[events.indexOf(command) - 1]).toBe('locks')
+  })
+
+  it('stops when a lock is lost part-way, leaving the rest to a later run', async () => {
+    await stopAtConflict()
+    let checks = 3
+    await expect(
+      undoUnfinishedRebase(sharedRepoGit(clone, 'worktree'), clone, {
+        branch: BRANCH,
+        locksHeld: async () => checks-- > 0,
+      }),
+    ).rejects.toThrow(/lock it held was lost/)
+    expect(await readRebaseState(clone)).toBe(true)
+    await cycleWithGitHubDown()
     await expectRecovered()
+  })
+
+  it('stops once another run has undone the rebase, though told to go on without the locks', async () => {
+    await stopAtConflict()
+    gitHook.before = async (args) => {
+      if (args[0] !== 'commit-tree') return
+      gitHook.before = undefined
+      await cycleWithGitHubDown()
+      await save(BASE_EDITED, 'saved')
+    }
+    await expect(
+      undoUnfinishedRebase(sharedRepoGit(clone, 'worktree'), clone, {
+        branch: BRANCH,
+        locksHeld: async () => false,
+        evenIfLost: true,
+      }),
+    ).rejects.toThrow(/another run undid it/)
+    expect(await read(BASE_EDITED)).toBe(text('saved'))
   })
 
   it("leaves git's old lock files to a run that holds the branch locks", async () => {
@@ -396,6 +740,7 @@ describe('undoing an unfinished rebase', () => {
     await isOld(gitFile('index.lock'))
     await expect(
       undoUnfinishedRebase(sharedRepoGit(clone, 'worktree'), clone, {
+        branch: BRANCH,
         locksHeld: async () => false,
         evenIfLost: true,
       }),
@@ -424,10 +769,7 @@ describe('undoing an unfinished rebase', () => {
   })
 
   describe('from the write that finds it', () => {
-    const guardWrite = async (
-      mode: 'dev' | 'prod',
-      guard: 'writableBranch' | 'submittableBranch',
-    ) => {
+    const at = async (mode: 'dev' | 'prod') => {
       const branch = (await BranchMetadataFileManager.loadOnly(clone))?.branch
       if (!branch) throw new Error('the fixture has no branch.json')
       const context: BranchContext = { branch, branchRoot: clone, baseRoot: path.dirname(clone) }
@@ -436,31 +778,71 @@ describe('undoing an unfinished rebase', () => {
         mode,
         defaultBaseBranch: 'main',
       })
-      const result = await executeGuards(
-        [guard],
-        { services, getBranchContext: async () => context },
-        { user: { type: 'authenticated', userId: 'u1', groups: [] } },
-        { branch: BRANCH },
-      )
-      expect(result.ok).toBe(true)
+      return { context, ctx: { services, getBranchContext: async () => context } }
     }
+    const reviewer: CanopyUser = { type: 'authenticated', userId: 'u1', groups: ['Reviewers'] }
+    const guardWrite = async (
+      mode: 'dev' | 'prod',
+      guard: 'writableBranch' | 'submittableBranch',
+    ) => executeGuards([guard], (await at(mode)).ctx, { user: reviewer }, { branch: BRANCH })
+    const ours = () => writeRebaseMarker(clone, { branch: BRANCH, tip })
 
     it.each(['writableBranch', 'submittableBranch'] as const)(
       'recovers in dev, which runs no sync cycle, before a handler behind %s runs',
       async (guard) => {
+        await ours()
         await stopAtConflict()
-        await guardWrite('dev', guard)
+        expect((await guardWrite('dev', guard)).ok).toBe(true)
         await expectRecovered()
       },
     )
 
+    it.each(['approve', 'requestChanges'] as const)(
+      'recovers in dev before %s',
+      async (verdict) => {
+        await ours()
+        await stopAtConflict()
+        await setStatus('submitted')
+        const { ctx } = await at('dev')
+        const route = verdict === 'approve' ? approveBranch : requestChanges
+        const result = await route.handler(
+          ctx,
+          { user: reviewer },
+          { branch: unsafeAsBranchName(BRANCH) },
+          { headSha: tip },
+        )
+        expect(result).toMatchObject({ ok: true })
+        await expectRecovered()
+      },
+    )
+
+    it("leaves a developer's own rebase as it is, and says how to end it", async () => {
+      await stopAtConflict()
+      await writeAll(clone, { [CONTESTED]: 'resolved by hand' })
+      await git.add([CONTESTED])
+      const before = await git.raw(['status', '--porcelain'])
+
+      const refusal = await guardWrite('dev', 'writableBranch')
+
+      expect(refusal).toMatchObject({ ok: false, response: { status: 409 } })
+      expect(!refusal.ok && refusal.response.error).toContain(
+        `A git rebase is in progress in ${clone}, so this branch takes no changes. There, finish it with "git rebase --continue"`,
+      )
+      const { context, ctx } = await at('dev')
+      const run = await ctx.services.runBaseUpdateNow(context)
+      expect(run).toBe('answered')
+      expect(await git.raw(['status', '--porcelain'])).toBe(before)
+      expect(await readRebaseState(clone)).toBe(true)
+    })
+
     it('leaves it to the worker in prod', async () => {
       await stopAtConflict()
-      await guardWrite('prod', 'writableBranch')
+      expect((await guardWrite('prod', 'writableBranch')).ok).toBe(true)
       expect(await readRebaseState(clone)).toBe(true)
     })
 
     it('leaves a rebase another process is running alone', async () => {
+      await ours()
       await stopAtConflict()
       const release = await tryAcquireContentWriteLock(clone)
       try {

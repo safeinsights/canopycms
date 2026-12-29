@@ -172,6 +172,7 @@ const requestChangesHandler = async (
   let found: string | undefined
   let updated: Awaited<ReturnType<typeof meta.saveIf>>
   try {
+    await ctx.services.undoInterruptedRebase?.(branchContext)
     updated = await withContentWriteLock(branchContext.branchRoot, async (lease) => {
       const commit = await assertReviewedHead(ctx, branchContext, headSha)
       await lease.assertHeld()
@@ -198,7 +199,7 @@ const requestChangesHandler = async (
         status: 409,
         error:
           err instanceof UnfinishedRebaseError
-            ? stillBeingUpdated("changes weren't requested")
+            ? stillBeingUpdated("changes weren't requested", err)
             : err.outcome === 'not-run'
               ? "This branch is being synced, so changes weren't requested. Try again in a moment."
               : 'This branch was being synced while changes were requested, so the request may not have been recorded. Refresh to check.',
@@ -300,6 +301,7 @@ const approveBranchHandler = async (
   let notQueued = false
   let updated: Awaited<ReturnType<typeof meta.saveIf>>
   try {
+    await ctx.services.undoInterruptedRebase?.(branchContext)
     updated = await withContentWriteLock(branchContext.branchRoot, async (lease) => {
       const commit = await assertReviewedHead(ctx, branchContext, headSha)
       await assertNoOpenConflicts(branchContext.branchRoot)
@@ -340,7 +342,7 @@ const approveBranchHandler = async (
         status: 409,
         error:
           err instanceof UnfinishedRebaseError
-            ? stillBeingUpdated('it was not approved')
+            ? stillBeingUpdated('it was not approved', err)
             : err.outcome === 'not-run'
               ? 'This branch is being synced, or a save is in flight, so it was not approved. Try again in a moment.'
               : 'This branch was being synced while it was approved, so the approval may not have been recorded. Refresh to check.',

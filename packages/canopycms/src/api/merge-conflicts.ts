@@ -867,7 +867,7 @@ const resolveHandler = async (
           err instanceof BranchSyncingError
             ? err.message
             : err instanceof UnfinishedRebaseError
-              ? stillBeingUpdated('your choice was not saved')
+              ? stillBeingUpdated('your choice was not saved', err)
               : 'This branch is busy: it is being synced, or a save is in flight. Try again in a moment.',
         code: err.outcome === 'unknown' ? 'WRITE_OUTCOME_UNKNOWN' : 'BRANCH_SYNCING',
       }
@@ -924,6 +924,7 @@ const releaseHoldHandler = async (
 ): Promise<ReleaseConflictsHoldResponse> => {
   const { branchRoot } = gc.branchContext
   try {
+    await ctx.services.undoInterruptedRebase?.(gc.branchContext)
     const written = await withContentWriteLock(branchRoot, async (lease) => {
       await lease.assertHeld()
       return new MergeConflictStore(branchRoot).update((current) => {
@@ -943,7 +944,7 @@ const releaseHoldHandler = async (
         code: 'BRANCH_SYNCING',
         error:
           err instanceof UnfinishedRebaseError
-            ? stillBeingUpdated('it was not released from the hold')
+            ? stillBeingUpdated('it was not released from the hold', err)
             : 'This branch is busy: it is being synced, or a save is in flight. Try again in a moment.',
       }
     }

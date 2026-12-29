@@ -261,19 +261,18 @@ waiting on a save:
   - **What this run started**, in the same `finally` that releases the lock, on every exit path.
     Not in the outer per-branch `catch`, which runs _after_ the release and would move a tree
     a concurrent save could be racing.
-  - **What a killed run left** (SIGKILL, OOM, spot interruption, a rolled instance),
-    or a failed undo: `recoverUnfinishedRebases` runs for every clone, whatever the
-    branch's status, before the GitHub fetch, so an outage never holds it up; so does
-    `rebaseOneBranch` and, in dev, which has no sync cycle, the guard of each write.
+  - **What a killed run left**, or a failed undo: `recoverUnfinishedRebases` runs for every
+    clone, whatever the branch's status, before the GitHub fetch, so an outage never holds it
+    up; so does `rebaseOneBranch` and, in dev, with no sync cycle, each write or review.
 
-  Both use `undoUnfinishedRebase` (worker/rebase-recovery.ts) past the rounds' own
-  `git rebase --abort`, which fails on the `index.lock` a killed git leaves, moves the branch back over a commit made since,
-  and hard-resets the tree. Recovery drops no commit of the branch, and keeps as uncommitted
-  any file whose content git did not write. That matters in a rolling deploy, where an
-  API process without the refusal below still accepts saves and submits mid-rebase. Git's lock
-  files name no owner, so one is deleted only under both branch locks and once 10 minutes old
-  (`LEFTOVER_GIT_LOCK_MS`). A failure is recorded in the branch's `rebaseFailure` and retried
-  every cycle.
+  Past the rounds' own `git rebase --abort`, both use `undoUnfinishedRebase`
+  (worker/rebase-recovery.ts), whose module comment has the rules. It first commits all it finds
+  on disk under `refs/canopy/recovered/`, ten per clone, and logs every path it
+  changes, so no mistake is a loss. It tells saves from git's files by time, not
+  content: what changed after git's last write stays, as do commits. Git's lock files name no owner, so one is deleted only under both branch locks
+  and once 10 minutes old. A failure is recorded in `rebaseFailure` and retried every cycle.
+
+  `.git/canopy-rebase` marks a rebase as ours until its rewrite is recorded. In dev, one without it is a developer's, and refuses writes with what to do.
 
   Detection is `readRebaseState` (`utils/git.ts`), for worker and writers alike; writers
   refuse when it cannot tell.

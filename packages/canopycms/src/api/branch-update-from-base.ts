@@ -22,7 +22,6 @@ import {
   stillBeingUpdated,
   UnfinishedRebaseError,
 } from '../utils/content-write-lock'
-import { isRebaseInProgress } from '../utils/git'
 import { getErrorMessage, redactCredentials } from '../utils/error'
 import { baseBranchOf } from '../utils/base-branch'
 
@@ -104,15 +103,12 @@ const updateFromBaseHandler = async (
   const base = branch.baseBranch ?? baseBranchOf(config)
   const { authPlugin } = ctx
   try {
-    // A rebase left by a process that died is recovered by the run below, and nothing waits to be
-    // committed under it: one starts only on a clean tree, and no save is taken during one.
-    if (!runsInRequest || !(await isRebaseInProgress(branchContext.branchRoot))) {
-      await ctx.services.commitSavedWork({
-        context: branchContext,
-        message: `Save changes before getting the latest from ${base}`,
-        lookupEditor: authPlugin ? (id) => authPlugin.getUserMetadata(id) : undefined,
-      })
-    }
+    await ctx.services.undoInterruptedRebase?.(branchContext)
+    await ctx.services.commitSavedWork({
+      context: branchContext,
+      message: `Save changes before getting the latest from ${base}`,
+      lookupEditor: authPlugin ? (id) => authPlugin.getUserMetadata(id) : undefined,
+    })
   } catch (err) {
     if (err instanceof ContentWriteLockBusyError) {
       return {
@@ -120,7 +116,7 @@ const updateFromBaseHandler = async (
         status: 409,
         error:
           err instanceof UnfinishedRebaseError
-            ? stillBeingUpdated("the latest changes weren't requested")
+            ? stillBeingUpdated("the latest changes weren't requested", err)
             : err.outcome === 'not-run'
               ? 'This branch is being synced, or a save is in progress. Nothing changed; try again in a moment.'
               : "This branch was being synced while your saved work was prepared, so the latest changes weren't requested. Try again.",

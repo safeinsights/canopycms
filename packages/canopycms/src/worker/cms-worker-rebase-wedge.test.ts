@@ -237,6 +237,52 @@ describe('rebase wedge recovery', () => {
       expect(summary.rebased).toContain('my-feature')
     })
 
+    it('undoes a rebase it finished but could not record, and leaves no trace of one it could', async () => {
+      const setup = await createSetup(tmpDir, 'my-feature', { branchDeletesEntry: false })
+      // The base's side alone, so the rebase meets no conflict.
+      await setup.branchGit.raw(['reset', '-q', '--hard', 'HEAD~1'])
+      await fs.writeFile(path.join(setup.branchPath, REPLAY_STAGED_FILE), '{\n  "title": "b"\n}\n')
+      await setup.branchGit.commit('branch: one clean file', ['-a'])
+      const tip = (await setup.branchGit.revparse(['HEAD'])).trim()
+      class FailsOnce extends CmsWorker {
+        failed = false
+        protected override async afterRebaseCompletedForTesting(): Promise<void> {
+          if (this.failed) return
+          this.failed = true
+          throw new Error('out of memory')
+        }
+      }
+      const worker = new FailsOnce({
+        workspacePath: tmpDir,
+        githubOwner: 'test-owner',
+        githubRepo: 'test-repo',
+        githubToken: 'fake-token',
+        baseBranch: 'main',
+      })
+
+      expect((await runRebase(worker)).failed).toMatchObject([{ error: 'out of memory' }])
+      expect(await isRebaseInProgress(setup.branchPath)).toBe(false)
+      expect((await setup.branchGit.revparse(['HEAD'])).trim()).toBe(tip)
+      expect((await setup.branchGit.status()).files).toEqual([])
+
+      expect((await runRebase(worker)).rebased).toEqual(['my-feature'])
+      expect(await isRebaseInProgress(setup.branchPath)).toBe(false)
+      const base = (await setup.branchGit.revparse(['FETCH_HEAD'])).trim()
+      expect((await setup.branchGit.revparse(['HEAD~1'])).trim()).toBe(base)
+    })
+
+    it('leaves a branch open to writes when git could not begin its rebase', async () => {
+      const setup = await createSetup(tmpDir, 'my-feature', { branchDeletesEntry: false })
+      await setup.branchGit.raw(['reset', '-q', '--hard', 'HEAD~1'])
+      await fs.writeFile(path.join(setup.branchPath, REPLAY_STAGED_FILE), '{\n  "title": "b"\n}\n')
+      await setup.branchGit.commit('branch: one clean file', ['-a'])
+      await fs.writeFile(path.join(setup.branchPath, '.git', 'index.lock'), '')
+
+      expect((await runRebase(makeWorker(tmpDir))).failed).toHaveLength(1)
+
+      expect(await isRebaseInProgress(setup.branchPath)).toBe(false)
+    })
+
     it('leaves no conflict markers for editors to read or save over', async () => {
       const setup = await createSetup(tmpDir, 'my-feature', { branchDeletesEntry: false })
       await interruptRebase(setup)

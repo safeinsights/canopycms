@@ -540,7 +540,7 @@ Each worker cycle starts with upkeep — provisioning residue, a changed sparse 
 
 **Getting the latest changes on request.** The API commits an editing branch's saved work locally, records `baseUpdateRequestedAt`, and queues `sync-branch`, which wakes the sync early, requested branches first, so the fetch, schema gate and locks keep one path. The worker answers the record in `lastBaseUpdate`, only from a GitHub fetch begun at or after the request, so a lost wake-up costs one regular cycle. Dev, with no worker, merges in the request.
 
-**Recovering an interrupted rebase.** Instance replacement is routine, so each cycle first undoes any rebase a killed run left, whatever the branch's status and before it fetches from GitHub: until then the branch refuses every write. No commit on the branch and no saved file is lost. [docs/concurrency.md](docs/concurrency.md) has the rules.
+**Recovering an interrupted rebase.** Instance replacement is routine, so each cycle first undoes any rebase a killed run left, whatever the branch's status and before it fetches from GitHub: until then the branch refuses every write. The branch keeps its commits, and the saves and renames made meanwhile. [docs/concurrency.md](docs/concurrency.md) has the rules.
 
 ### Publishing a Rewritten History
 

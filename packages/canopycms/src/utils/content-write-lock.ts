@@ -73,9 +73,11 @@ export const DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS = 2000
 /**
  * Why `what` was refused while a rebase is unfinished. The wait is the worker's next sync cycle, or
  * a later one while git's own lock file is fresh (worker/rebase-recovery.ts), so the advice given
- * for a busy lock, to try again in a moment, would not be true.
+ * for a busy lock, to try again in a moment, would not be true. An `err` with instructions of its own
+ * speaks for itself.
  */
-export const stillBeingUpdated = (what: string): string =>
+export const stillBeingUpdated = (what: string, err?: UnfinishedRebaseError): string =>
+  err?.instructions ??
   `This branch is still being updated, so ${what}. This can take a few minutes; then try again.`
 
 /**
@@ -105,10 +107,18 @@ export class ContentWriteLockBusyError extends Error {
 
 /** Refused because a rebase of the branch is unfinished; a caller words it with {@link stillBeingUpdated}. */
 export class UnfinishedRebaseError extends ContentWriteLockBusyError {
-  constructor() {
-    super(stillBeingUpdated('your change was not saved, and nothing was lost'))
+  /** `instructions` say what a person must do, for a rebase no process of ours will undo. */
+  constructor(readonly instructions?: string) {
+    super(instructions ?? stillBeingUpdated('your change was not saved, and nothing was lost'))
   }
 }
+
+/** For a rebase of `branchRoot` that a person runs there, which only that person may end. */
+export const personsRebase = (branchRoot: string): UnfinishedRebaseError =>
+  new UnfinishedRebaseError(
+    `A git rebase is in progress in ${branchRoot}, so this branch takes no changes. ` +
+      `There, finish it with "git rebase --continue" or undo it with "git rebase --abort", then try again.`,
+  )
 
 /** Directory the lock marker is created in. proper-lockfile anchors on the
  * marker path itself (see provisioning-lock.ts), not on this directory. */

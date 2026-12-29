@@ -210,10 +210,14 @@ export async function stageAllExceptCanopyState(git: SimpleGit): Promise<void> {
   await git.raw(['reset', '-q', '--', CANOPY_META_DIR])
 }
 
+/** The worker's own record of a rebase, in `.git` (worker/rebase-recovery.ts). */
+export const REBASE_MARKER = 'canopy-rebase'
+
 /**
  * Whether a repository has an UNFINISHED rebase on disk: the `rebase-merge` (merge backend) or
  * `rebase-apply` (am backend) state directory git keeps until a rebase ends, and leaves when it
- * stops for conflicts or its process dies.
+ * stops for conflicts or its process dies, or {@link REBASE_MARKER}, which outlasts them until the
+ * worker has recorded what the rebase did.
  *
  * Throws when it cannot tell, for callers that change the tree on the answer: only a missing path
  * means there is none. Read by opening, the git directory first, since on NFS an open checks with
@@ -230,8 +234,8 @@ export async function readRebaseState(repoPath: string): Promise<boolean> {
     if ((await statByOpening(pointed)) === null) return false
     gitDir = pointed
   }
-  for (const dir of ['rebase-merge', 'rebase-apply']) {
-    if ((await statByOpening(path.join(gitDir, dir))) !== null) return true
+  for (const name of ['rebase-merge', 'rebase-apply', REBASE_MARKER]) {
+    if ((await statByOpening(path.join(gitDir, name))) !== null) return true
   }
   return false
 }

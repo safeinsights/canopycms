@@ -1270,6 +1270,8 @@ passwordless `sudo`, so hostile config run as either reaches root, then the secr
 
 ```bash
 sudo /opt/canopy-worker/canopy-inspect git -C /mnt/efs/remote.git log -3
+# A file as an undone rebase found it; the worker's log names the ref.
+sudo /opt/canopy-worker/canopy-inspect git -C /mnt/efs/content-branches/<branch-dir> show <ref>:<path>
 sudo /opt/canopy-worker/canopy-inspect --interactive
 ```
 

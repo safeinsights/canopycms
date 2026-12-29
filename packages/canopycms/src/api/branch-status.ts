@@ -193,7 +193,7 @@ const submitBranchForMergeHandler = async (
         status: 409,
         error:
           err instanceof UnfinishedRebaseError
-            ? stillBeingUpdated(`"${shortName}" was not submitted`)
+            ? stillBeingUpdated(`"${shortName}" was not submitted`, err)
             : err.outcome === 'not-run'
               ? `Could not submit "${shortName}" right now: it is being synced with its base branch, or a save is in flight. Nothing was submitted; try again in a moment.`
               : `"${shortName}" was being synced while it was submitted, so the submit may not have completed. Try submitting again.`,
