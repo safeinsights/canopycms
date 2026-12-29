@@ -162,7 +162,6 @@ describe('a body that would take the parser too long', () => {
     const started = performance.now()
     const issues = findUnsafeMarkdown(body, dialect)
     expect(issues).toHaveLength(1)
-    expect(issues[0]?.message).toMatch(/^This text can't be saved as it is: /)
     expect(issues[0]?.message).toMatch(message)
     expect(performance.now() - started).toBeLessThan(PROMPT)
   })
@@ -251,15 +250,11 @@ describe('a body that would take the parser too long', () => {
       'one two three four five six seven eight',
     ],
   ])('quotes %s in plain words', (_label, line, words) => {
-    expect(refusalOf(line)).toBe(
-      `This text can't be saved as it is: the part that starts "${words}…" (line 1) ${advice} ${split}`,
-    )
+    expect(refusalOf(line)).toBe(`the part that starts "${words}…" (line 1) ${advice} ${split}`)
   })
 
   it.each(['| --- | --- |', '- **[](/a)**', '***'])('quotes nothing of %j, only markup', (line) => {
-    expect(refusalOf(line)).toBe(
-      `This text can't be saved as it is: the part at line 1 ${advice} ${split}`,
-    )
+    expect(refusalOf(line)).toBe(`the part at line 1 ${advice} ${split}`)
   })
 
   it.each([
@@ -267,14 +262,21 @@ describe('a body that would take the parser too long', () => {
     ['the whole body', 14_000, 'an image is pasted in as text'],
   ])('quotes nothing of a pasted image that is %s', (_label, repeats, said) => {
     const body = `a\n\n![a](data:image/png;base64,${'iVBORw0K'.repeat(repeats)})`
-    expect(findUnsafeMarkdown(body, 'md')[0]?.message).toBe(
-      `This text can't be saved as it is: ${said}. Upload the image instead`,
-    )
+    expect(findUnsafeMarkdown(body, 'md')[0]?.message).toBe(`${said}. Upload the image instead`)
   })
 
   it('marks a body it did not read, and no other, as too large', () => {
     expect(findUnsafeMarkdown('word '.repeat(5_000), 'mdx')[0]?.tooLarge).toBe(true)
     expect(findUnsafeMarkdown('{run()}', 'mdx')[0]?.tooLarge).toBeUndefined()
+  })
+
+  it('says it cannot be saved where it refuses the text, and not where it keeps it', () => {
+    const schema: EntrySchema = [{ name: 'notes', type: 'mdx' }]
+    const found = findMarkdownSafetyIssues(schema, 'json', { notes: 'word '.repeat(5_000) })
+    expect(splitByStored(found, []).refused[0]?.message).toMatch(
+      /^This text can't be saved as it is: the part that starts /,
+    )
+    expect(splitByStored(found, found).kept[0]?.message).toMatch(/^the part that starts /)
   })
 
   it('keeps a stored field saved unchanged, so the rest of its entry can change', () => {

@@ -118,7 +118,7 @@ export function findUnsafeMarkdown(
   const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   // Keyed: a stored field over a limit must not keep the rest of its entry from saving.
   const unread = (err: TooMuchToReadError): MarkdownSafetyIssue[] => [
-    { message: `This text can't be saved as it is: ${err.message}`, key, tooLarge: true },
+    { message: err.message, key, tooLarge: true },
   ]
   try {
     assertReadable(field, budget)
@@ -283,7 +283,11 @@ export function splitByStored(
       kept.push({ ...error, message: describeKept(error, tooLarge) })
       continue
     }
-    const error = toFieldError(finding.fieldPath, finding.issues)
+    const found = toFieldError(finding.fieldPath, finding.issues)
+    // Only a refusal says so: a kept field's text is saved.
+    const error = finding.issues[0]?.tooLarge
+      ? { ...found, message: `This text can't be saved as it is: ${found.message}` }
+      : found
     refused.push(
       storedSites.has(site(finding.fieldPath))
         ? {

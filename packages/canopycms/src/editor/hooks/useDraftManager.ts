@@ -1186,6 +1186,8 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
           ...(lostBranch ? { id: branchLockoutToastId(branch) } : {}),
           ...(unmarked ? { id: saveRejectedToastId(currentId) } : {}),
           ...(isValidation ? { title: 'Save rejected' } : {}),
+          // Named when it stays, since it outlasts opening other entries.
+          ...(unmarked ? { title: `"${entry.label}" not saved` } : {}),
           ...(isForbidden ? { title: 'Save not allowed' } : {}),
           ...(isUnavailable ? { title: 'Not saved yet' } : {}),
           message:

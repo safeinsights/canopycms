@@ -1775,7 +1775,7 @@ describe('useDraftManager', () => {
       })
     })
 
-    it('still shows the server validation message and "Save rejected" title on a 422, unaffected by the 403 branch', async () => {
+    it('still shows the server validation message on a 422, unaffected by the 403 branch', async () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       mockSaveEntry.mockRejectedValueOnce(new SaveApiError(422, 'title: is required'))
       const { result } = renderHook(() => useDraftManager(defaultOptions))
@@ -1790,7 +1790,7 @@ describe('useDraftManager', () => {
       const { notifications } = await import('@mantine/notifications')
       expect(vi.mocked(notifications.show)).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: 'Save rejected',
+          title: `"${mockEntry.label}" not saved`,
           message: 'title: is required',
           color: 'red',
         }),
@@ -1832,6 +1832,7 @@ describe('useDraftManager', () => {
         expect(notifications.show).toHaveBeenCalledWith(
           expect.objectContaining({
             id: TOAST_ID,
+            title: `"${mockEntry.label}" not saved`,
             message: 'Too large.',
             autoClose: false,
             withCloseButton: true,
@@ -1875,6 +1876,7 @@ describe('useDraftManager', () => {
         const { notifications } = await save(err)
         const [shown] = notifications.show.mock.calls.at(-1) ?? []
         expect(shown?.message).toBe(`${said} fixing. See the list above the form.`)
+        expect(shown?.title).toBe('Save rejected')
         expect(typeof shown?.autoClose).toBe('number')
         expect(shown?.id).toBeUndefined()
       })
