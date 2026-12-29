@@ -86,9 +86,9 @@ const isStoredBody = (text: unknown, stored: string): boolean =>
 /**
  * What a save of `value` sends. A value made while the body field had another name, such as an old
  * draft, holds the body under a key neither the schema nor the file has. Without the body field,
- * that text is sent as the body, and a value with no such key is refused. Beside a body field that
- * differs from the stored body, a key holding the stored body means the field was typed into while
- * it showed none, and the save is refused.
+ * that text is sent as the body if the key is `body` or the text is the stored body, and any other
+ * value is refused. Beside a body field that differs from the stored body, a key holding the
+ * stored body means the field was typed into while it showed none, and the save is refused.
  */
 const writePayloadOf = (entry: EditorEntry, value: FormValue, stored: StoredEntry | undefined) => {
   if (!entry.format || isDataOnlyFormat(entry.format)) return buildWritePayload(entry, value)

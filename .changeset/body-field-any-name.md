@@ -18,4 +18,5 @@ a 422 instead of dropping it.
 
 **To adopt.** Nothing. A draft typed into the empty field before the upgrade is refused on save
 when the entry already has a body, since it would replace one its author never saw: copy the text,
-choose "Refresh from server", and make the change again.
+choose "Refresh from server", and make the change again. The exception is a file that has a
+frontmatter key named `body`: there the draft saves, and its text replaces the body.
