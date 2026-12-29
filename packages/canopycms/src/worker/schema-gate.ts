@@ -84,8 +84,8 @@ async function listCollectionMeta(
 
 /**
  * The schema names one meta file references at `commit`. A symlink is followed one hop, to a
- * relative target inside the repository; the editor's `fs.readFile` follows every hop, so a
- * longer chain or an absolute target reads as no references and fails open.
+ * relative target inside the repository; the editor reads a linked meta file as none, so this can
+ * hold the base longer than needed. A longer chain or an absolute target reads as no references.
  */
 async function metaReferences(
   git: Git,

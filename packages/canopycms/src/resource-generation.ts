@@ -25,7 +25,7 @@ import { canopyLogWarn } from './utils/logger'
  * - `mustSucceed` bumps explicit invalidations, where a swallowed failure
  *   means indefinite staleness; bulk `finally`-block callers take the default
  *   log-and-swallow hint bump.
- * - A marker read error other than ENOENT stays distinct from "never bumped":
+ * - A marker read error, unlike a missing or linked marker, stays distinct from "never bumped":
  *   the consumer serves the fresh scan but skips persisting a snapshot whose
  *   token it cannot attribute to that scan.
  *
@@ -93,9 +93,9 @@ export async function bumpResourceGeneration(
 export type GenerationReadResult = { ok: true; token: string | null } | { ok: false }
 
 /**
- * Read the current generation token for `resource` under `root`. ENOENT maps to
- * `{ok: true, token: null}`, the "never bumped" state; every other read error
- * maps to `{ok: false}`.
+ * Read the current generation token for `resource` under `root`. A missing marker,
+ * or a link, maps to `{ok: true, token: null}`, the "never bumped" state; a read
+ * error maps to `{ok: false}`.
  */
 export async function readResourceGeneration(
   root: string,

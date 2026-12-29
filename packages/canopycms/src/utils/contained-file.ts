@@ -4,7 +4,7 @@
  * git writes a committed link into the workspace as a link, so every path below the workspace
  * root can be one. A link reads as if nothing were there: the last part of a path is refused by
  * the open itself, and the directories above it are checked after the open, so a link swapped in
- * before the read is caught too, unless the directory is put back before that check.
+ * before the read is caught too.
  */
 import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -82,9 +82,10 @@ export interface OpenedFile {
 }
 
 /**
- * A regular file's bytes, or undefined when `file` is missing or a link. Anything else there
- * throws {@link NotAFileError}, so damage never reads as absence. Everything comes from one open, so the mtime describes the bytes, and on NFS the
- * open checks the file against the server where a path `stat` may answer from the client's cache.
+ * A regular file's bytes, or undefined when `file` is missing or a link. Anything else
+ * at `file` itself throws {@link NotAFileError}; a parent that is not a directory reads as missing.
+ * Everything comes from one open, so the mtime describes the bytes, and on NFS the open checks the
+ * file against the server where a path `stat` may answer from the client's cache.
  * Only the last part of `file` is checked for a link; see {@link readContainedFile}.
  *
  * `maxBytes` stops the read, throwing what `tooLarge` returns, however large the file claims to be.

@@ -239,7 +239,6 @@ describe('symbolic links in a branch workspace', () => {
 
     it('has no entries to read', async () => {
       const ctx = await context()
-      // Resolved while the directory was real, as a cached schema can be.
       const { flatSchema } = await services.branchSchemaCache.getSchema(
         path.join(tmp, 'content-branches/main'),
         registry,
@@ -364,6 +363,16 @@ describe('symbolic links in a branch workspace', () => {
     expect(JSON.stringify(schema)).not.toContain(SECRET)
   })
 
+  it('reads no cached schema once the content root is a link', async () => {
+    const cache = services.branchSchemaCache
+    await cache.getSchema(root, registry, 'content')
+    await fs.rename(path.join(root, 'content'), path.join(outside, 'content'))
+    await fs.symlink(path.join(outside, 'content'), path.join(root, 'content'))
+    await expect(cache.getSchema(root, registry, 'content')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    })
+  })
+
   it('takes no lock through a link, whether the state directory or the lock is one', async () => {
     const meta = path.join(root, '.canopy-meta')
     const elsewhere = path.join(outside, 'state')
@@ -440,6 +449,16 @@ describe('symbolic links in a branch workspace', () => {
       expect(logged).toHaveBeenCalled()
     })
 
+    it('reads a file where the metadata directory belongs as damage, not as no branch', async () => {
+      const feature = branchRootOf('feature')
+      await fs.rm(path.join(feature, '.canopy-meta'), { recursive: true })
+      expect(await BranchMetadataFileManager.loadOnly(feature)).toBeNull()
+      await fs.writeFile(path.join(feature, '.canopy-meta'), '')
+      await expect(BranchMetadataFileManager.loadOnly(feature)).rejects.toBeInstanceOf(
+        BranchMetadataCorruptError,
+      )
+    })
+
     it('stops a workspace being made from a branch that commits one', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       const source = path.join(tmp, 'source')
@@ -505,7 +524,7 @@ describe('symbolic links in a branch workspace', () => {
       ['malformed JSON', () => fs.writeFile(entryFile(), `${SECRET} not json`), 'not valid JSON'],
       ['an unreadable file', () => fs.chmod(entryFile(), 0), 'EACCES'],
       [
-        'a directory in its place',
+        "a file in its collection's place",
         async () => {
           await fs.rm(posts, { recursive: true })
           await fs.writeFile(posts, '')
@@ -566,8 +585,8 @@ describe('symbolic links in a branch workspace', () => {
         (at: string) => new BaseBranchUnresolvedError(`git said ${at}.`),
         BaseBranchUnresolvedError,
       ],
-      ['any other failure', (at: string) => new Error(at), ContentStoreError],
-    ])('%s keeps its class and loses its path', async (_what, make, type) => {
+      ['any other failure, as UNREADABLE,', (at: string) => new Error(at), ContentStoreError],
+    ])('%s reaches the caller without its path', async (_what, make, type) => {
       const refused = async () => {
         throw make(tmp)
       }

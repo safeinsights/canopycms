@@ -364,7 +364,7 @@ const purgeBranchDirHandler = async (
 
   try {
     const purge = async (): Promise<PurgeBranchDirResponse> => {
-      // [M3] Re-verify classification inside the double hold: a concurrent
+      // [M3] Re-verify classification under the locks: a concurrent
       // repair-metadata save() could have resurrected branch.json between
       // our pre-lock check and now.
       let recheckMeta: Awaited<ReturnType<typeof BranchMetadataFileManager.loadOnly>> = null

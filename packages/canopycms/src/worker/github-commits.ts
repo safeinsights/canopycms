@@ -34,12 +34,7 @@ import {
   publishPlainToLocalRemote,
   type BuiltMerge,
 } from './branch-merge'
-import {
-  RETIRED_SCHEMA_CACHE_PATH,
-  listPaths,
-  readIncomingCanopyState,
-  writtenCanopyStateReason,
-} from './canopy-state'
+import { listPaths, readIncomingCanopyState, writtenCanopyStateReason } from './canopy-state'
 import { enqueueGitHubPush, readPublishedSha, recordSeenOnGitHub } from './history-rewrite'
 import { workerLog, workerLogWarn } from './log'
 import { decidePublish } from './publish-decision'
@@ -425,9 +420,7 @@ async function refuseIncoming(
   to: string,
 ): Promise<GitHubCommitsOutcome | null> {
   await assertNoIncomingSubmodules(git, branchPath, from, to)
-  const { written, deleted: untracked } = await readIncomingCanopyState(git, from, to)
-  // Nothing reads the retired cache, so its deletion, which an adopter's fix makes, is harmless.
-  const deleted = untracked.filter((file) => file !== RETIRED_SCHEMA_CACHE_PATH)
+  const { written, deleted } = await readIncomingCanopyState(git, from, to)
   if (written.length > 0) return { kind: 'blocked', reason: writtenCanopyStateReason(written) }
   if (deleted.length > 0) {
     return {

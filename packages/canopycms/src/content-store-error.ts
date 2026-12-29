@@ -5,7 +5,7 @@ export type ContentStoreErrorCode =
   | 'NO_SCHEMA_ITEM'
   | 'FORBIDDEN'
   | 'VALIDATION'
-  /** The content is there and could not be read or parsed; see `withSafeReadErrors`. */
+  /** The read failed for a reason only the server log gives; see `withSafeReadErrors`. */
   | 'UNREADABLE'
 
 export class ContentStoreError extends Error {

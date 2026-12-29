@@ -891,8 +891,8 @@ export class ContentStore {
         collectionRoot = path.resolve(this.root, schemaItem.logicalPath)
       }
 
-      // Security: a link among the collection's directories leads outside this branch's content.
-      // The one place entry paths are resolved, so this covers every read and write.
+      // Security: no link among the collection's directories. Every read or write addressed by
+      // collection and slug resolves here; listings and the submit-time field fill check themselves.
       if (!(await isUnlinkedWithin(this.root, collectionRoot))) {
         throw new ContentStoreError(`Collection not found: ${schemaItem.logicalPath}`, 'NOT_FOUND')
       }

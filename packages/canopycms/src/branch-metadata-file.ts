@@ -7,6 +7,7 @@
  * writes it and then invalidates the registry cache).
  */
 
+import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { z } from 'zod'
@@ -23,7 +24,7 @@ import type {
   SyncStatus,
 } from './types'
 import { isUnlinkedWithin, openRegularFile } from './utils/contained-file'
-import { getErrorMessage } from './utils/error'
+import { getErrorMessage, isNotFoundError } from './utils/error'
 import { BranchMetadataCorruptError } from './branch-metadata-error'
 
 export { BranchMetadataCorruptError }
@@ -201,9 +202,8 @@ function describeSchemaIssues(issues: z.ZodIssue[]): string {
 
 /**
  * Refuses a branch whose `.canopy-meta` or `branch.json` is a symbolic link, as a committed one
- * can be: it would read, and write, another place's state as this branch's. Every use of a branch
- * reads its metadata first, so this stands before the comments, locks and markers kept beside it.
- * A writer that creates the directory calls it too.
+ * can be. Comments and conflict records rely on this check; the content-write lock and generation
+ * bumps make their own. A writer that creates the directory calls it too.
  *
  * @throws BranchMetadataCorruptError
  */
@@ -227,7 +227,15 @@ export async function readBranchMetadataFile(
   const resolvedRoot = path.resolve(branchRoot)
   await assertUnlinkedMetadata(resolvedRoot)
   const file = await openRegularFile(branchMetadataFilePath(resolvedRoot))
-  return file ? parseBranchMetadataFile(resolvedRoot, file.bytes.toString('utf8')) : null
+  if (file) return parseBranchMetadataFile(resolvedRoot, file.bytes.toString('utf8'))
+  const metaDir = await fs.lstat(path.join(resolvedRoot, BRANCH_META_DIR)).catch((err: unknown) => {
+    if (isNotFoundError(err)) return null
+    throw err
+  })
+  if (metaDir && !metaDir.isDirectory()) {
+    throw new BranchMetadataCorruptError(resolvedRoot, `${BRANCH_META_DIR} is not a directory`)
+  }
+  return null
 }
 
 /**

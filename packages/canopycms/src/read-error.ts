@@ -1,7 +1,7 @@
 /**
  * What a failed content read tells its caller. At request time a page may show the error it gets,
  * and the filesystem, git and parser errors under a read carry server paths or quote the file. So
- * only errors this package words for a caller pass through; any other becomes one stable message,
+ * only errors this package words for a caller, and what the page's own callbacks throw, pass through; any other becomes one stable message,
  * and the server log keeps the cause. A build reads the developer's own checkout and gets the
  * error itself.
  */
@@ -69,7 +69,7 @@ export async function withSafeReadErrors<T>(
       `CanopyCMS: could not read ${JSON.stringify(what)}:`,
       redactCredentials(getErrorMessage(err)),
     )
-    // Callers answer these two by class, so the class stays and only the text changes.
+    // The class stays, as `workerNotReadyResponse` answers the first by it; only the text changes.
     if (err instanceof RemoteNotReadyError) {
       throw new RemoteNotReadyError('the remote repository', err.workerStartupFailure)
     }

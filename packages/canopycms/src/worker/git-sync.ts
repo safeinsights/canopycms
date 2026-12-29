@@ -1132,8 +1132,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
       // the merge would otherwise refuse to overwrite a modified copy, or
       // delete a clean one from disk. Safe here and not in the rebase loop,
       // because this clone has no commits of its own to replay. State still
-      // tracked upstream is left for the merge, which refuses where upstream
-      // changed a locally modified copy.
+      // tracked upstream is unchanged there, or was refused above.
       const { droppedUpstream } = await splitByUpstreamTracking(baseGit, trackedState, fetchedTip)
       if (droppedUpstream.length > 0) {
         await untrackInIndex(baseGit, droppedUpstream)

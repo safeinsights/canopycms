@@ -101,7 +101,7 @@ interface ListingSource {
 /**
  * The existing branch `param` names (`resolveBranchParam`), or null. A name that cannot name one
  * is null too (`namesNoWorkspace`): it arrives from the request, so it reads as not-found rather
- * than failing the page.
+ * than failing the page. So is a branch that fails to load; the server log has the cause.
  */
 async function loadExistingBranch(
   param: string,
@@ -258,7 +258,8 @@ export interface CanopyBuildContext {
    * is not a plain filename with an extension, and for a symlink. A file over
    * 5 MB, any failed read, and a `name` spelled like an entry's filename
    * (`demographics.json` is: a 12-letter word can be an id) throw, with no path
-   * or content. The caller parses: a `JSON.parse` error quotes the content.
+   * or content; in a build, the entry's own error is the original. The caller
+   * parses: a `JSON.parse` error quotes the content.
    */
   readSibling: (
     urlPath: string,

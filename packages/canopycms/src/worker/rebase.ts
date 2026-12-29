@@ -1826,7 +1826,7 @@ async function rebaseOneBranch(
       const preRebaseHead = head
       const publishedSha = published
       await assertNoIncomingSubmodules(branchGit, branchPath, preRebaseHead, fetchedBaseTip)
-      // None of the branch's own commits touch this state (`cannotReplay`), so what differs is base's.
+      // A branch whose own commits touch this state merges instead (`cannotReplay`) where it can.
       const refused = await refuseIncomingCanopyState(branchGit, preRebaseHead, fetchedBaseTip)
       if (refused) return recordBlocked(ctx, branchDir, branchPath, branchRef, refused)
 

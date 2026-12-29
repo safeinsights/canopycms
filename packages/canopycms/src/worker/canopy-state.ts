@@ -22,7 +22,7 @@ export const TRACKED_CANOPY_STATE_FIX =
 export const MAX_REPORTED_PATHS = 10
 
 /** The schema cache's location in a clone before it moved under `.git/` (branch-schema-cache.ts). */
-export const RETIRED_SCHEMA_CACHE_PATH = `${CANOPY_META_DIR}/${SCHEMA_CACHE_FILE}`
+const RETIRED_SCHEMA_CACHE_PATH = `${CANOPY_META_DIR}/${SCHEMA_CACHE_FILE}`
 
 /** As much of one path as a message lists. */
 const MAX_LISTED_PATH_LENGTH = 200
@@ -98,7 +98,8 @@ interface IncomingCanopyState {
 /**
  * What moving the clone `git` runs in from `from` to `to` would do to `.canopy-meta`.
  * `.git/info/exclude` hides that state, and git overwrites an ignored file without asking, so every
- * way of taking commits into a clone checks this first, under the locks it holds for the move.
+ * way of taking commits into a clone checks this first, under the locks it holds for the move. The
+ * retired schema cache is left out: nothing reads it.
  */
 export async function readIncomingCanopyState(
   git: SimpleGit,
@@ -119,7 +120,7 @@ export async function readIncomingCanopyState(
   )
   const incoming: IncomingCanopyState = { written: [], deleted: [] }
   for (const [status, file] of fields) {
-    if (!isCanopyInternalPath(file)) continue
+    if (!isCanopyInternalPath(file) || file === RETIRED_SCHEMA_CACHE_PATH) continue
     if (status === 'D') incoming.deleted.push(file)
     else incoming.written.push(file)
   }
@@ -137,7 +138,6 @@ export function writtenCanopyStateReason(written: readonly string[]): string {
 /**
  * The refusal for a rebase or a base fast-forward, or null when it may go ahead. Deletions pass:
  * the base refresh untracks those paths first, and a rebase refuses to start over a changed one.
- * So does the retired schema cache, which nothing reads.
  */
 export async function refuseIncomingCanopyState(
   git: SimpleGit,
@@ -145,8 +145,7 @@ export async function refuseIncomingCanopyState(
   to: string,
 ): Promise<string | null> {
   const { written } = await readIncomingCanopyState(git, from, to)
-  const refused = written.filter((file) => file !== RETIRED_SCHEMA_CACHE_PATH)
-  return refused.length > 0 ? writtenCanopyStateReason(refused) : null
+  return written.length > 0 ? writtenCanopyStateReason(written) : null
 }
 
 /**
