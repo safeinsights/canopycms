@@ -3517,13 +3517,13 @@ describe('useDraftManager across users', () => {
       }),
     )
     const saveEntry = vi.fn()
-    let version: number | undefined
+    const version: { current?: number } = {}
     const { result, rerender } = renderFor(undefined, {
       initialValues: { [entry.contentId]: { title: 'Opened' } },
-      getEntryVersion: () => version,
+      getEntryVersion: () => version.current,
       saveEntry,
     })
-    version = 2
+    version.current = 2
     act(() => result.current.setDrafts((prev) => ({ ...prev, other0000001: { title: 'Typed' } })))
     rerender({ userId: 'alice' })
     expect(result.current.drafts[entry.contentId]).toEqual({ title: 'Last week' })

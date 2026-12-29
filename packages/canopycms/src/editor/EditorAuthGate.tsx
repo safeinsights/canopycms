@@ -9,8 +9,8 @@
  * - The editor mounts only once `whoami` succeeds, so it always belongs to a known identity. A
  *   401 first shows the provider's `SignInComponent` full-screen; any other failure shows the
  *   error with Retry. The editor's first requests therefore wait one `whoami` round trip.
- * - After mount, a 401 from any of the editor's requests overlays the sign-in UI on the still-mounted editor, so
- *   unsaved edits survive re-authentication. The request that 401'd is not retried.
+ * - After mount, a 401 from any of the editor's requests overlays the sign-in UI on the
+ *   still-mounted editor, so unsaved edits survive re-authentication. The request that 401'd is not retried.
  * - Re-authenticating as the same user keeps the editor and revalidates its SWR cache; as a
  *   different user the editor and its cache remount, because the SWRProvider is keyed by user id.
  * - The session belongs to the browser, so another tab can sign a different user in without this
@@ -177,6 +177,7 @@ export function EditorAuthGate({
 
   // Only the latest check's answer counts: an older one can name the user before a later sign-in.
   const latestCheck = useRef(0)
+  const dropPendingChecks = useCallback(() => void latestCheck.current++, [])
 
   const check = useCallback(
     async (afterSignIn: boolean) => {
@@ -251,12 +252,12 @@ export function EditorAuthGate({
     window.addEventListener('pageshow', onPageShow)
     document.addEventListener('visibilitychange', onReturn)
     return () => {
-      latestCheck.current++
+      dropPendingChecks()
       window.removeEventListener('focus', onReturn)
       window.removeEventListener('pageshow', onPageShow)
       document.removeEventListener('visibilitychange', onReturn)
     }
-  }, [signedIn, recheckIdentity])
+  }, [signedIn, recheckIdentity, dropPendingChecks])
 
   // A burst of refusals shares one check.
   const refusalCheck = useRef<Promise<void> | null>(null)
