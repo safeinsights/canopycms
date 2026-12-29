@@ -484,6 +484,20 @@ describe('useDraftManager - Save all', () => {
     },
   )
 
+  it("says a save refused as another user's needs a reload, not another try", async () => {
+    draftAll()
+    server.failures.set(idOf(b), async () => {
+      throw new SaveApiError(412, 'Refused', undefined, 'EDITOR_USER_MISMATCH')
+    })
+    const { result } = setup()
+    await waitFor(() => expect(result.current.modifiedCount).toBe(3))
+    const outcome = await run(result)
+    expect(outcome?.failed).toEqual([
+      expect.objectContaining({ kind: 'error', reason: SAVE_ALL_REASONS.otherUser }),
+    ])
+    expect(result.current.drafts[idOf(b)]).toEqual({ title: 'B2' })
+  })
+
   it('keeps the entries that saved when others fail, and names each failure and its reason', async () => {
     draftAll()
     server.failures.set(idOf(b), async () => {

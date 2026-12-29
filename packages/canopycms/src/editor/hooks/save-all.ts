@@ -61,6 +61,8 @@ export const SAVE_ALL_REASONS = {
     'It was deleted since your edits started, so it wasn\'t saved. Choose "Save as new entry" to keep your changes.',
   goneUnchecked:
     'It was deleted or renamed since your edits started, so it wasn\'t saved, and the editor couldn\'t check which. Choose "Refresh branch" in the branch menu: if it was renamed, your changes moved with it.',
+  otherUser:
+    'This browser is now signed in as a different user. Your unsaved changes are kept on this device. Reload the page to continue.',
   failed: 'Save failed. Try again.',
 } as const
 
@@ -116,5 +118,9 @@ export function classifySaveAllError(
         accessRefusalMessage(err.code) ?? (bare ? SAVE_ALL_REASONS.forbidden : err.serverMessage),
     }
   }
-  return { kind: 'error', reason: SAVE_ALL_REASONS.failed }
+  return {
+    kind: 'error',
+    reason:
+      err.code === 'EDITOR_USER_MISMATCH' ? SAVE_ALL_REASONS.otherUser : SAVE_ALL_REASONS.failed,
+  }
 }

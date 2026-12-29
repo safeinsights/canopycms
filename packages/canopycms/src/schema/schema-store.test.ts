@@ -1320,6 +1320,12 @@ describe('SchemaOps', () => {
       expect(never).not.toHaveBeenCalled()
       expect(await store.readRootCollectionMeta()).toBeNull()
       expect(invalidate).not.toHaveBeenCalled()
+      const unordered = JSON.stringify({
+        entries: [{ name: 'home', format: 'json', schema: 'pageSchema' }],
+      })
+      await fs.writeFile(path.join(contentRoot, '.collection.json'), unordered)
+      await store.changeOrder(root, never)
+      expect(never).not.toHaveBeenCalled()
     })
   })
 

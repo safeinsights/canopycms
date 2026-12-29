@@ -17,6 +17,7 @@ import { isUnanswered } from '../unanswered'
 import { accessRefusalMessage } from '../copy'
 import { withItemKeys } from '../../item-keys'
 import { RetryToastMessage } from '../components/RetryToastMessage'
+import { NoteNotSavedMessage } from '../components/ReviewDialogs'
 import { clearSaveAllResult, settleSaveAllEntry } from '../components/SaveAllResult'
 import {
   classifySaveAllError,
@@ -1157,18 +1158,29 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         const isOtherUser = err instanceof SaveApiError && err.code === EDITOR_USER_MISMATCH_CODE
         const explained = isValidation || isForbidden || isUnavailable || isOtherUser
         const lostBranch = isBranchLockout(err)
+        const refusal = err instanceof SaveApiError ? err : undefined
         notifications.show({
           ...(lostBranch ? { id: branchLockoutToastId(branch) } : {}),
+          ...(refusal?.unshownText ? { id: `canopy-save-unshown-text-${currentId}` } : {}),
           ...(isValidation ? { title: 'Save rejected' } : {}),
           ...(isForbidden ? { title: 'Save not allowed' } : {}),
           ...(isUnavailable ? { title: 'Not saved yet' } : {}),
-          message: explained
-            ? (accessRefusalMessage(err instanceof SaveApiError ? err.code : undefined) ??
-              err.message)
-            : 'Save failed',
+          message: refusal?.unshownText
+            ? createElement(NoteNotSavedMessage, {
+                message: refusal.message,
+                note: refusal.unshownText,
+                hint: '',
+                noun: 'text',
+              })
+            : explained
+              ? (accessRefusalMessage(refusal?.code) ?? err.message)
+              : 'Save failed',
           color: isUnavailable ? 'yellow' : 'red',
           // No longer being able to open the branch needs the user to choose another.
-          autoClose: lostBranch ? false : getNotificationDuration(explained ? 8000 : 6000),
+          autoClose:
+            lostBranch || refusal?.unshownText
+              ? false
+              : getNotificationDuration(explained ? 8000 : 6000),
           withCloseButton: true,
         })
         if (lostBranch) latestOptionsRef.current.onBranchAccessLost?.()

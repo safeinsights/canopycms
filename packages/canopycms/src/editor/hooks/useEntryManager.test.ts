@@ -443,7 +443,8 @@ describe('useEntryManager', () => {
     })
 
     await loadForSave(result)
-    const saved = await result.current.saveEntry(mockEntry, mockValue)
+    const titled: EditorEntry = { ...mockEntry, schema: [{ name: 'title', type: 'string' }] }
+    const saved = await result.current.saveEntry(titled, mockValue)
 
     expect(saved).toEqual({ title: 'Updated Title', body: 'Updated Content' })
     expect(mockClient.content.write).toHaveBeenCalledWith(
@@ -2134,6 +2135,27 @@ describe('useEntryManager', () => {
         expect(mockClient.content.write).toHaveBeenCalledTimes(1)
         expect(mockClient.entries.list.mock.calls.length).toBe(listCalls)
         expect(result.current.selectedPath).toBe('entry1')
+      })
+
+      it('finds a body the draft holds under another name, and keeps keys it cannot judge', async () => {
+        const { result } = await mountWithOpenedEntry()
+        const typed: EditorEntry = {
+          ...gone,
+          format: 'mdx',
+          schema: [{ name: 'content', type: 'markdown', isBody: true }],
+        }
+        const sent = async (value: Record<string, unknown>) => {
+          mockClient.content.write.mockResolvedValueOnce({ ok: false, status: 500 })
+          await expect(result.current.recreateEntry(typed, value)).rejects.toBeInstanceOf(
+            SaveApiError,
+          )
+          return mockClient.content.write.mock.lastCall![1]
+        }
+        expect(await sent({ body: 'Words' })).toMatchObject({ data: {}, body: 'Words' })
+        expect(await sent({ content: 'Words', note: 'Kept' })).toMatchObject({
+          data: { note: 'Kept' },
+          body: 'Words',
+        })
       })
 
       it("throws UnansweredError for a gateway's 5xx page", async () => {

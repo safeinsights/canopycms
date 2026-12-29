@@ -16,4 +16,6 @@ preview got the body as `body`, and a save dropped what was typed there without 
 content write whose `data` holds the body field with another value than `body` is now refused with
 a 422 instead of dropping it, unless it is the file's own key sent back unchanged.
 
-**To adopt.** Nothing.
+**To adopt.** Nothing. When you rename a body field, ask editors to save first: unsaved text typed
+under the old name can't be shown in the form. A save that could lose it is refused, and hands the
+text back to copy.

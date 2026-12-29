@@ -60,6 +60,8 @@ export class SaveApiError extends Error {
     public readonly serverMessage?: string,
     public readonly fieldErrors?: EntryFieldError[],
     public readonly code?: ApiErrorCode,
+    /** Text of the refused value that no field shows, for the refusal to hand back. */
+    public readonly unshownText?: string,
   ) {
     super(serverMessage || `Save failed: ${status}`)
     this.name = 'SaveApiError'
@@ -68,6 +70,12 @@ export class SaveApiError extends Error {
 
 /** @internal Exported for tests. */
 export const BODY_NOT_LOADED_MESSAGE = `These unsaved changes were made without this entry's body, so saving them would overwrite it. Copy what you want to keep, then choose "${EDITOR_ACTIONS.refreshFromServer}" in the entry's menu, on its name (your unsaved edits will be lost).`
+
+/** @internal Exported for tests. */
+export const BODY_UNSHOWN_MESSAGE = `These unsaved changes hold text the form can't show, because its field was renamed or removed. Copy the text here, then choose "${EDITOR_ACTIONS.refreshFromServer}" in the entry's menu, on its name (your unsaved edits will be lost), and paste it back.`
+/** Beside the field, where the text isn't: the toast has it. @internal Exported for tests. */
+export const BODY_UNSHOWN_FIELD_MESSAGE =
+  'Unsaved text for this field can\'t be shown here. Choose "Save" to see and copy it.'
 
 interface StoredEntry {
   dataKeys: ReadonlySet<string>
@@ -87,8 +95,8 @@ const isStoredBody = (text: unknown, stored: string): boolean =>
  * What a save of `value` sends. A value made while the body field had another name, such as an old
  * draft, holds the body under a key neither the schema nor the file has. Without the body field,
  * that text is sent as the body if the key is `body` or the text is the stored body, and any other
- * value is refused. Beside a body field that differs from the stored body, a key holding the
- * stored body means the field was typed into while it showed none, and the save is refused.
+ * value is refused. Beside a body field edited since the read, any text under such a key can be
+ * a body the form doesn't show, so the save is refused.
  */
 const writePayloadOf = (entry: EditorEntry, value: FormValue, stored: StoredEntry | undefined) => {
   if (!entry.format || isDataOnlyFormat(entry.format)) return buildWritePayload(entry, value)
@@ -99,28 +107,39 @@ const writePayloadOf = (entry: EditorEntry, value: FormValue, stored: StoredEntr
     ...flattenGroupFields(entry.schema).map((field) => field.name),
     ...(stored?.dataKeys ?? []),
   ])
-  const strays = Object.keys(value).filter((key) => !known.has(key))
-  const misnamed =
-    storedBody.trim() === ''
-      ? undefined
-      : strays.find((key) => isStoredBody(value[key], storedBody))
-  const from = misnamed ?? strays.find((key) => key === 'body')
+  const strays = Object.entries(value).flatMap(([key, text]) =>
+    typeof text === 'string' && !known.has(key) ? [{ key, text }] : [],
+  )
+  const texts = strays.filter(({ text }) => text.trim() !== '')
 
-  if (!(bodyField in value)) {
-    if (from !== undefined) {
-      const { [from]: body, ...rest } = value
-      return buildWritePayload(entry, { ...rest, [bodyField]: body })
+  if (bodyField in value) {
+    // Unread, as when a deleted entry is created again, the file's own keys can't be told apart.
+    if (!stored || texts.length === 0 || isStoredBody(value[bodyField], storedBody)) {
+      const { body, ...rest } = value
+      const blankStray = strays.some(({ key }) => key === 'body') && isStoredBody(body, '')
+      return buildWritePayload(entry, blankStray ? rest : value)
     }
-  } else if (misnamed === undefined) {
-    if (from === undefined || !isStoredBody(value[from], '')) return buildWritePayload(entry, value)
-    const { [from]: _blank, ...rest } = value
-    return buildWritePayload(entry, rest)
-  } else if (isStoredBody(value[bodyField], storedBody)) {
-    return buildWritePayload(entry, value)
+  } else {
+    const from =
+      texts.find(({ text }) => isStoredBody(text, storedBody)) ??
+      strays.find(({ key }) => key === 'body')
+    if (from) {
+      const { [from.key]: _, ...rest } = value
+      return buildWritePayload(entry, { ...rest, [bodyField]: from.text })
+    }
   }
-  throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, [
-    { fieldPath: bodyField, message: BODY_NOT_LOADED_MESSAGE },
-  ])
+  const unshown = texts.map(({ text }) => text).filter((text) => !isStoredBody(text, storedBody))
+  const fieldError = (message: string) => [{ fieldPath: bodyField, message }]
+  if (unshown.length === 0) {
+    throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, fieldError(BODY_NOT_LOADED_MESSAGE))
+  }
+  throw new SaveApiError(
+    422,
+    BODY_UNSHOWN_MESSAGE,
+    fieldError(BODY_UNSHOWN_FIELD_MESSAGE),
+    undefined,
+    unshown.join('\n\n'),
+  )
 }
 
 /**

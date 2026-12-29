@@ -560,7 +560,7 @@ describe('POST /:branch/restore-entry/...entryPath', () => {
       ok: false,
       status: 409,
       error:
-        'This entry is already on the branch, so there is nothing to restore. Refresh to see where it is.',
+        'This entry is already on the branch, so there is nothing to restore. Refresh the page to see where it is.',
     })
   })
 
@@ -591,7 +591,7 @@ describe('POST /:branch/restore-entry/...entryPath', () => {
       ok: false,
       status: 409,
       error:
-        'This entry is already on the branch, so there is nothing to restore. Refresh to see where it is.',
+        'This entry is already on the branch, so there is nothing to restore. Refresh the page to see where it is.',
     })
     expect(await read(moved)).toBe(seedText.hello)
     await expect(fs.access(path.join(branchRoot, files.hello))).rejects.toThrow()
@@ -898,8 +898,40 @@ describe('POST /:branch/restore-entry/...entryPath', () => {
       onTestFinished(() => busy.mockRestore())
       expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({
         status: 409,
-        error: expect.stringMatching(/already on the branch.*listed last/) as string,
+        error: expect.stringMatching(
+          /already on the branch, but its place.*listed last\. Refresh the page to see it\.$/,
+        ) as string,
       })
+    })
+
+    it('says nothing of an order change that ran but lost its lock', async () => {
+      const ctx = await deletedFrom([ID.hello, ID.old])
+      const lost = vi
+        .spyOn(SchemaOps.prototype, 'changeOrder')
+        .mockRejectedValue(new SchemaStoreBusyError('lost the lock', 'unknown'))
+      onTestFinished(() => lost.mockRestore())
+      const res = await restore(ctx, 'content/blog/old-news', ID.old)
+      expect(res).toMatchObject({ ok: true })
+      expect(res.data?.warning).toBeUndefined()
+    })
+
+    it.each([
+      ['held the entry', [ID.old, ID.hello], true],
+      ['never held it', [ID.hello], false],
+    ])('a delete warns of a failed order change only when the order %s', async (_, ids, warns) => {
+      const consoleSpy = mockConsole()
+      onTestFinished(() => consoleSpy.restore())
+      await setOrder(ids)
+      const busy = vi
+        .spyOn(SchemaOps.prototype, 'changeOrder')
+        .mockRejectedValue(new SchemaStoreBusyError())
+      onTestFinished(() => busy.mockRestore())
+      const res = await remove(
+        createCtx({ currentSchema: withOrder(ids) }),
+        'content/blog/old-news',
+      )
+      expect(res).toMatchObject({ ok: true })
+      expect(res.data?.warning !== undefined).toBe(warns)
     })
 
     it('a restore leaves the order alone when the base did not order the entry', async () => {
