@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { atomicWriteFile } from './utils/atomic-write'
+import { assertUnlinkedStateDir } from './utils/contained-file'
 import { getErrorMessage, isNodeError } from './utils/error'
 import { createDebugLogger } from './utils/debug'
 import { canopyLogWarn } from './utils/logger'
@@ -69,7 +70,9 @@ export async function bumpResourceGeneration(
 ): Promise<string | null> {
   const token = randomUUID()
   try {
-    await atomicWriteFile(resourceGenerationPath(root, resource), token)
+    const marker = resourceGenerationPath(root, resource)
+    await assertUnlinkedStateDir(path.resolve(root), path.dirname(marker))
+    await atomicWriteFile(marker, token)
     return token
   } catch (err) {
     canopyLogWarn(

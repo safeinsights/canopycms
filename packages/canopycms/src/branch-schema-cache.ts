@@ -24,6 +24,8 @@ import {
   type GenerationReadResult,
 } from './resource-generation'
 import { timeRequestPhase } from './utils/request-timing'
+import { ContentStoreError } from './content-store-error'
+import { isUnlinkedWithin } from './utils/contained-file'
 import { CANOPY_META_DIR } from './utils/git'
 import { canopyLogWarn } from './utils/logger'
 
@@ -272,6 +274,10 @@ export class BranchSchemaCache {
     contentRootName: string,
   ): Promise<ResolvedBranchSchema> {
     const contentRoot = path.join(branchRoot, contentRootName)
+    // A content root that is a link leads outside the branch, so the branch has no content.
+    if (!(await isUnlinkedWithin(branchRoot, contentRoot))) {
+      throw new ContentStoreError(`Content not found: ${contentRootName}`, 'NOT_FOUND')
+    }
 
     const fromCheckout = this.readsCheckout(branchRoot)
 
@@ -397,7 +403,7 @@ export class BranchSchemaCache {
     // Validate schema has content
     if (!isValidSchema(result.schema)) {
       throw new Error(
-        `No schema found in ${contentRoot}. Create .collection.json files ` +
+        `No schema found in ${contentRootName}. Create .collection.json files ` +
           'with references to field schemas defined in your entry schema registry.',
       )
     }

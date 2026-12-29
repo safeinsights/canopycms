@@ -46,6 +46,7 @@ import { gitChildEnv } from '../git-manager'
 import { ContentIdIndex } from '../content-id-index'
 import { invalidateContentIndexesDurable } from '../content-index-generation'
 import { getDefaultBranchBase, sanitizeBranchName } from '../paths'
+import { isUnlinkedWithin } from '../utils/contained-file'
 import { withOccFileLock } from '../utils/occ-json-write'
 import { branchProvisioningLockName, tryAcquireProvisioningLock } from '../utils/provisioning-lock'
 import {
@@ -464,6 +465,16 @@ const repairBranchDirHandler = async (
     return precheck === 'healthy'
       ? { ok: false, status: 409, error: 'Metadata is healthy' }
       : { ok: false, status: 409, error: 'No metadata file -- use purge for orphans' }
+  }
+
+  // Archiving and rewriting the file would happen wherever the link leads.
+  if (!(await isUnlinkedWithin(dirPath, branchJsonPath))) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This branch's metadata is a symbolic link, which repair can't fix. Remove the link from the branch on GitHub.",
+    }
   }
 
   const checkedOut = await checkedOutBranch(dirPath, params.dirName)

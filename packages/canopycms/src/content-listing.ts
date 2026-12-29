@@ -18,6 +18,7 @@ import { resolveCollectionPath, toLogicalCollectionPath } from './content-id-ind
 import { entryLogicalPath, validateAndNormalizePath } from './paths'
 import { resolveLogicalPath } from './paths/resolve'
 import { isNotFoundError, getErrorMessage } from './utils/error'
+import { isUnlinkedWithin, openRegularFile } from './utils/contained-file'
 import { createDebugLogger } from './utils/debug'
 import type { LogicalPath, PhysicalPath, Slug, ContentId } from './paths/types'
 import {
@@ -104,7 +105,8 @@ const readEntryData = async (
   bodyFieldName = 'body',
 ): Promise<Record<string, unknown>> => {
   try {
-    return parseEntryData(await fs.readFile(filePath, 'utf8'), format, bodyFieldName)
+    const file = await openRegularFile(filePath)
+    return file ? parseEntryData(file.bytes.toString('utf8'), format, bodyFieldName) : {}
   } catch (err: unknown) {
     if (isNotFoundError(err)) return {}
     log.warn('readEntryData', `Failed to read entry data from ${filePath}: ${getErrorMessage(err)}`)
@@ -735,7 +737,7 @@ export const listCollectionEntries = async (
       const bodyField = entryType?.schema ? findBodyFieldName(entryType.schema) : 'body'
 
       const [stats, rawData] = await Promise.all([
-        fs.stat(absolutePath),
+        fs.lstat(absolutePath),
         readEntryData(absolutePath, format, bodyField),
       ])
       const data = entryAsRead(entryType?.schema ?? [], rawData)
@@ -756,5 +758,7 @@ export const listCollectionEntries = async (
     }),
   )
 
+  // After the reads, so a directory swapped for a link while they ran lists nothing from outside.
+  if (!(await isUnlinkedWithin(root, collectionRoot))) return []
   return entries.filter((e): e is CollectionListItem => e !== null)
 }

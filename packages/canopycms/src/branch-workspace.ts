@@ -4,7 +4,12 @@ import path from 'node:path'
 import type { CanopyConfig } from './config'
 import { BranchPathError, isSettingsBranchName, parseBranchRef, resolveBranchPath } from './paths'
 import { buildInitialBranchMetadata, loadBranchContext } from './branch-metadata'
-import { BRANCH_META_DIR, BRANCH_META_FILE, readBranchMetadataFile } from './branch-metadata-file'
+import {
+  assertUnlinkedMetadata,
+  BRANCH_META_DIR,
+  BRANCH_META_FILE,
+  readBranchMetadataFile,
+} from './branch-metadata-file'
 import { shortNameOf } from './branch-param'
 import { BranchRegistry } from './branch-registry'
 import {
@@ -303,6 +308,7 @@ export class BranchWorkspaceManager {
             gitExcludePattern: operatingStrategy(options.mode).getGitExcludePattern(),
             provisionLog,
           })
+          await assertUnlinkedMetadata(branchRoot)
           created = await provisionLog.step('metadata', () =>
             writeOccJsonFile(
               path.join(branchRoot, BRANCH_META_DIR, BRANCH_META_FILE),

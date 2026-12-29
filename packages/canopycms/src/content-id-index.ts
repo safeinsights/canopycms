@@ -201,6 +201,8 @@ export class ContentIdIndex {
         if (entry.name.startsWith('.') || entry.name === '_ids_') {
           continue
         }
+        // A link is neither an entry nor a collection, as in a listing.
+        if (!entry.isDirectory() && !entry.isFile()) continue
 
         const fullRelativePath = path.join(relativePath, entry.name)
         const id = extractIdFromFilename(entry.name)

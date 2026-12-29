@@ -18,12 +18,12 @@ import path from 'node:path'
 
 import { z } from 'zod'
 
+import { openRegularFile } from './utils/contained-file'
 import type { DataPathSegment } from './editor/entry-diff'
 import type { FieldConflictKind, KeyRemap, SidePaths } from './merge/entry-merge'
 import type { ContentId } from './paths/types'
 import type { ConflictStatus } from './types'
 import { withLock } from './utils/async-mutex'
-import { isNotFoundError } from './utils/error'
 import { withOccFileLock, withOccRetry, writeOccJsonFile } from './utils/occ-json-write'
 import { isPlainRecord } from './validation/field-traversal'
 
@@ -586,13 +586,9 @@ export class MergeConflictStore {
 
   /** The record, or null when the clone has none. Throws on a file that does not parse as one. */
   async read(): Promise<MergeConflictsFile | null> {
-    let text: string
-    try {
-      text = await fs.readFile(this.filePath, 'utf-8')
-    } catch (err) {
-      if (isNotFoundError(err)) return null
-      throw err
-    }
+    const file = await openRegularFile(this.filePath)
+    if (!file) return null
+    const text = file.bytes.toString('utf8')
     let json: unknown
     try {
       json = JSON.parse(text)

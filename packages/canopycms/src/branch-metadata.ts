@@ -14,6 +14,7 @@ import {
   BRANCH_META_DIR,
   BRANCH_META_FILE,
   BranchMetadataCorruptError,
+  assertUnlinkedMetadata,
   readBranchMetadataFile,
   type BranchMetadataFile,
 } from './branch-metadata-file'
@@ -180,6 +181,8 @@ export class BranchMetadataFileManager {
       }
       throw err
     }
+    // Before the lock below, which creates files in the metadata directory.
+    await assertUnlinkedMetadata(this.branchRoot)
 
     let saved: BranchMetadataFile | null
     try {

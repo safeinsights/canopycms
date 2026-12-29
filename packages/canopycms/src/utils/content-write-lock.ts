@@ -33,6 +33,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import path from 'node:path'
 
+import { assertUnlinkedStateDir } from './contained-file'
 import { getErrorMessage, isNodeError } from './error'
 import { canopyLogWarn } from './logger'
 import { tryAcquireProvisioningLock, type OnLockCompromised } from './provisioning-lock'
@@ -104,10 +105,11 @@ const CONTENT_WRITE_LOCK_STALE_MS = 30_000
  * skips the branch and retries next cycle. Throws with `code === 'ELOCKED'` on a live holder.
  */
 
-export function tryAcquireContentWriteLock(
+export async function tryAcquireContentWriteLock(
   branchRoot: string,
   onCompromised?: OnLockCompromised,
 ): Promise<() => Promise<void>> {
+  await assertUnlinkedStateDir(path.resolve(branchRoot), lockTargetDir(branchRoot))
   return tryAcquireProvisioningLock(
     lockTargetDir(branchRoot),
     CONTENT_WRITE_LOCK_NAME,

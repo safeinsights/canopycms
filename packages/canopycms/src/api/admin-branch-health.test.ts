@@ -502,10 +502,9 @@ describe('admin branch-health api', () => {
         await createCorruptBranchWithGit('unreadable-file')
         const file = path.join(branchesRoot, 'unreadable-file', '.canopy-meta', 'branch.json')
         const realReadFile = fs.readFile
-        let reads = 0
         const readFile = vi.spyOn(fs, 'readFile').mockImplementation(async (...args) => {
-          // The prechecks read it twice; the third read is the text repair salvages.
-          if (args[0] === file && ++reads === 3) {
+          // The text repair salvages; the prechecks open the file instead.
+          if (args[0] === file) {
             throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
           }
           return realReadFile(...(args as Parameters<typeof realReadFile>))

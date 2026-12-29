@@ -598,7 +598,7 @@ async function _createCanopyServicesInternal(
         const entryPath = entryLogicalPathOfFile(relativePath, contentRoot)
         if (!entryPath) return
         // A deleted entry's link would open the editor on some other entry.
-        const stat = await fs.stat(path.join(context.branchRoot, relativePath)).catch(() => null)
+        const stat = await fs.lstat(path.join(context.branchRoot, relativePath)).catch(() => null)
         if (stat?.isFile()) entryPaths.set(relativePath, entryPath)
       }),
     )
