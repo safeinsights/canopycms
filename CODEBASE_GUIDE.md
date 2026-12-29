@@ -852,7 +852,8 @@ parse-versus-create-versus-cast conventions.
 - `mdx-element-rules.ts` — `elementProblems`, what no element may carry, authored or plugin-made
 - `mdx-node-policy.ts` — `nodeIssues`, MDX syntax and allowlist checks save and `mdx/` share
 - `mdx-values.ts` — `programLiteral` and URL schemes, read without running code
-- `mdx-limits.ts` — size and depth limits save and `mdx/` share
+- `mdx-limits.ts` — `assertReadable` before parsing, and size and depth limits after
+- `mdx-syntax.ts` — `boundedMdxjs`, the MDX syntax save and `mdx/` parse with
 - `deletion-checker.ts` — `findReferencingEntries`, the entries a delete would orphan
 - `block-structural-keys.ts` — which keys of a block item are structure rather than content
 
@@ -902,11 +903,12 @@ in `server.ts` and `client.ts`. See
 - `error.ts` — `getErrorMessage`, `isNodeError`, `isNotFoundError`, `isFileExistsError`, plus `sanitizeErrorMessage` and `redactCredentials`
 - `debug.ts` — `createDebugLogger`
 - `request-timing.ts` — per-request latency under `CANOPYCMS_DEBUG=true`: `runWithRequestTiming`, `timeRequestPhase`, one `[CanopyCMS:timing]` line
-- `logger.ts` — process-scoped logger shared by the worker and the Lambda
+- `logger.ts` — process-scoped logger for worker and Lambda
 - `format.ts` — content format helpers: `getFormatExtension`, `isDataOnlyFormat`
 - `atomic-write.ts` — atomic writes via temp file plus rename, for NFS and EFS
 - `content-serialize.ts` — `serializeYaml` / `serializeFrontmatter`, source-preserving writes; `serializeEntry` dispatches by format
 - `calendar-day.ts` — `date` values
+- `markdown-parse.ts` — `readMarkdownBody`, `parseMarkdownBody`, `UNREAD`: md/mdx body parser
 - `markdown-body-splice.ts` — `preserveMarkdownSource`, its body half
 - `markdown-restyle.ts` — `restyleMarkdown`: edited blocks to Prettier's markers, in place
 - `yaml-source-splice.ts` — `spliceSource`, its YAML half

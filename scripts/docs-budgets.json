@@ -86,9 +86,9 @@
       "words": 13544
     },
     "README.md": {
-      "historyMarkers": 0,
+      "historyMarkers": 1,
       "maxSectionWords": 5100,
-      "words": 18229
+      "words": 18297
     },
     "docs/concurrency.md": {
       "historyMarkers": 0,
@@ -177,8 +177,8 @@
     },
     "packages/canopycms/src/validation/AGENTS.md": {
       "historyMarkers": 0,
-      "maxSectionWords": 407,
-      "words": 443
+      "maxSectionWords": 422,
+      "words": 458
     },
     "packages/canopycms/src/worker/AGENTS.md": {
       "historyMarkers": 0,

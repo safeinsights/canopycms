@@ -18,7 +18,7 @@ describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
   })
 
   it('refuses a body nested too deeply to check, rather than throwing', () => {
-    const issues = mdx('>'.repeat(5000) + ' x')
+    const issues = mdx('<A>'.repeat(300) + '</A>'.repeat(300))
     expect(issues).toHaveLength(1)
     expect(issues[0]?.key).toBeUndefined()
   })
@@ -254,7 +254,7 @@ describe('elementProblems', () => {
 
   it('names an element with a long name in short in each message', () => {
     const attributes = Array.from({ length: 50 }, (_, i) => ` on${i}="x"`).join('')
-    const issues = mdx(`<A${'a'.repeat(5000)}${attributes} />`)
+    const issues = mdx(`<A${'a'.repeat(3000)}${attributes} />`)
     expect(issues).toHaveLength(50)
     expect(issues.every(({ message }) => message.length < 200)).toBe(true)
   })
@@ -779,7 +779,7 @@ describe('findUnsafeMarkdown with an mdxAllow allowlist', () => {
     })
 
     it('takes any length when the object form sets no maxLength', () => {
-      expect(messages(`<Callout title="${'x'.repeat(5000)}" />`, capped())).toEqual([])
+      expect(messages(`<Callout title="${'x'.repeat(3000)}" />`, capped())).toEqual([])
     })
 
     it('refuses a bare attribute and a brace value under the object form', () => {

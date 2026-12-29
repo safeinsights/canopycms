@@ -608,6 +608,8 @@ mdxAllow: {
 
 The editor's toolbar writes no tag a field refuses.
 
+A markdown or MDX body that would take the parser many seconds is refused too, at save and by `renderMdx`: over 100,000 characters (about 150,000 across an entry's markdown) or 5,000 lines or table cells, a long `{…}` value, or a long or heavily marked stretch with no blank line (one 16,000-character line). A stored one still saves unchanged.
+
 ##### Rendering MDX without running it
 
 **Never render a draft with MDX's `evaluate` or `run`**: a draft has not passed the save check, so they would run whatever an editor typed, as whoever opens the preview. `renderMdx` builds React elements from the syntax tree instead, with your components, your plugins and the same `mdxAllow`:

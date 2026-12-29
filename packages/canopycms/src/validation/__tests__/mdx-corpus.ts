@@ -318,7 +318,11 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
   ['a control elsewhere on the page', '<Card as="label" htmlFor="outer" />', /htmlFor/],
   ['a popover opened by interest', '<Card interestfor="x" />', /interestfor/],
   ['a no-break space in a void tag', '<br>&nbsp;</br>', /cannot hold content/],
-  ['a style too long to read', `<p style="color:${' '.repeat(5000)}">x</p>`, /too long/],
+  [
+    'a style too long to read',
+    `<p style="color:${`${'x'.repeat(2500)}\n`.repeat(2)}">x</p>`,
+    /too long/,
+  ],
   ['a base beside a host name', '<Card tag="base" at="x.test" />', /tag="base"/],
   [
     'a base beside a host name in an object',

@@ -25,6 +25,11 @@ export interface TraversalContext {
   path: string
 }
 
+/** `push(...items)` overflows the stack on a list of a hundred thousand or so, which data may hold. */
+export function appendAll<T>(into: T[], items: readonly T[]): void {
+  for (const item of items) into.push(item)
+}
+
 /**
  * Visitor function that receives each field and can return results.
  * Return an empty array to skip this field, or return items to collect.
@@ -152,7 +157,7 @@ function walkFields<T>(
   const results: T[] = []
 
   if (onContainer && fireContainer) {
-    results.push(...onContainer({ fields, data, path: pathPrefix, dataPath }))
+    appendAll(results, onContainer({ fields, data, path: pathPrefix, dataPath }))
   }
 
   for (const field of fields) {
@@ -162,8 +167,9 @@ function walkFields<T>(
     // Inline groups are transparent to the data — their children live at the parent
     // data level, not under field.name, so skip the null/undefined guard for them.
     if (field.type === 'group') {
-      results.push(
-        ...walkFields(
+      appendAll(
+        results,
+        walkFields(
           (field as InlineGroupFieldConfig).fields,
           data,
           visitor,
@@ -178,7 +184,7 @@ function walkFields<T>(
 
     if (value === undefined || value === null) continue
 
-    results.push(...visitor({ field, value, path: fieldPath }))
+    appendAll(results, visitor({ field, value, path: fieldPath }))
 
     if (field.type === 'object') {
       const objectField = field as ObjectFieldConfig
@@ -187,8 +193,9 @@ function walkFields<T>(
           // list: true — value is an array of objects
           value.forEach((item, index) => {
             if (typeof item === 'object' && item !== null) {
-              results.push(
-                ...walkFields(
+              appendAll(
+                results,
+                walkFields(
                   objectField.fields!,
                   item as Record<string, unknown>,
                   visitor,
@@ -201,8 +208,9 @@ function walkFields<T>(
             }
           })
         } else if (typeof value === 'object' && value !== null) {
-          results.push(
-            ...walkFields(
+          appendAll(
+            results,
+            walkFields(
               objectField.fields,
               value as Record<string, unknown>,
               visitor,
@@ -221,8 +229,9 @@ function walkFields<T>(
           if (typeof item === 'object' && item !== null) {
             const resolved = resolveBlockItem(blockField, item as Record<string, unknown>)
             if (resolved) {
-              results.push(
-                ...walkFields(
+              appendAll(
+                results,
+                walkFields(
                   resolved.fields,
                   resolved.data,
                   visitor,
