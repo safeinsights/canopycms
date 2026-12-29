@@ -1,7 +1,10 @@
 /**
- * `canopycms/mdx`: renders MDX without running it, for server and client components alike, so no
- * `'use client'` here. That is why it is not part of `canopycms/preview`, whose functions a server
- * component cannot call; and the MDX parser is large.
+ * `canopycms/mdx`: renders MDX without running it. What authors and plugins can produce as HTML is
+ * guaranteed; for a component, only what values reach its props. One that picks its element from a
+ * prop, or spreads props onto one, needs them listed in `mdxAllow` (`props`, or `propValues`). One
+ * that puts a prop into raw HTML, a script or code it evaluates is outside the guarantee either way.
+ *
+ * No `'use client'` here, so that a server component can call it.
  */
 
 export { renderMdx, renderMdxAsync, requireMdx } from './render-mdx'

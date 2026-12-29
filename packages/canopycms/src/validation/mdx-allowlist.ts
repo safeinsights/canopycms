@@ -14,6 +14,7 @@ import type {
   MarkdownFieldConfig,
   MdxAllowlist,
   MdxPropAllow,
+  MdxPropValues,
 } from '../config/types'
 
 /** HTML tags an MDX body may use: content elements whose attributes carry no code. */
@@ -115,59 +116,70 @@ export function isComponentName(name: string): boolean {
  */
 export const FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set([
   '__proto__',
+  'http-equiv',
+  'httpequiv',
   'dangerouslysetinnerhtml',
   'innerhtml',
   'outerhtml',
   'srcdoc',
+  // A button with one of these sends a form anywhere on the page where it says.
+  'formaction',
+  'formenctype',
+  'formmethod',
+  'formtarget',
+  // These open what is above the page, whatever contains the body.
+  'popovertarget',
+  'popovertargetaction',
+  'commandfor',
+  'interestfor',
 ])
 
-/** Tags that run code, load a document or change the page around them. */
+/** Tags that run code, load a document, take the page's input or change the page around them. */
 export const REFUSED_TAGS: ReadonlySet<string> = new Set([
+  'applet',
   'base',
   'body',
   'embed',
+  'fencedframe',
+  'form',
+  'frame',
+  'frameset',
   'head',
   'html',
+  'iframe',
   'link',
   'meta',
   'object',
+  'plaintext',
+  'portal',
   'script',
+  'style',
+])
+
+/** SVG animation elements, which change what other elements do. */
+export const ANIMATION_TAGS: ReadonlySet<string> = new Set([
+  'animate',
+  'animatecolor',
+  'animatemotion',
+  'animatetransform',
+  'discard',
+  'set',
 ])
 
 /** `script` for `svg:script`, which a browser runs as one inside an `<svg>`. */
 export const localTagName = (tag: string) => tag.slice(tag.lastIndexOf(':') + 1)
 
-const EVENTS =
-  'abort afterprint animationcancel animationend animationiteration animationstart auxclick ' +
-  'beforecopy beforecut beforeinput beforematch beforepaste beforeprint beforetoggle beforeunload ' +
-  'begin blur cancel canplay canplaythrough change click close command ' +
-  'contentvisibilityautostatechange contextlost contextmenu contextrestored copy cuechange cut ' +
-  'dblclick doubleclick drag dragend dragenter dragexit dragleave dragover dragstart drop durationchange ' +
-  'emptied end ended error focus focusin focusout formdata fullscreenchange fullscreenerror ' +
-  'gesturechange gestureend gesturestart gotpointercapture hashchange input invalid keydown ' +
-  'keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture ' +
-  'message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup ' +
-  'mousewheel offline online pagehide pagereveal pageshow pageswap paste pause play playing ' +
-  'pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover ' +
-  'pointerrawupdate pointerup popstate progress ratechange rejectionhandled repeat reset resize ' +
-  'scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked ' +
-  'seeking select selectionchange selectstart slotchange stalled storage submit suspend ' +
-  'timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend ' +
-  'transitionrun transitionstart unhandledrejection unload volumechange waiting ' +
-  'webkitanimationend webkitanimationiteration webkitanimationstart webkitfullscreenchange ' +
-  'webkitfullscreenerror webkittransitionend wheel'
+/** English words that begin like a handler. Anything else that does is taken for one. */
+const NOT_HANDLERS =
+  /^(?:on|once|online|ongoing|only|only[A-Z]\w*|onboarding|onset|onsite|onstage|onto|ontology|onward|onwards|one|one[A-Z]\w*)$/
 
-const EVENT_HANDLERS = new Set(EVENTS.split(' ').map((event) => `on${event}`))
-
-/** True for a handler attribute a browser or React knows, in any case: `onclick`, not `online`. */
-export function isEventHandlerAttribute(name: string): boolean {
-  const lower = name.toLowerCase()
-  return EVENT_HANDLERS.has(lower) || EVENT_HANDLERS.has(lower.replace(/capture$/, ''))
-}
-
-/** A component prop that is an event handler: a browser's, or one by React's convention (`onSave`). */
-export function isHandlerProp(name: string): boolean {
-  return /^on[A-Z]/.test(name) || isEventHandlerAttribute(name)
+/**
+ * True for a name a browser or React could take for an event handler, in any case. HTML ignores
+ * case, so `oneRror` is `onerror`: `one…` is a word only where no event's name could follow.
+ */
+export function isHandlerName(name: string): boolean {
+  if (!/^on/i.test(name)) return false
+  return !NOT_HANDLERS.test(name) || /^one[mnrvx]/i.test(name)
 }
 
 /**
@@ -176,7 +188,7 @@ export function isHandlerProp(name: string): boolean {
  * onto a tag unchecked.
  */
 export function isRefusedComponentProp(name: string): boolean {
-  return isHandlerProp(name) || name === 'is' || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
+  return isHandlerName(name) || name === 'is' || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
 }
 
 /**
@@ -184,6 +196,8 @@ export function isRefusedComponentProp(name: string): boolean {
  * props undefined: any prop.
  */
 export interface ResolvedMdxAllowlist {
+  /** Values listed for a component's prop without narrowing anything else. */
+  propValues: ReadonlyMap<string, ReadonlyMap<string, MdxPropValues>>
   components: ReadonlyMap<string, ReadonlyMap<string, MdxPropAllow> | undefined> | undefined
   htmlTags: ReadonlySet<string>
   expressions: boolean
@@ -207,16 +221,26 @@ export function allowlistIdentity(allow: ResolvedMdxAllowlist): string {
               : [...props].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
           ])
   const htmlTags = allow.htmlTags === SAFE_HTML_TAGS ? null : [...allow.htmlTags].sort()
-  return JSON.stringify([components, htmlTags, allow.expressions, allow.fragments])
+  const propValues = [...allow.propValues].map(([name, props]) => [name, [...props].sort()]).sort()
+  return JSON.stringify([components, htmlTags, allow.expressions, allow.fragments, propValues])
 }
 
-/** Each key the field sets replaces the site's; a key neither sets keeps the base policy. */
+/**
+ * Each key the field sets replaces the site's; a key neither sets keeps the base policy. `propValues`
+ * alone is merged, prop by prop: a list lost to another component's would leave a prop open.
+ */
 export function resolveMdxAllowlist(
   field: MdxAllowlist | undefined,
   site: MdxAllowlist | undefined,
 ): ResolvedMdxAllowlist {
   const components = field?.components ?? site?.components
   const htmlTags = field?.htmlTags ?? site?.htmlTags
+  const propValues = new Map<string, Map<string, MdxPropValues>>()
+  for (const source of [site?.propValues, field?.propValues]) {
+    for (const [name, props] of Object.entries(source ?? {})) {
+      propValues.set(name, new Map([...(propValues.get(name) ?? []), ...Object.entries(props)]))
+    }
+  }
   return {
     components:
       components === undefined
@@ -227,6 +251,7 @@ export function resolveMdxAllowlist(
               props === undefined ? undefined : new Map(Object.entries(props)),
             ]),
           ),
+    propValues,
     htmlTags: htmlTags === undefined ? SAFE_HTML_TAGS : new Set(htmlTags),
     expressions: field?.expressions ?? site?.expressions ?? true,
     fragments: field?.fragments ?? site?.fragments ?? true,

@@ -33,6 +33,7 @@ export type {
   MdxAllowlist,
   MdxComponentAllow,
   MdxPropAllow,
+  MdxPropValues,
   ImageFieldValue,
   ObjectFieldConfig,
   InlineGroupFieldConfig,

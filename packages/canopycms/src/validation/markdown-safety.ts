@@ -11,9 +11,8 @@
  * - components by plain name (`<Callout>`, the site's own code) and HTML tags from
  *   `SAFE_HTML_TAGS` only, since a tag is a real element whose attributes need no expression to
  *   run code (`<script>`, `<iframe srcdoc>`);
- * - on an HTML tag, attributes from `SAFE_HTML_ATTRIBUTES` and `aria-*` only; on a component, no
- *   event handler or other prop `isRefusedComponentProp` names; in any value, nothing a component
- *   that spreads or merges it could turn into code (`namedValueProblem`, `readLiteral`);
+ * - on an HTML tag, attributes from `SAFE_HTML_ATTRIBUTES` and `aria-*` only;
+ * - on a tag or component, nothing `mdx-element-rules.ts` refuses, such as an event handler;
  * - URLs, in links, images, definitions and URL attributes, that are relative, use a scheme in
  *   `SAFE_URL_SCHEMES`, or are raster `data:` images; no `javascript:` or `vbscript:` value in any
  *   prop. React 18 renders a `javascript:` href as given.
@@ -48,6 +47,7 @@ import {
   resolveMdxAllowlist,
 } from './mdx-allowlist'
 import type { MarkdownPolicy, ResolvedMdxAllowlist } from './mdx-allowlist'
+import { assertReasonable, assertReferencesFit } from './mdx-limits'
 import { collectDefinitions, nodeIssues } from './mdx-node-policy'
 import type { MdNode, MdxIssue } from './mdx-node-policy'
 
@@ -107,10 +107,11 @@ export function findUnsafeMarkdown(
     }
     let found: MarkdownSafetyIssue[]
     try {
+      assertReasonable(tree)
+      assertReferencesFit(tree)
       found = checkNode(tree, collectDefinitions(tree), allow)
     } catch (err: unknown) {
-      // Nesting deep enough to exhaust the stack.
-      return [{ message: `This body is too deeply nested to check: ${getErrorMessage(err)}` }]
+      return [{ message: `This body cannot be checked: ${getErrorMessage(err)}` }]
     }
     parses.push(found)
   }
