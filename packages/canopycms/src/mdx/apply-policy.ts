@@ -15,6 +15,7 @@ import {
   issue,
   listedValues,
   nodeIssues,
+  textProps,
   isMarkdownNode,
 } from '../validation/mdx-node-policy'
 import type { MdxIssue } from '../validation/mdx-node-policy'
@@ -198,6 +199,7 @@ export function prepareHtml(
       attributes: properties,
       filled: !(node.children ?? []).every(isBlank),
       listed: listedValues(tag, allow),
+      isText: textProps(tag, allow),
     })
     if (problems.length > 0) return refuseFor(node, problems)
     if (component) {

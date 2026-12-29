@@ -14,6 +14,7 @@ import type {
   MarkdownFieldConfig,
   MdxAllowlist,
   MdxPropAllow,
+  MdxPropValues,
 } from '../config/types'
 
 /** HTML tags an MDX body may use: content elements whose attributes carry no code. */
@@ -130,6 +131,7 @@ export const FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set([
   'popovertarget',
   'popovertargetaction',
   'commandfor',
+  'interestfor',
 ])
 
 /** Tags that run code, load a document, take the page's input or change the page around them. */
@@ -195,7 +197,7 @@ export function isRefusedComponentProp(name: string): boolean {
  */
 export interface ResolvedMdxAllowlist {
   /** Values listed for a component's prop without narrowing anything else. */
-  propValues: ReadonlyMap<string, ReadonlyMap<string, MdxPropAllow>>
+  propValues: ReadonlyMap<string, ReadonlyMap<string, MdxPropValues>>
   components: ReadonlyMap<string, ReadonlyMap<string, MdxPropAllow> | undefined> | undefined
   htmlTags: ReadonlySet<string>
   expressions: boolean

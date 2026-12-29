@@ -4,7 +4,7 @@
  * `mdx-element-rules.ts`. Free of the MDX parser, which each caller brings.
  */
 
-import type { MdxPropAllow } from '../config/types'
+import type { MdxPropAllow, MdxPropValues } from '../config/types'
 import { SAFE_HTML_TAGS, isComponentName } from './mdx-allowlist'
 import type { ResolvedMdxAllowlist } from './mdx-allowlist'
 import { elementProblems, onOneLine, quote } from './mdx-element-rules'
@@ -159,7 +159,7 @@ function attributeRefusal(
   tag: string,
   attribute: { name: string; value: unknown },
   props: ReadonlyMap<string, MdxPropAllow> | undefined,
-  listed: ReadonlyMap<string, MdxPropAllow> | undefined,
+  listed: ReadonlyMap<string, MdxPropValues> | undefined,
   allow: ResolvedMdxAllowlist,
 ): string | undefined {
   const { name, value } = attribute
@@ -177,7 +177,8 @@ function attributeRefusal(
       return `${name} on ${tag} must be a plain value, such as "text" or {300}`
     }
   }
-  const values = props?.get(name) ?? listed?.get(name)
+  const own = listed?.get(name)
+  const values = props?.get(name) ?? (own === 'text' ? undefined : own)
   const stringOnly = stringAllowance(values)
   if (stringOnly !== undefined) {
     if (typeof value !== 'string') {
@@ -230,6 +231,10 @@ export const listedValues =
     return lists.some((values) => Array.isArray(values) && values.includes(value))
   }
 
+/** The props the site says a component only shows as text. */
+export const textProps = (name: string, allow: ResolvedMdxAllowlist) => (prop: string) =>
+  allow.propValues.get(name)?.get(prop) === 'text'
+
 function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] {
   const { name } = node
   // A fragment (`<>…</>`) renders its children and nothing else.
@@ -280,6 +285,7 @@ function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] 
       attributes: read,
       filled: (node.children ?? []).some((child) => !isBlankContent(child)),
       listed: listedValues(name, allow),
+      isText: textProps(name, allow),
     }),
   )
   return problems.map((problem) => issue(node, problem))

@@ -112,6 +112,9 @@ export type MdxPropAllow =
   | { type: 'string'; maxLength?: number }
   | Array<string | number | boolean>
 
+/** See `MdxAllowlist.propValues`. */
+export type MdxPropValues = 'text' | Array<string | number | boolean>
+
 export interface MdxComponentAllow {
   /** Allowed props by name. Omitted: any prop. `{}`: none. */
   props?: Record<string, MdxPropAllow>
@@ -125,11 +128,12 @@ export interface MdxAllowlist {
   /** Allowed components by name. Omitted: any plainly named component. `{}`: none. */
   components?: Record<string, MdxComponentAllow>
   /**
-   * The values a component's prop takes, by component and prop: `{ Heading: { size: ['h2', 'h3'] } }`.
-   * List them for a component that picks its element from a prop. Nothing else is narrowed: the
-   * component's other props, and other components, stay as they are.
+   * What a component's prop takes, by component and prop. A list closes that prop to those values:
+   * use it for one that picks an element, `{ Heading: { size: ['h2', 'h3'] } }`. `'text'` says the
+   * component only shows the prop, so a word such as `Style` is just a word there. The component's
+   * other props, and other components, stay as they are.
    */
-  propValues?: Record<string, Record<string, Array<string | number | boolean>>>
+  propValues?: Record<string, Record<string, MdxPropValues>>
   /** Allowed HTML tags, from the base policy's safe set. Omitted: that whole set. `[]`: none. */
   htmlTags?: string[]
   /** `false` refuses every `{…}`, comments and plain values included. Default `true`. */

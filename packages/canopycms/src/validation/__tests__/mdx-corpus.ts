@@ -301,6 +301,24 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
   ],
   ['a handler as an object in an object', '<Card a={{ onfocus: { b: "x()" } }} />', /onfocus/],
   ['a base beside an address with no slash', '<Card tag="base" to="https:x.test" />', /tag="base"/],
+  ['the page itself by a list component', '<Card type="html">x</Card>', /type="html"/],
+  ['a base as a key', '<Card map={{ base: { href: "//x.test/" } }} />', /The key base/],
+  [
+    'a stylesheet as text under a style key',
+    '<Card map={{ style: "@import url(//x.test)" }} />',
+    /object of CSS/,
+  ],
+  ['a window for every link', '<Card tag="base" target="docs" />', /tag="base"/],
+  [
+    'a referrer rule for the page',
+    '<Card tag="meta" name="referrer" content="unsafe-url" />',
+    /tag="meta"/,
+  ],
+  ['a name React reads', '<Card name="ownerDocument" src="/a.png" />', /ownerDocument/],
+  ['a control elsewhere on the page', '<Card as="label" htmlFor="outer" />', /htmlFor/],
+  ['a popover opened by interest', '<Card interestfor="x" />', /interestfor/],
+  ['a bound attribute in an object', '<Card a={{ ":id": "x()" }} />', /":id"/],
+  ['a referrer policy that leaks', '<Card referrerPolicy="unsafe-url" />', /referrerPolicy/],
 ]
 
 /** Label and body. */
@@ -386,6 +404,14 @@ export const ORDINARY_MDX: string[] = [
   '<Tab lang="html" format="html" slot="body" kind="link" />',
   '<Quote author="Base" source="Meta" subtitle="Set" />',
   '<Icon name="cookie" />',
+  '<Callout name="__x"/>',
+  '<Param name="defaultValue" />',
+  '<Param name="__init__" />',
+  '<Tabs items={["HTML", "CSS", "JS"]} />',
+  '<Text variant="body" title="Body" role="Head" />',
+  '<Chart data={{ script: 3, style: 4, base: 5 }} />',
+  '<Card title="Form" action="Sign up" />',
+  '<p style="background:url( /a.png )">x</p>',
   '<Panel v-lazy hx-boost />',
   '<Callout variant="link">x</Callout>',
   '<Callout variant="base">x</Callout>',
@@ -460,5 +486,4 @@ export const ORDINARY_BUT_REFUSED_MDX: string[] = [
   '<p style="color">x</p>',
   '<Callout as="Link" href="/x">x</Callout>',
   '<Callout component="form"/>',
-  '<Callout name="__x"/>',
 ]

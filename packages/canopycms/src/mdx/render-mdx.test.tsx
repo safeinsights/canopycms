@@ -966,6 +966,10 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a window by name, beside a link',
     'a named window on a component that links',
     'the page itself by a tag prop',
+    'the page itself by a list component',
+    'a window for every link',
+    'a referrer rule for the page',
+    'a control elsewhere on the page',
     'a tag name that is none',
     'a list as a tag name',
   ]

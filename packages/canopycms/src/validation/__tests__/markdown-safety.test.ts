@@ -92,6 +92,16 @@ describe('findUnsafeMarkdown: words and names that only look refused', () => {
     expect(issues('<Heading opts={{ tab: "style" }} />')).toBe(1)
     expect(issues('<Other tab="style" />')).toBe(1)
   })
+
+  it('takes any word in a prop the site says is only text, but no other rule', () => {
+    const allow = resolveMdxAllowlist({ propValues: { Tab: { title: 'text' } } }, undefined)
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Tab title="Style" />')).toBe(0)
+    expect(issues('<Tab title={["script", { a: "style" }]} />')).toBe(0)
+    expect(issues('<Tab title="Overview" />')).toBe(0)
+    expect(issues('<Tab title="javascript:x()" />')).toBe(1)
+    expect(issues('<Tab label="Style" />')).toBe(1)
+  })
 })
 
 describe('findUnsafeMarkdown: markdown dialect', () => {

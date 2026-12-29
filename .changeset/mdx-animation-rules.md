@@ -22,7 +22,8 @@ an author wrote it or a plugin made it. They now also refuse:
   `form…` props;
 - `<style>` and `<iframe>` elements made by a plugin.
 
-`mdxAllow.propValues` lists the values one prop takes without narrowing anything else. A field already
+`mdxAllow.propValues` closes one prop to the values it lists, or says with `'text'` that the prop is only
+shown, and narrows nothing else. A field already
 holding something now refused saves while unchanged.
 
 **To adopt.** These rules guarantee what HTML authors and plugins can produce, and what values reach a

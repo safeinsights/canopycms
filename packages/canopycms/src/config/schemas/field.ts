@@ -83,7 +83,13 @@ export const mdxAllowlistSchema: z.ZodType<MdxAllowlist> = z
     propValues: z
       .record(
         componentNameSchema,
-        z.record(propNameSchema, z.array(z.union([z.string(), z.number(), z.boolean()])).min(1)),
+        z.record(
+          propNameSchema,
+          z.union([
+            z.literal('text'),
+            z.array(z.union([z.string(), z.number(), z.boolean()])).min(1),
+          ]),
+        ),
       )
       .optional(),
     htmlTags: z

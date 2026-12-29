@@ -566,7 +566,8 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 ```typescript
 mdxAllow: {
-  propValues: { Heading: { as: ['h2', 'h3'] } }, // <Heading as="h2">; narrows nothing else
+  // `as` takes these only; `title` is shown as text, so any word is fine. Narrows nothing else.
+  propValues: { Heading: { as: ['h2', 'h3'], title: 'text' } },
   components: { Callout: { props: { type: ['info', 'warning'] } } }, // the only component, and its only prop
 }
 ```

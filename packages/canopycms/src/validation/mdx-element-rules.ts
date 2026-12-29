@@ -43,6 +43,8 @@ export interface ElementFacts {
   filled: boolean
   /** True for a value the site's `mdxAllow` lists for a prop, which the site then answers for. */
   listed?: (name: string, value: string) => boolean
+  /** True for a prop the site says is only ever shown as text. */
+  isText?: (name: string) => boolean
 }
 
 /** `text` on one line, without the characters that could start another or steer a terminal. */
@@ -234,11 +236,13 @@ interface Entry {
   key: string
   item: unknown
   nested: boolean
+  /** The prop it is all inside. */
+  prop: string
 }
 
 /** The first thing wrong with a value, or with anything inside it. */
 function walk(element: ElementFacts, name: string, value: unknown): Problem | undefined {
-  const pending: Entry[] = [{ key: name, item: value, nested: false }]
+  const pending: Entry[] = [{ key: name, item: value, nested: false, prop: name }]
   // The list grows as it is read.
   for (const entry of pending) {
     const { key, item, nested } = entry
@@ -256,10 +260,10 @@ function walk(element: ElementFacts, name: string, value: unknown): Problem | un
     const scheme = texts.map(scriptScheme).find((found) => found !== undefined)
     if (scheme !== undefined) return [`The URL scheme "${scheme}:" in ${name}`, NOT_ALLOWED]
     if (Array.isArray(item)) {
-      for (const child of item) pending.push({ key, item: child, nested })
+      for (const child of item) pending.push({ key, item: child, nested, prop: name })
     } else if (isRecord(item)) {
       for (const [inner, child] of Object.entries(item)) {
-        pending.push({ key: inner, item: child, nested: true })
+        pending.push({ key: inner, item: child, nested: true, prop: name })
       }
     }
   }
@@ -269,6 +273,8 @@ function walk(element: ElementFacts, name: string, value: unknown): Problem | un
 /** As `nameProblem`, for a key of an object: data may have any name, unless its value is code. */
 function isRefusedKey(key: string, value: unknown): boolean {
   if (FORBIDDEN_ATTRIBUTES.has(key.toLowerCase())) return true
+  // Shorthand for a bound attribute or a handler, in Alpine and Vue.
+  if (/^[@:]/.test(key) && !isInert(value)) return true
   return isDirective(key, value) || (isHandlerName(key) && !isInert(value))
 }
 
@@ -309,12 +315,12 @@ const isAddress = (text: string) =>
 /** Names that say a prop is a tag. */
 const TAG_LIKE_NAME = /^(?:as|component|el|element|renderas)$|tag(?:name)?$/i
 
-/** React 19 gives the page's own `<html>`, `<head>` and `<body>` what is put in one of these. */
+/** React 19 gives the page's own `<html>`, `<head>` and `<body>` what is put in one so spelt. */
 const PAGE_TAGS = new Set(['body', 'head', 'html'])
 
-/** Props that name a language or a place, where those three are ordinary words. */
+/** Props that name a language or a place and never a tag, where those three are ordinary words. */
 const PAGE_WORD_PROPS =
-  /^(?:format|kind|lang|language|part|placement|position|region|section|slot|syntax|type)$|^data-/i
+  /^(?:format|lang|language|placement|position|region|slot|syntax|variant)$|^data-(?!tag)/i
 
 /** Every text in a value: itself, a list's items, and an object's values, to any depth. */
 function textsIn(value: unknown): string[] {
@@ -332,10 +338,24 @@ function textsIn(value: unknown): string[] {
 const someText = ({ attributes }: ElementFacts, fits: (text: string) => boolean) =>
   attributes.some(([, value]) => textsIn(value).some(fits))
 
+/** True when an attribute, or a key at any depth inside one, has this name. */
+function hasName({ attributes }: ElementFacts, name: string): boolean {
+  const pending: Array<readonly [string, unknown]> = [...attributes]
+  for (const [key, value] of pending) {
+    if (key.toLowerCase() === name) return true
+    if (Array.isArray(value)) for (const item of value) pending.push(['', item])
+    else if (isRecord(value)) for (const entry of Object.entries(value)) pending.push(entry)
+  }
+  return false
+}
+
 /** True when the element has something a tag of this name could load or send. */
 function canAct(element: ElementFacts, word: string): boolean {
   if (word === 'link') return someText(element, (text) => LOADING_RELS.test(text))
-  return TAGS_THAT_LOAD.has(word) && someText(element, isAddress)
+  if (!TAGS_THAT_LOAD.has(word)) return false
+  // These two act on words alone: a window for every link, and a rule for the whole page.
+  const wordy = word === 'base' ? 'target' : word === 'meta' ? 'content' : undefined
+  return someText(element, isAddress) || (wordy !== undefined && hasName(element, wordy))
 }
 
 /**
@@ -343,20 +363,26 @@ function canAct(element: ElementFacts, word: string): boolean {
  * name is exempt, and neither is an item of a list or a key of an object. The site can answer for a
  * value by listing it in `mdxAllow`.
  */
-function tagWordProblem(element: ElementFacts, { key, item, nested }: Entry): Problem | undefined {
+function tagWordProblem(
+  element: ElementFacts,
+  { key, item, nested, prop }: Entry,
+): Problem | undefined {
   const tagProp = TAG_PROPS.has(key.toLowerCase())
   if (element.by === 'browser' && !tagProp) return undefined
+  if (element.isText?.(prop) === true) return undefined
   // A component for `h2` or `a` gets what markdown and plugins set there: slugs, addresses, titles.
   if (element.by === 'component for a tag' && !TAG_LIKE_NAME.test(key)) return undefined
-  if (nested && !/^style$/i.test(key) && isActiveTag(key))
-    return [`The key ${key}`, NESTED_TAG_WORD]
+  // Any object key may name a tag too, and its value is then what the tag holds.
+  const keyTag = key.toLowerCase()
+  const keyActs = isActiveTag(keyTag) ? keyTag !== 'style' : canAct(element, keyTag)
+  if (nested && !isInert(item) && keyActs) return [`The key ${key}`, NESTED_TAG_WORD]
   if (typeof item !== 'string' || (!nested && element.listed?.(key, item) === true))
     return undefined
   const word = localTagName(item.trim()).toLowerCase()
   const refused = tagProp
     ? REFUSED_TAGS.has(word) || ANIMATION_TAGS.has(word)
     : isActiveTag(word) ||
-      (PAGE_TAGS.has(word) && !PAGE_WORD_PROPS.test(key)) ||
+      (PAGE_TAGS.has(item.trim()) && !PAGE_WORD_PROPS.test(key)) ||
       canAct(element, word)
   if (!refused) return undefined
   return [`${key}=${quote(item)}`, nested ? NESTED_TAG_WORD : TAG_WORD]
@@ -366,6 +392,9 @@ const isActiveTag = (word: string) => ACTIVE_TAGS.has(word.toLowerCase())
 
 const NESTED_TAG_WORD = `${NOT_ALLOWED}: a component could render that tag`
 const TAG_WORD = `${NESTED_TAG_WORD}. The site can list the value in mdxAllow.propValues`
+
+/** Attributes by which a click acts on a control named by its id. */
+const REMOTE_CONTROLS = new Set(['for', 'form', 'htmlfor'])
 
 /** Why a value is refused, going by the key it is under. */
 function valueProblem(
@@ -379,9 +408,9 @@ function valueProblem(
   if (key === 'children' && !nested && literalText(value) === undefined) {
     return ['An object in children', 'cannot be shown as text']
   }
-  if (nested && lower === 'style') {
+  if (nested && lower === 'style' && !isInert(value)) {
     // React takes an object there, and text would make it throw.
-    const declares = typeof value === 'string' && value.includes(':')
+    const declares = typeof value === 'string' && !/^[\w -]*$/.test(value)
     return key === 'style' && !declares
       ? styleProblem(key, value, element)
       : [key, 'must be an object of CSS']
@@ -391,8 +420,8 @@ function valueProblem(
   }
   if (typeof value !== 'string') return undefined
 
-  if (lower === 'form' && by !== 'browser' && element.listed?.(key, value) !== true) {
-    return [key, `${NOT_ALLOWED}: a button could submit a form elsewhere on the page`]
+  if (REMOTE_CONTROLS.has(lower) && by !== 'browser' && element.listed?.(key, value) !== true) {
+    return [key, `${NOT_ALLOWED}: it could work a form or a button elsewhere on the page`]
   }
   if (lower === 'attributename' && isRefusedTarget(value)) {
     return [`Animating ${quote(value)}`, NOT_ALLOWED]
@@ -401,8 +430,8 @@ function valueProblem(
   const scheme = lower === 'protocol' ? scriptScheme(`${value}:`) : undefined
   if (scheme !== undefined) return [`The URL scheme "${scheme}:" in ${key}`, NOT_ALLOWED]
   if (
-    ((lower === 'id' || lower === 'name') && isReservedId(value, authored)) ||
-    (lower === 'name' && DOCUMENT_MEMBER.test(value))
+    (lower === 'id' && isReservedId(value, authored)) ||
+    (lower === 'name' && (isReservedId(value, false) || DOCUMENT_MEMBERS.has(value)))
   ) {
     return [`${key}=${quote(value)}`, `${NOT_ALLOWED}: scripts reserve names like it`]
   }
@@ -413,6 +442,9 @@ function valueProblem(
       `${key}=${quote(value)}`,
       `${NOT_ALLOWED}: a named window can be the editor's. Use _blank or _self`,
     ]
+  }
+  if (lower === 'referrerpolicy' && /unsafe-url/i.test(value)) {
+    return [`${key}=${quote(value)}`, `${NOT_ALLOWED}: it sends this page's address elsewhere`]
   }
   return lower === 'rel' ? relProblem(key, value) : undefined
 }
@@ -469,9 +501,28 @@ function isRefusedTarget(attribute: string): boolean {
 const RESERVED_ID =
   /^(?:__[A-Z]|__(?:next|nuxt|remix|vite|webpack)|_N_E|webpack[A-Z]|TURBOPACK|(?:dataLayer|gtag)$|[BPS]:)/
 
-/** Members of `document` that scripts call. A `name` on an image or a form takes their place. */
-const DOCUMENT_MEMBER =
-  /^(?:active|add|append|create|current|default|document|get|query|ready|remove)[A-Z]/
+/** Members of `document` that React or a page's start uses. A `name` on an image takes their place. */
+const DOCUMENT_MEMBERS = new Set([
+  'activeElement',
+  'addEventListener',
+  'createComment',
+  'createDocumentFragment',
+  'createElement',
+  'createElementNS',
+  'createTextNode',
+  'createTreeWalker',
+  'currentScript',
+  'defaultView',
+  'documentElement',
+  'getElementById',
+  'implementation',
+  'nodeType',
+  'ownerDocument',
+  'querySelector',
+  'querySelectorAll',
+  'readyState',
+  'removeEventListener',
+])
 
 /**
  * An id becomes a global variable, and a name a member of `document`. An author can pick another, so
@@ -528,7 +579,7 @@ export function readStyle(
  * passes, and a semicolon does only inside a string or a well-formed `url(…)`.
  */
 const staysOneValue = (value: string) =>
-  /^(?:url\((?:[^"'()\s\\]*|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*')\)|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*'|(?!url\(|\/\*)[^"';{}\\])*$/i.test(
+  /^(?:url\([ \t]*(?:[^"'()\s\\]*|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*')[ \t]*\)|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*'|(?!url\(|\/\*)[^"';{}\\])*$/i.test(
     value,
   )
 
