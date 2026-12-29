@@ -277,25 +277,26 @@ function literalParts(value: LiteralValue): {
 /** Props by which a component commonly picks the tag it renders. */
 const TAG_PROPS = new Set(['as', 'component'])
 
-/** What a prop, or a key inside one, may not be set to by name. */
-function namedValueProblem(name: string, value: LiteralValue): string | undefined {
+/** `Link` or `Object` as such a prop is more likely a component's name than a tag's. */
+const isRefusedTagValue = (value: string) =>
+  /^(?:script|iframe)$/i.test(value) || value === 'style' || REFUSED_TAGS.has(value)
+
+/** What an attribute, a prop, or a key inside one may not be set to because of its name. */
+export function namedValueProblem(name: string, value: unknown): string | undefined {
+  // As the key of an object, `readLiteral` refuses this.
+  if (name === 'constructor' && isRecord(value)) return 'An object in constructor is not allowed'
   if (typeof value !== 'string') return undefined
-  const text = value.trim().toLowerCase()
-  if (TAG_PROPS.has(name) && (REFUSED_TAGS.has(text) || text === 'iframe' || text === 'style')) {
+  if (TAG_PROPS.has(name) && isRefusedTagValue(value.trim())) {
     return `${name}="${value}" is not allowed`
   }
   // A URL object names its scheme without the colon.
-  if (name === 'protocol' && /^(?:javascript|vbscript):?$/.test(text)) {
-    return `The URL scheme "${text}" is not allowed in ${name}`
+  const scheme = name === 'protocol' ? scriptScheme(`${value}:`) : undefined
+  if (scheme !== undefined) return `The URL scheme "${scheme}:" is not allowed in ${name}`
+  // Frameworks read data from the element they find by such an id. A slug is lower case.
+  if (name.toLowerCase() === 'id' && /^__[A-Z]/.test(value)) {
+    return `id="${value}" is not allowed: frameworks reserve ids such as __NEXT_DATA__`
   }
-  return idProblem(name, value)
-}
-
-/** Frameworks read data from elements they find by ids such as `__NEXT_DATA__`. */
-export function idProblem(name: string, value: unknown): string | undefined {
-  return name === 'id' && typeof value === 'string' && value.startsWith('__')
-    ? `id="${value}" is not allowed: ids starting with __ are reserved`
-    : undefined
+  return undefined
 }
 
 /** Each URL a `srcset` names: the first token of every comma-separated candidate. */

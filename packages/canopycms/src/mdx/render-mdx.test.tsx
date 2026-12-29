@@ -272,6 +272,7 @@ describe('renderMdx and the save check', () => {
   const messages = (issues: readonly { message: string }[]) => issues.map((i) => i.message).sort()
 
   it.each(REFUSED_MDX)('agree in refusing %s', (_label, body) => {
+    expect(renderMdx(body, site).issues.length).toBeGreaterThan(0)
     expect(messages(renderMdx(body, site).issues)).toEqual(
       messages(findUnsafeMarkdown(body, 'mdx')),
     )
@@ -378,6 +379,10 @@ describe('renderMdx: HTML tags', () => {
     ['a style list', '<p style={["a"]}>x</p>'],
     ['a style that is not a declaration', '<p style={3}>x</p>'],
     ['an object in a style', '<p style={{ color: { toString: 1 } }}>x</p>'],
+    ...['cssText', 'item', 'parentRule', 'getPropertyValue', 'removeProperty'].map(
+      (name): [string, string] => [`${name} in a style`, `<p style={{ ${name}: "x" }}>x</p>`],
+    ),
+    ['content in a void tag', '<hr>x</hr>'],
     // A browser throws on assigning these to an element's style.
     ['a read-only style name', '<p style={{ length: 1 }}>x</p>'],
     ['a read-only style name in text', '<p style="/**/length:1">x</p>'],
@@ -389,8 +394,9 @@ describe('renderMdx: HTML tags', () => {
     expect(render(body).issues).toHaveLength(1)
   })
 
-  it('drops children a void tag cannot have', () => {
-    const { issues, html: markup } = render('a<br>x</br>b')
+  it('allows a null style value and blank content in a void tag', () => {
+    expect(render('<p style={{ color: null }}>x</p>').html).toBe('<p>x</p>')
+    const { issues, html: markup } = render('a<br> </br>b')
     expect(issues).toEqual([])
     expect(markup).toBe('<p>a<br/>b</p>')
   })
@@ -527,6 +533,23 @@ describe('renderMdx: plugins', () => {
     expect(result.html).toContain('<pre class="shiki" style="--dark:#000">lit</pre>')
   })
 
+  it('that add raw HTML to the markdown cause an issue', () => {
+    const result = render('x', {
+      components,
+      remarkPlugins: [adding({ type: 'html', value: '<img src=x onerror=pwned()>' })],
+    })
+    expect(result.issues).toHaveLength(1)
+  })
+
+  it('that set an id from a heading such as __init__ keep it', () => {
+    const slug = () => (tree: HtmlNode) => {
+      for (const child of tree.children ?? []) child.properties = { id: '__init__' }
+    }
+    const result = render('# `__init__`', { components, rehypePlugins: [slug] })
+    expect(result.issues).toEqual([])
+    expect(result.html).toContain('id="__init__"')
+  })
+
   it('cannot lose content silently: raw HTML and unknown nodes are issues', () => {
     for (const type of ['raw', 'mystery']) {
       const node = { type, value: '<img src=x onerror=pwned()>' }
@@ -552,6 +575,11 @@ describe('renderMdx: plugins', () => {
       ['a script URL split into a list', 'a', { href: ['javascript:pwned()'] }],
       ['a handler on a component', 'Callout', { onclick: 'pwned()' }],
       ['an object on a component', 'Callout', { data: { a: 1 } }],
+      ['a tag to render as, on a component', 'Callout', { as: 'script' }],
+      ['a tag to render as, on a mapped name', 'callout', { as: 'script' }],
+      ['a tag to render as, on a mapped tag', 'div', { as: 'script' }],
+      ['a component the map lacks', 'Unmapped', {}],
+      ['a reserved id in upper case', 'p', { ID: '__NEXT_DATA__' }],
       ['the page body', 'body', {}],
       ['the page head', 'HEAD', {}],
       ['a name every object has', 'constructor', {}],
@@ -570,18 +598,44 @@ describe('renderMdx: plugins', () => {
       expect(named('Callout', {}, { allow: { components: {} } }).issues).toHaveLength(1)
     })
 
-    it('give a component its properties', () => {
-      named('Callout', { className: ['a', 'b'], open: true, size: 2 })
-      expect(given[0]).toEqual({ className: 'a b', open: true, size: 2 })
+    it('give a component its properties as a tag would get them', () => {
+      const onSelect = () => undefined
+      const properties = {
+        className: ['a', 'b'],
+        style: 'color:red',
+        dataLang: 'js',
+        open: true,
+        size: 2,
+        hidden: false,
+        id: undefined,
+        ref: 'r',
+        onSelect,
+      }
+      const allow = { components: { Callout: {} }, expressions: false }
+      const result = named('Callout', properties, { allow })
+      expect(result.issues).toEqual([])
+      expect(JSON.stringify(result.content)).not.toContain('"r"')
+      expect(given[0]).toEqual({
+        className: 'a b',
+        style: { color: 'red' },
+        'data-lang': 'js',
+        open: true,
+        size: 2,
+        hidden: false,
+        onSelect,
+      })
     })
 
-    it('render a void tag and a filled textarea without children', () => {
+    it('refuse content React throws on in a void tag or a filled textarea', () => {
       for (const [tag, properties] of [
+        ['param', {}],
+        ['menuitem', {}],
+        ['textarea', { defaultValue: 'v' }],
         ['area', {}],
         ['textarea', { value: 'v', readOnly: true }],
       ] as const) {
         const node = { ...element(tag, properties), children: [{ type: 'text', value: 'x' }] }
-        expect(render('y', { components, rehypePlugins: [adding(node)] }).issues).toEqual([])
+        expect(render('y', { components, rehypePlugins: [adding(node)] }).issues).toHaveLength(1)
       }
     })
   })
@@ -697,6 +751,10 @@ describe('renderMdx: large and deep input', () => {
     [
       'a table of a million empty cells',
       `|${'a|'.repeat(700)}\n|${'-|'.repeat(700)}\n${'|\n'.repeat(400)}`,
+    ],
+    [
+      'one long title behind many references',
+      `${'[a] '.repeat(600)}\n\n[a]: /x "${'x'.repeat(2000)}"`,
     ],
     ['one long URL behind many references', `${'[a] '.repeat(600)}\n\n[a]: /${'x'.repeat(2000)}`],
   ])('fails on %s', (_label, body) => {

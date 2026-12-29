@@ -18,15 +18,15 @@ import type { ResolvedMdxAllowlist } from '../validation/mdx-allowlist'
 import {
   collectDefinitions,
   estreeOf,
-  idProblem,
   isRecord,
   isUrlAttribute,
+  namedValueProblem,
   nodeIssues,
   programLiteral,
   scriptScheme,
 } from '../validation/mdx-node-policy'
 import type { LiteralValue, MdxIssue } from '../validation/mdx-node-policy'
-import { BLOCKED_NAME, assertReferencesFit, blockedIssues, blockedNode } from './tree'
+import { BLOCKED_NAME, assertReferencesFit, blockedIssues, blockedNode, isBlank } from './tree'
 import type { TreeNode } from './tree'
 
 /** Replaces each markdown node the policy refuses by a placeholder, and lists the issues. */
@@ -34,7 +34,7 @@ export function refuseInMarkdown(root: TreeNode, allow: ResolvedMdxAllowlist): M
   const issues: MdxIssue[] = []
   // Before anything is replaced: a label's first definition is the one its references load.
   const definitions = collectDefinitions(root)
-  assertReferencesFit(root, definitions)
+  assertReferencesFit(root)
   const visit = (parent: TreeNode) => {
     // A leaf must stay without the key: `remark-rehype` walks any node that has it.
     if (parent.children === undefined) return
@@ -80,19 +80,18 @@ const held = (name: string, value: unknown) => ({
 })
 
 /**
- * An element a plugin named after a component, as the MDX element it stands for: the name and
- * properties may come from the text, so the allowlist applies.
+ * The MDX element that stands for one a plugin named after a component, for the policy to judge:
+ * its name and properties may come from the text. A plugin's own functions are not the text's.
  */
-function componentElement(node: TreeNode, name: string): TreeNode {
-  const attributes = Object.entries(node.properties ?? {}).map(([prop, value]) => {
-    if (typeof value === 'string') return { type: 'mdxJsxAttribute', name: prop, value }
-    if (value === true) return { type: 'mdxJsxAttribute', name: prop, value: null }
-    if (Array.isArray(value)) {
-      return { type: 'mdxJsxAttribute', name: prop, value: value.join(' ') }
+function asJsx(node: TreeNode, name: string): TreeNode {
+  const attributes = Object.entries(node.properties ?? {}).flatMap(([prop, value]): unknown[] => {
+    if (value === null || value === undefined || typeof value === 'function') return []
+    if (typeof value === 'string' || Array.isArray(value)) {
+      return [{ type: 'mdxJsxAttribute', name: prop, value: [value].flat().join(' ') }]
     }
     const expression = { type: 'Literal', value }
     const estree = { type: 'Program', body: [{ type: 'ExpressionStatement', expression }] }
-    return { type: 'mdxJsxAttribute', name: prop, value: { data: { estree } } }
+    return [{ type: 'mdxJsxAttribute', name: prop, value: { data: { estree } } }]
   })
   return { ...node, type: 'mdxJsxTextElement', name, attributes }
 }
@@ -140,7 +139,7 @@ function readStyle(value: unknown): Record<string, unknown> | undefined {
   }
   if (!isRecord(style)) return undefined
   const valid = Object.entries(style).every(
-    ([name, item]) => typeof item !== 'object' && !NOT_CSS.test(name),
+    ([name, item]) => (typeof item !== 'object' || item === null) && !NOT_CSS.test(name),
   )
   return valid ? style : undefined
 }
@@ -154,6 +153,7 @@ const VOID_TAGS = new Set([
   'img',
   'input',
   'keygen',
+  'menuitem',
   'param',
   'source',
   'track',
@@ -191,8 +191,8 @@ function elementProblem(
     if (scheme !== undefined) {
       return `The URL scheme "${scheme}:" is not allowed in ${name} on <${tag}>`
     }
-    const id = idProblem(name, value)
-    if (id !== undefined) return id
+    const problem = namedValueProblem(name, text)
+    if (problem !== undefined) return `${problem} on <${tag}>`
   }
   return undefined
 }
@@ -223,6 +223,7 @@ export function prepareHtml(
     const line = node.position?.start.line
     return refuse([{ message: line === undefined ? message : `${message} (line ${line})`, line }])
   }
+  const missing = (name: string) => `Component <${name}> is not one this page can show`
   const childrenOf = (node: TreeNode): TreeNode[] => (node.children ?? []).flatMap(prepare)
 
   /** An element with these properties, its style as an object, or the issue that stops it. */
@@ -232,20 +233,28 @@ export function prepareHtml(
     tagName: string,
     properties: Record<string, unknown>,
   ): TreeNode[] => {
-    const checked = { ...properties }
+    const checked: Record<string, unknown> = {}
+    let filled = false
     for (const [name, value] of Object.entries(properties)) {
-      if (name.toLowerCase() !== 'style' || value === null || value === undefined) continue
-      const style = readStyle(value)
+      const lower = name.toLowerCase()
+      // React's own names, not attributes.
+      if (value === null || value === undefined || lower === 'ref' || lower === 'key') continue
+      const style = lower === 'style' ? readStyle(value) : value
       if (style === undefined) return refuseFor(node, `style on <${tag}> is not valid CSS`)
+      if (tag === 'textarea' && /^(?:default)?value$/.test(lower)) filled = true
       checked[name] = style
     }
-    const empty = VOID_TAGS.has(tag) || (tag === 'textarea' && properties.value !== undefined)
+    const children = childrenOf(node)
+    if (VOID_TAGS.has(tag) || filled) {
+      if (!children.every(isBlank)) return refuseFor(node, `<${tag}> cannot hold content here`)
+      children.length = 0
+    }
     return [
       {
         type: 'element',
         tagName,
         properties: checked,
-        children: empty ? [] : childrenOf(node),
+        children,
       },
     ]
   }
@@ -266,7 +275,7 @@ export function prepareHtml(
       return elementOf(node, name, `${PLAIN_TAG}${name}`, Object.fromEntries(values))
     }
     if (!hasComponent(name)) {
-      return refuseFor(node, `Component <${name}> is not one this page can show`)
+      return refuseFor(node, missing(name))
     }
     if (values.some(([prop, value]) => prop === 'children' && literalText(value) === undefined)) {
       return refuseFor(node, `An object in children on <${name}> cannot be shown as text`)
@@ -291,9 +300,17 @@ export function prepareHtml(
         return childrenOf(node)
       case 'element': {
         const tag = node.tagName ?? ''
-        if (isComponentName(tag)) return prepare(componentElement(node, tag))
         const problem = elementProblem(node, hasComponent)
         if (problem !== undefined) return refuseFor(node, problem)
+        if (isComponentName(tag)) {
+          if (!hasComponent(tag)) return refuseFor(node, missing(tag))
+          // `expressions` is about what an author may write, not what a plugin sets.
+          const broken = nodeIssues(asJsx(node, tag), noDefinitions, {
+            ...allow,
+            expressions: true,
+          })
+          if (broken.length > 0) return refuse(broken)
+        }
         return elementOf(node, tag, tag, node.properties ?? {})
       }
       case 'mdxFlowExpression':

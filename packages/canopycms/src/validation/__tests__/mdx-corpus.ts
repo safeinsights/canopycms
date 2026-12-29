@@ -144,7 +144,18 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
     '<Card a={{ constructor: { prototype: { b: 1 } } }} />',
     /plain value/,
   ],
-  ['an id frameworks read', '<div id="__NEXT_DATA__">x</div>', /reserved/],
+  ['an id frameworks read', '<div id="__NEXT_DATA__">x</div>', /reserve/],
+  [
+    'a script scheme in a URL object, split by a tab',
+    '<Card cta={{ protocol: "java\\tscript" }} />',
+    /javascript:/,
+  ],
+  ['an id frameworks read, in upper case', '<Card ID="__NEXT_DATA__" />', /reserve/],
+  [
+    'a constructor prop holding an object',
+    '<Card constructor={{ prototype: { b: 1 } }} />',
+    /constructor/,
+  ],
 ]
 
 /** Label and body. */
@@ -198,7 +209,7 @@ export const ACCEPTED_MDX: Array<[string, string]> = [
   ['a raster data: image', '![dot](data:image/png;base64,iVBORw0KGgo=)'],
   [
     'props that only resemble refused ones',
-    '<Card as="section" component="button" protocol="https" id="_a" tag="script" issue="1" />',
+    '<Card as="section" component="Link" protocol="https" id="__init__" tag="script" issue="1" />',
   ],
   [
     'data keys that only resemble handlers',

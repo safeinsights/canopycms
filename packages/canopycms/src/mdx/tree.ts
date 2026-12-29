@@ -11,6 +11,7 @@ export interface TreeNode {
   attributes?: unknown
   value?: unknown
   url?: string
+  title?: string | null
   identifier?: string
   tagName?: string
   properties?: Record<string, unknown>
@@ -55,38 +56,56 @@ export function blockedIssues(node: TreeNode): readonly MdxIssue[] | undefined {
 /** Deeper than any body needs, and shallow enough for every recursive walk, React's included. */
 const MAX_DEPTH = 250
 
-/** More than any body needs: a table of empty rows makes a million cells from a few kilobytes. */
+/** More than any body needs. */
 const MAX_NODES = 200_000
 
+/** The cells a table has once each row is padded to its header's width. */
+const paddedCells = (node: TreeNode) =>
+  node.type === 'table'
+    ? (node.children?.length ?? 0) * (node.children?.[0]?.children?.length ?? 0)
+    : 0
+
+/**
+ * Refuses a body too deep or too large to convert. Tables count padded: a few kilobytes of empty
+ * rows would otherwise exhaust memory in `remark-rehype`.
+ */
 export function assertReasonable(root: TreeNode): void {
   let level: TreeNode[] = [root]
   let count = 0
   for (let depth = 0; level.length > 0; depth++) {
-    count += level.length
+    for (const node of level) count += 1 + paddedCells(node)
     if (depth > MAX_DEPTH) throw new Error('it is too deeply nested')
     if (count > MAX_NODES) throw new Error('it is too large')
     level = level.flatMap((node) => node.children ?? [])
   }
 }
 
-/** Each reference repeats its definition's URL in the page, so a small body could make a huge one. */
+/** Each reference repeats its definition in the page, so a small body could make a huge one. */
 const MAX_REFERENCED = 1_000_000
 
-export function assertReferencesFit(root: TreeNode, urls: ReadonlyMap<string, string>): void {
-  let total = 0
+export function assertReferencesFit(root: TreeNode): void {
+  const uses = new Map<string, number>()
+  const sizes = new Map<string, number>()
   const pending = [root]
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-    const reference = node.type === 'linkReference' || node.type === 'imageReference'
-    if (reference) total += urls.get(node.identifier ?? '')?.length ?? 0
-    if (total > MAX_REFERENCED) throw new Error('it is too large')
+    const label = node.identifier ?? ''
+    if (node.type === 'linkReference' || node.type === 'imageReference') {
+      uses.set(label, (uses.get(label) ?? 0) + 1)
+    } else if (node.type === 'definition') {
+      const size = (node.url?.length ?? 0) + (node.title?.length ?? 0)
+      sizes.set(label, Math.max(size, sizes.get(label) ?? 0))
+    }
     for (const child of node.children ?? []) pending.push(child)
   }
+  let total = 0
+  for (const [label, count] of uses) total += count * (sizes.get(label) ?? 0)
+  if (total > MAX_REFERENCED) throw new Error('it is too large')
 }
 
 const isMdxText = (node: TreeNode) =>
   node.type === 'mdxJsxTextElement' || node.type === 'mdxTextExpression'
 
-const isBlank = (node: TreeNode) =>
+export const isBlank = (node: TreeNode) =>
   node.type === 'text' && typeof node.value === 'string' && /^[\t\n\f\r ]*$/.test(node.value)
 
 /**

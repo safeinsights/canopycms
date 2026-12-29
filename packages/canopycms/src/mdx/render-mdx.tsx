@@ -80,7 +80,11 @@ function createPipeline(options: RenderMdxOptions, allow: ResolvedMdxAllowlist) 
       unravelParagraphs(tree)
     })
     .use(options.remarkPlugins ?? [])
-    .use(remarkRehype, { passThrough: [...MDX_NODE_TYPES] })
+    .use(remarkRehype, {
+      passThrough: [...MDX_NODE_TYPES],
+      // Kept so that `prepareHtml` can refuse it, or a site's `rehype-raw` parse it.
+      allowDangerousHtml: true,
+    })
     .use(options.rehypePlugins ?? [])
   return { processor, issues }
 }
@@ -100,8 +104,6 @@ function toReact(
   options: RenderMdxOptions,
   allow: ResolvedMdxAllowlist,
 ): MdxRenderResult {
-  // Again: the conversion to HTML pads each table row to the width of its table.
-  assertReasonable(tree)
   const components = new Map(
     Object.entries(options.components).filter((entry): entry is [string, ElementType] =>
       isComponent(entry[1]),
