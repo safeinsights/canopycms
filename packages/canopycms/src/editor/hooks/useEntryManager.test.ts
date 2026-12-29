@@ -4,6 +4,7 @@ import {
   useEntryManager,
   listAllEntries,
   SaveApiError,
+  BODY_UNSHOWN_CREATING_MESSAGE,
   EntrySchemaUnavailableError,
 } from './useEntryManager'
 import type { EditorEntry, EditorCollection } from '../Editor'
@@ -64,7 +65,7 @@ describe('useEntryManager', () => {
     slug: 'test',
     type: 'entry',
     format: 'mdx',
-    schema: [],
+    schema: [{ name: 'title', type: 'string' }],
     contentId: unsafeAsContentId('test123456789'),
   }
 
@@ -443,8 +444,7 @@ describe('useEntryManager', () => {
     })
 
     await loadForSave(result)
-    const titled: EditorEntry = { ...mockEntry, schema: [{ name: 'title', type: 'string' }] }
-    const saved = await result.current.saveEntry(titled, mockValue)
+    const saved = await result.current.saveEntry(mockEntry, mockValue)
 
     expect(saved).toEqual({ title: 'Updated Title', body: 'Updated Content' })
     expect(mockClient.content.write).toHaveBeenCalledWith(
@@ -456,6 +456,26 @@ describe('useEntryManager', () => {
         expectedVersion: LOADED_VERSION,
       },
     )
+  })
+
+  it('refuses text no field shows beside a body blank in the form and the file', async () => {
+    const { result } = renderHook(() => useEntryManager(defaultOptions), { wrapper })
+    const typed: EditorEntry = {
+      ...mockEntry,
+      schema: [{ name: 'content', type: 'markdown', isBody: true }],
+    }
+    mockClient.content.read.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { format: 'mdx', data: {}, body: '\n', version: 5 } as any,
+    })
+    await act(async () => {
+      await result.current.loadEntry(typed)
+    })
+    await expect(
+      result.current.saveEntry(typed, { content: '', prose: 'Edited' }),
+    ).rejects.toMatchObject({ status: 422, unshownText: 'Edited' })
+    expect(mockClient.content.write).not.toHaveBeenCalled()
   })
 
   it('sends the conflicts a save resolves and reports which the server cleared', async () => {
@@ -543,8 +563,9 @@ describe('useEntryManager', () => {
   })
 
   it('saves entry with entryType when entry has entryType set', async () => {
-    const entryWithType = {
+    const entryWithType: EditorEntry = {
       ...mockEntry,
+      schema: [{ name: 'siteName', type: 'string' }],
       entryType: 'settings',
     }
     mockClient.content.write.mockResolvedValueOnce({
@@ -2156,6 +2177,28 @@ describe('useEntryManager', () => {
           data: { note: 'Kept' },
           body: 'Words',
         })
+        // Even one it has read: a new file has no body to lose.
+        const read = { ...typed, contentId: mockEntry.contentId }
+        mockClient.content.read.mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          data: { format: 'mdx', data: {}, body: 'Stored', version: 5 } as any,
+        })
+        await act(async () => {
+          await result.current.loadEntry(read)
+        })
+        expect(await sent({ content: 'Typed', prose: 'Edited' })).toMatchObject({
+          data: { prose: 'Edited' },
+          body: 'Typed',
+        })
+        const writes = mockClient.content.write.mock.calls.length
+        await expect(
+          result.current.recreateEntry(typed, { prose: 'Edited' }),
+        ).rejects.toMatchObject({
+          serverMessage: BODY_UNSHOWN_CREATING_MESSAGE,
+          unshownText: 'Edited',
+        })
+        expect(mockClient.content.write.mock.calls.length).toBe(writes)
       })
 
       it("throws UnansweredError for a gateway's 5xx page", async () => {

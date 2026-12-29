@@ -2,7 +2,7 @@
 'canopycms': patch
 ---
 
-### An md/mdx body field can have any name — **behaviour change**
+### An md/mdx body field need not be named `body` — **behaviour change**
 
 <!-- migration
 area: Editing

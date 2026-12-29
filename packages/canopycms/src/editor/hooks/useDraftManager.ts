@@ -70,6 +70,8 @@ export const RECREATE_TIMED_OUT_MESSAGE =
 const entryGoneToastId = (contentId: string) => `canopy-entry-gone:${contentId}`
 
 const ENTRY_GONE_CODE = 'ENTRY_GONE' satisfies ApiErrorCode
+const unshownTextToastId = (branch: string, contentId: string): string =>
+  `canopy-save-unshown-text-${branch}-${contentId}`
 const EDITOR_USER_MISMATCH_CODE = 'EDITOR_USER_MISMATCH' satisfies ApiErrorCode
 
 /** Collapse a list of per-field errors into a path → message map (first error per path wins). */
@@ -859,6 +861,23 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     })
   }
 
+  /**
+   * Hands back text a save refused because no field shows it (`SaveApiError.unshownText`). A
+   * refresh or discard leaves it up, as it can then hold the only copy; a save takes it down.
+   */
+  const showUnshownText = (branch: string, id: string, message: string, text: string) => {
+    // Hidden first: a toast already up under the id would keep its earlier text.
+    notifications.hide(unshownTextToastId(branch, id))
+    notifications.show({
+      id: unshownTextToastId(branch, id),
+      title: 'Save rejected',
+      message: createElement(NoteNotSavedMessage, { message, note: text, hint: '', noun: 'text' }),
+      color: 'red',
+      autoClose: false,
+      withCloseButton: true,
+    })
+  }
+
   /** "Save as new entry", once at a time, and only on its branch: after a switch the drafts are another branch's. */
   const recreateGoneEntry = async (entry: EditorEntry, branch: string) => {
     const id = entry.contentId
@@ -887,7 +906,10 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
           return equal(latest, value) ? rest : { ...rest, [created.contentId]: latest }
         })
       }
-      if (created) settleEntry(id)
+      if (created) {
+        settleEntry(id)
+        notifications.hide(unshownTextToastId(branch, id))
+      }
       notifications.show({
         message: created ? 'Saved as a new entry' : RECREATED_NOT_LISTED_MESSAGE,
         color: 'green',
@@ -901,6 +923,9 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         showEntryGone(entry, branch, RECREATE_TAKEN_MESSAGE)
       } else if (isUnanswered(err)) {
         showEntryGone(entry, branch, RECREATE_TIMED_OUT_MESSAGE)
+      } else if (err instanceof SaveApiError && err.unshownText) {
+        showEntryGone(entry, branch)
+        showUnshownText(branch, id, err.message, err.unshownText)
       } else {
         showEntryGone(
           entry,
@@ -1057,6 +1082,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       }
       hideEntryGone(currentId)
       settleEntry(currentId)
+      notifications.hide(unshownTextToastId(branch, currentId))
       // Said on the Save button, not in a toast.
       setLastSaved((prev) => ({ branch, contentId: currentId, seq: (prev?.seq ?? 0) + 1 }))
       options.onSaved?.()
@@ -1159,30 +1185,23 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         const explained = isValidation || isForbidden || isUnavailable || isOtherUser
         const lostBranch = isBranchLockout(err)
         const refusal = err instanceof SaveApiError ? err : undefined
-        notifications.show({
-          ...(lostBranch ? { id: branchLockoutToastId(branch) } : {}),
-          ...(refusal?.unshownText ? { id: `canopy-save-unshown-text-${currentId}` } : {}),
-          ...(isValidation ? { title: 'Save rejected' } : {}),
-          ...(isForbidden ? { title: 'Save not allowed' } : {}),
-          ...(isUnavailable ? { title: 'Not saved yet' } : {}),
-          message: refusal?.unshownText
-            ? createElement(NoteNotSavedMessage, {
-                message: refusal.message,
-                note: refusal.unshownText,
-                hint: '',
-                noun: 'text',
-              })
-            : explained
+        if (refusal?.unshownText) {
+          showUnshownText(branch, currentId, refusal.message, refusal.unshownText)
+        } else {
+          notifications.show({
+            ...(lostBranch ? { id: branchLockoutToastId(branch) } : {}),
+            ...(isValidation ? { title: 'Save rejected' } : {}),
+            ...(isForbidden ? { title: 'Save not allowed' } : {}),
+            ...(isUnavailable ? { title: 'Not saved yet' } : {}),
+            message: explained
               ? (accessRefusalMessage(refusal?.code) ?? err.message)
               : 'Save failed',
-          color: isUnavailable ? 'yellow' : 'red',
-          // No longer being able to open the branch needs the user to choose another.
-          autoClose:
-            lostBranch || refusal?.unshownText
-              ? false
-              : getNotificationDuration(explained ? 8000 : 6000),
-          withCloseButton: true,
-        })
+            color: isUnavailable ? 'yellow' : 'red',
+            // No longer being able to open the branch needs the user to choose another.
+            autoClose: lostBranch ? false : getNotificationDuration(explained ? 8000 : 6000),
+            withCloseButton: true,
+          })
+        }
         if (lostBranch) latestOptionsRef.current.onBranchAccessLost?.()
       }
     } finally {

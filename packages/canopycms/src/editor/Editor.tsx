@@ -348,6 +348,7 @@ const EditorContent: React.FC<EditorProps> = ({
   const [branchOverlayOpen, setBranchOverlayOpen] = useState(false)
   // Read as a create finishes: the drawer, while open, says so itself.
   const branchManagerOpenRef = useRef(branchManagerOpen)
+  branchManagerOpenRef.current = branchManagerOpen
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -355,7 +356,6 @@ const EditorContent: React.FC<EditorProps> = ({
       mountedRef.current = false
     }
   }, [])
-  branchManagerOpenRef.current = branchManagerOpen
   // The Share dialog opened from the top bar or a create's toast, kept after closing so it can exit.
   const [barShare, setBarShare] = useState<{
     /** The branch as it was when opened; the listing's copy stands in once it has one. */

@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import type { NotificationData } from '@mantine/notifications'
 import {
@@ -1253,6 +1253,65 @@ describe('useDraftManager', () => {
           expect(body.message).toBe('It was not saved as a new entry: x')
           expect(body.actionLabel).toBe('Save as new entry')
           expect(result.current.drafts.abc123def456).toEqual({ title: 'Draft' })
+        })
+
+        it('replaces the text a refused save handed back, and takes it down once one saves', async () => {
+          mockGetEntryVersion.mockReturnValue(100)
+          const refusal = (text: string) =>
+            new SaveApiError(422, 'Copy it here', undefined, undefined, text)
+          mockSaveEntry
+            .mockRejectedValueOnce(refusal('First'))
+            .mockRejectedValueOnce(refusal('Second'))
+            .mockResolvedValueOnce({ title: 'Draft' })
+          const { result } = renderHook((props) => useDraftManager(props), {
+            initialProps: versionedOptions,
+          })
+          act(() => {
+            result.current.setDrafts({ abc123def456: { title: 'Draft' } })
+          })
+          const { notifications } = await import('@mantine/notifications')
+          const up = new Map<string, unknown>()
+          const { show, hide } = vi.mocked(notifications)
+          // As Mantine's: an id already up is not shown again.
+          show.mockImplementation((toast) => {
+            if (!up.has(toast.id!)) up.set(toast.id!, (toast.message as ReactElement)?.props)
+            return toast.id!
+          })
+          hide.mockImplementation((id) => {
+            up.delete(id)
+            return id
+          })
+          onTestFinished(() => {
+            show.mockReset()
+            hide.mockReset()
+          })
+          const save = () =>
+            act(async () => {
+              await result.current.handleSave()
+            })
+          await save()
+          await save()
+          expect([...up.values()]).toEqual([expect.objectContaining({ note: 'Second' })])
+          expect([...up.keys()][0]).toContain(versionedOptions.branchName)
+          await save()
+          expect(up.size).toBe(0)
+        })
+
+        it('hands back text the form does not show, and still offers the create', async () => {
+          mockRecreateEntry.mockRejectedValue(
+            new SaveApiError(422, 'Copy it here', undefined, undefined, 'Hidden'),
+          )
+          await renderAfterGone()
+          await clickSaveAsNewEntry()
+
+          expect(goneToastBody(await lastGoneToast()).actionLabel).toBe('Save as new entry')
+          const { notifications } = await import('@mantine/notifications')
+          const shown = vi.mocked(notifications.show).mock.lastCall![0]
+          expect(shown.autoClose).toBe(false)
+          expect((shown.message as ReactElement).props).toMatchObject({
+            message: 'Copy it here',
+            note: 'Hidden',
+          })
         })
 
         it('says it was not saved when the failure has no server reason', async () => {

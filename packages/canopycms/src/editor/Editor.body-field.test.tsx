@@ -388,6 +388,23 @@ describe('Editor: a body field not named body', () => {
     expect(saves).toEqual([])
   })
 
+  it.each([
+    ['two texts that can each be the body', { prose: 'Loaded body', body: 'Two' }],
+    ['a blank body beside the text', { body: '', prose: 'Two' }],
+  ])('guesses at no body, from a draft with %s', async (_, draft) => {
+    mockConsole()
+    restoreDraft({ title: 'Drafted', ...draft })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() =>
+      expect(vi.mocked(notifications.show)).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Save rejected', autoClose: false }),
+      ),
+    )
+    expect(saves).toEqual([])
+  })
+
   it('keeps a frontmatter key named body that the file itself has', async () => {
     stubApi({ ...stored, data: { title: 'Hello', body: 'Stray' } })
     renderEditor()

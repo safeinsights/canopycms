@@ -210,7 +210,7 @@ export function EditorAuthGate({
     void check(false)
   }, [check])
 
-  // The one way a mounted editor learns that its user changed: every trigger calls this. An
+  // The one way a signed-in editor learns that its user changed: every trigger calls this. An
   // unanswered check changes nothing, as the server refuses the editor's requests meanwhile.
   const recheckIdentity = useCallback(async () => {
     const seq = ++latestCheck.current

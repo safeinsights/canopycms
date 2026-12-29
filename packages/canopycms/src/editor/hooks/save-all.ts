@@ -61,6 +61,8 @@ export const SAVE_ALL_REASONS = {
     'It was deleted since your edits started, so it wasn\'t saved. Choose "Save as new entry" to keep your changes.',
   goneUnchecked:
     'It was deleted or renamed since your edits started, so it wasn\'t saved, and the editor couldn\'t check which. Choose "Refresh branch" in the branch menu: if it was renamed, your changes moved with it.',
+  unshownText:
+    'It holds unsaved text the form can\'t show. Open it and choose "Save" to see and copy that text.',
   otherUser:
     'This browser is now signed in as a different user. Your unsaved changes are kept on this device. Reload the page to continue.',
   failed: 'Save failed. Try again.',
@@ -106,6 +108,7 @@ export function classifySaveAllError(
     return { kind: 'conflict', reason: changed ? SAVE_ALL_REASONS.staleBase : err.serverMessage }
   }
   if (err.code === SCHEMA_UNAVAILABLE_CODE) return { kind: 'blocked', reason: err.message }
+  if (err.unshownText) return { kind: 'blocked', reason: SAVE_ALL_REASONS.unshownText }
   if (err.status === 422) {
     return { kind: 'invalid', reason: err.message, fieldErrors: !!err.fieldErrors?.length }
   }
