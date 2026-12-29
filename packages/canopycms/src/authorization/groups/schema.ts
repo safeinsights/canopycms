@@ -1,5 +1,6 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import type { CanopyUserId, CanopyGroupId } from '../../types'
+import { settingsUpdatedAtSchema } from '../settings-updated-at'
 
 /**
  * Schema for .canopycms/groups.json
@@ -11,7 +12,7 @@ export const GroupsFileSchema = z.object({
   // silently stripped by this non-strict zod parse.
   version: z.number().int().nonnegative().optional(),
   writeId: z.string().optional(),
-  updatedAt: z.string().datetime(),
+  updatedAt: settingsUpdatedAtSchema,
   updatedBy: z.string() as z.ZodType<CanopyUserId>,
   groups: z.array(
     z.object({

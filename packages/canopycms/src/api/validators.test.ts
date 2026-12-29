@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 import {
   branchNameSchema,
   logicalPathSchema,
@@ -47,7 +47,7 @@ describe('API validators', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(z.ZodError)
         if (error instanceof z.ZodError) {
-          expect(error.errors[0].message).toContain('space')
+          expect(error.issues[0].message).toContain('space')
         }
       }
     })
@@ -82,7 +82,7 @@ describe('API validators', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(z.ZodError)
         if (error instanceof z.ZodError) {
-          expect(error.errors[0].message).toContain('traversal')
+          expect(error.issues[0].message).toContain('traversal')
         }
       }
     })
@@ -121,7 +121,7 @@ describe('API validators', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(z.ZodError)
         if (error instanceof z.ZodError) {
-          expect(error.errors[0].message).toContain('invalid')
+          expect(error.issues[0].message).toContain('invalid')
         }
       }
     })
@@ -168,7 +168,7 @@ describe('API validators', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(z.ZodError)
         if (error instanceof z.ZodError) {
-          expect(error.errors[0].message).toContain('separator')
+          expect(error.issues[0].message).toContain('separator')
         }
       }
     })
@@ -253,7 +253,7 @@ describe('API validators', () => {
         expect(error).toBeInstanceOf(z.ZodError)
         if (error instanceof z.ZodError) {
           // Should have errors for both fields
-          expect(error.errors.length).toBeGreaterThanOrEqual(1)
+          expect(error.issues.length).toBeGreaterThanOrEqual(1)
         }
       }
     })

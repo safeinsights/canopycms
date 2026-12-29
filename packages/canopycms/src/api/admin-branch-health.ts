@@ -13,7 +13,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { z } from 'zod'
+import * as z from 'zod'
 import { simpleGit } from 'simple-git'
 
 import type { BranchAccessControl, BranchAddBy, BranchMetadata } from '../types'

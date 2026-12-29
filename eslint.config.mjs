@@ -249,8 +249,7 @@ const eslintConfig = [
   // relevant rule was disabled, and the project-wide rule (above) would not have
   // helped anyway: it already allows warn/error/info.
   //
-  // Two invariants that were prose-only until 2026-08-23, both with silent,
-  // data-shaped failure modes that no test would notice.
+  // Invariants with silent failure modes that no test would notice.
   //
   // `ignores` deliberately excludes `**/worker/**`: flat config REPLACES a rule's
   // options rather than merging them, so the worker block below (which sets its
@@ -277,6 +276,13 @@ const eslintConfig = [
           selector: "CallExpression[callee.name='matter'][arguments.length<2]",
           message:
             "Call matter(raw, {}) with an options object, or justify a single-argument call with an eslint-disable naming which hazard does not apply. gray-matter keeps a PROCESS-GLOBAL cache keyed by file content: (1) a cache hit returns an object with `.matter` missing, which made comment preservation a preserve-on-first-save/drop-on-every-save-after bug, and (2) every caller parsing the same bytes gets the SAME `data` instance, so mutating it in place leaks one entry's body into an unrelated later parse. Both have already shipped once.",
+        },
+        {
+          // Every form but `import * as z from 'zod'` and `import type`.
+          selector:
+            ":matches(ImportDeclaration[source.value=/^zod(\\u002F|$)/][importKind!='type'] > :not(ImportNamespaceSpecifier, Literal), ExportNamedDeclaration[source.value=/^zod(\\u002F|$)/], ExportAllDeclaration[source.value=/^zod(\\u002F|$)/])",
+          message:
+            "Write `import * as z from 'zod'`. Any other form can keep all of zod, every language's messages included, in a browser bundle that reaches a config schema.",
         },
       ],
     },
