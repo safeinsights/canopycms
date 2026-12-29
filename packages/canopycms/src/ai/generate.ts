@@ -7,7 +7,6 @@
  */
 
 import path from 'node:path'
-import fs from 'node:fs/promises'
 
 import { minimatch } from 'minimatch'
 
@@ -21,7 +20,7 @@ import {
   type ContentIdIndex,
 } from '../content-id-index'
 import { hasTraversalSequence } from '../paths'
-import { getErrorMessage, isNodeError } from '../utils/error'
+import { getErrorMessage } from '../utils/error'
 import { buildResolvedReference } from '../entry-schema'
 import { entryToMarkdown, frontmatterTitle, type ReferenceRendering } from './json-to-markdown'
 import {
@@ -34,6 +33,7 @@ import {
 } from './references'
 import { resolveEntryLinksInText, type EntryLinkUrlResolver } from '../entry-link-resolver'
 import { computeEntryUrl } from '../utils/entry-url'
+import { readRegularFile } from '../utils/sibling-file'
 import { isNoindexEntry, type SeoFieldLocation } from '../static/seo'
 import type {
   AIContentConfig,
@@ -552,16 +552,7 @@ function makeReadSibling(dir: string): (name: string) => Promise<string | null> 
     const abs = path.resolve(resolvedDir, name)
     // Defense in depth: the resolved file must sit directly inside `dir`.
     if (path.dirname(abs) !== resolvedDir) return null
-    try {
-      // lstat (not stat) so a symlink in the entry dir can't redirect the read outside it:
-      // lstat reports the link itself, whose isFile() is false, so it's rejected as a non-file.
-      const stats = await fs.lstat(abs)
-      if (!stats.isFile()) return null
-      return await fs.readFile(abs, 'utf8')
-    } catch (err) {
-      if (isNodeError(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null
-      throw err
-    }
+    return readRegularFile(abs, name)
   }
 }
 

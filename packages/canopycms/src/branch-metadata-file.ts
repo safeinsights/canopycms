@@ -23,6 +23,7 @@ import type {
   PullRequestState,
   SyncStatus,
 } from './types'
+import { isUnlinkedWithin, openRegularFile } from './utils/contained-file'
 import { getErrorMessage, isNotFoundError } from './utils/error'
 import { BranchMetadataCorruptError } from './branch-metadata-error'
 
@@ -201,6 +202,20 @@ function describeSchemaIssues(issues: readonly z.core.$ZodIssue[]): string {
 }
 
 /**
+ * Refuses a branch whose `.canopy-meta` or `branch.json` is a symbolic link, as a committed one
+ * can be. Comments and conflict records rely on this check; the content-write lock and generation
+ * bumps make their own. A writer that creates the directory calls it too.
+ *
+ * @throws BranchMetadataCorruptError
+ */
+export async function assertUnlinkedMetadata(branchRoot: string): Promise<void> {
+  const root = path.resolve(branchRoot)
+  if (!(await isUnlinkedWithin(root, branchMetadataFilePath(root)))) {
+    throw new BranchMetadataCorruptError(root, 'It is, or is reached through, a symbolic link')
+  }
+}
+
+/**
  * Read, parse and validate `branch.json`, with no locking, no OCC and no side
  * effects. Callers distinguish three outcomes: `null` when the file does not
  * exist (an un-provisioned or non-branch directory),
@@ -211,16 +226,17 @@ export async function readBranchMetadataFile(
   branchRoot: string,
 ): Promise<BranchMetadataFile | null> {
   const resolvedRoot = path.resolve(branchRoot)
-  let raw: string
-  try {
-    raw = await fs.readFile(branchMetadataFilePath(resolvedRoot), 'utf8')
-  } catch (err: unknown) {
-    if (isNotFoundError(err)) {
-      return null
-    }
+  await assertUnlinkedMetadata(resolvedRoot)
+  const file = await openRegularFile(branchMetadataFilePath(resolvedRoot))
+  if (file) return parseBranchMetadataFile(resolvedRoot, file.bytes.toString('utf8'))
+  const metaDir = await fs.lstat(path.join(resolvedRoot, BRANCH_META_DIR)).catch((err: unknown) => {
+    if (isNotFoundError(err)) return null
     throw err
+  })
+  if (metaDir && !metaDir.isDirectory()) {
+    throw new BranchMetadataCorruptError(resolvedRoot, `${BRANCH_META_DIR} is not a directory`)
   }
-  return parseBranchMetadataFile(resolvedRoot, raw)
+  return null
 }
 
 /**

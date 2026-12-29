@@ -30,6 +30,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import * as z from 'zod'
+
 import { withLock } from '../utils/async-mutex'
 import {
   writeOccJsonFile,
@@ -38,7 +40,8 @@ import {
   OccWriteConflictError,
   type OccWriteResult,
 } from '../utils/occ-json-write'
-import { isNotFoundError } from '../utils/error'
+import { getErrorMessage, isNotFoundError } from '../utils/error'
+import { canopyLogError } from '../utils/logger'
 
 /**
  * Thrown when the lock/OCC-retry stack in {@link mutateSettingsJsonFile}
@@ -65,6 +68,21 @@ export class SettingsVersionConflictError extends Error {
     super(message)
     this.name = 'SettingsVersionConflictError'
   }
+}
+
+/**
+ * A settings file's failed read, for whoever asked: a page can show the error a request gets, and
+ * the JSON parser's message quotes the file while a filesystem error names its path. The server log
+ * keeps the cause.
+ */
+export function settingsReadError(name: string, err: unknown): Error {
+  canopyLogError(`CanopyCMS: could not read ${name.toLowerCase()}:`, getErrorMessage(err))
+  if (err instanceof SyntaxError) return new Error(`${name} is not valid JSON`)
+  if (err instanceof z.ZodError) {
+    const fields = err.issues.map((issue) => issue.path.join('.') || 'the file')
+    return new Error(`${name} is not a settings file. Invalid: ${[...new Set(fields)].join(', ')}`)
+  }
+  return new Error(`${name} could not be read`)
 }
 
 /**

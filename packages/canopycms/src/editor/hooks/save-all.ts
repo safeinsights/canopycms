@@ -1,6 +1,6 @@
 import type { LogicalPath } from '../../paths/types'
 import type { ApiErrorCode } from '../../api/types'
-import { ENTRY_CHANGED_MESSAGE } from '../../api/entries-constants'
+import { CHANGES_KEPT_MESSAGE, ENTRY_CHANGED_MESSAGE } from '../../api/entries-constants'
 import { SCHEMA_UNAVAILABLE_CODE } from '../unavailable-entry-type'
 import { isUnanswered } from '../unanswered'
 import { accessRefusalMessage, EDITOR_ACTIONS } from '../copy'
@@ -110,7 +110,9 @@ export function classifySaveAllError(
   if (err.code === SCHEMA_UNAVAILABLE_CODE) return { kind: 'blocked', reason: err.message }
   if (err.unshownText) return { kind: 'blocked', reason: SAVE_ALL_REASONS.unshownText }
   if (err.status === 422) {
-    return { kind: 'invalid', reason: err.message, fieldErrors: !!err.fieldErrors?.length }
+    // The result says once, for every entry, that its changes are kept.
+    const reason = err.message.replace(` ${CHANGES_KEPT_MESSAGE}`, '')
+    return { kind: 'invalid', reason, fieldErrors: !!err.fieldErrors?.length }
   }
   // A path rule's refusal says only "Forbidden"; the guards' own refusals explain themselves.
   if (err.status === 403) {

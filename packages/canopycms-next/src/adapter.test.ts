@@ -1,26 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 
-// Mock next/server before any imports.
-// NextResponse must be both a constructor (adapter.ts does
-// `new NextResponse(body, init)` for binary responses) and expose the
-// static `.json()` factory (used for the JSON response path).
-vi.mock('next/server', () => {
-  class MockNextResponse {
-    body: any
-    status: number
-    headers: any
-    constructor(body?: any, init?: any) {
-      this.body = body
-      this.status = init?.status ?? 200
-      this.headers = init?.headers
-    }
-    static json(body: any, init?: any) {
-      return { body, status: init?.status ?? 200, headers: init?.headers }
-    }
-  }
-  return { NextResponse: MockNextResponse }
-})
-
 // Mock canopycms/http's createCanopyRequestHandler to return a controlled
 // response, but keep every other real export (isCanopyBinaryResponse,
 // jsonResponse, etc.) - adapter.ts's toNextResponse() calls
@@ -64,7 +43,7 @@ describe('Next.js adapter', () => {
   })
 
   describe('createCanopyCatchAllHandler', () => {
-    it('converts NextRequest to CanopyRequest and returns NextResponse', async () => {
+    it('converts NextRequest to CanopyRequest and returns a Response', async () => {
       const handler = createCanopyCatchAllHandler({
         services: {} as any,
         authPlugin: mockAuthPlugin,
@@ -77,12 +56,12 @@ describe('Next.js adapter', () => {
         json: async () => undefined,
       } as any
 
-      const response: any = await handler(mockNextRequest, {
+      const response = await handler(mockNextRequest, {
         params: { canopycms: ['branches'] },
       })
 
       expect(response.status).toBe(200)
-      expect(response.body).toHaveProperty('ok', true)
+      expect(await response.json()).toHaveProperty('ok', true)
     })
 
     it('handles Next.js 14 direct params object', async () => {
@@ -99,7 +78,7 @@ describe('Next.js adapter', () => {
       } as any
 
       // Next.js 14 style - params is a direct object
-      const response: any = await handler(mockNextRequest, {
+      const response = await handler(mockNextRequest, {
         params: { canopycms: ['branches'] },
       })
 
@@ -120,7 +99,7 @@ describe('Next.js adapter', () => {
       } as any
 
       // Next.js 15 style - params is a Promise
-      const response: any = await handler(mockNextRequest, {
+      const response = await handler(mockNextRequest, {
         params: Promise.resolve({ canopycms: ['branches'] }),
       })
 
@@ -140,12 +119,12 @@ describe('Next.js adapter', () => {
         json: async () => ({ branch: 'b' }),
       } as any
 
-      const response: any = await handler(mockNextRequest, {
+      const response = await handler(mockNextRequest, {
         params: { canopycms: ['branches', ''] },
       })
 
       // The mocked core handler answers with branch data only for exactly ['branches'].
-      expect(response.body).toEqual({ ok: true, status: 200, data: { branches: [] } })
+      expect(await response.json()).toEqual({ ok: true, status: 200, data: { branches: [] } })
     })
 
     it('handles missing params gracefully', async () => {
@@ -162,7 +141,7 @@ describe('Next.js adapter', () => {
       } as any
 
       // No params at all
-      const response: any = await handler(mockNextRequest, undefined)
+      const response = await handler(mockNextRequest, undefined)
 
       expect(response.status).toBe(404)
     })
@@ -190,13 +169,14 @@ describe('Next.js adapter', () => {
 
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
-        const response: any = await handler(mockNextRequest, {
+        const response = await handler(mockNextRequest, {
           params: { canopycms: ['branches'] },
         })
 
         expect(response.status).toBe(500)
-        expect(response.body).toHaveProperty('ok', false)
-        const error = response.body.error ?? ''
+        const body = await response.json()
+        expect(body).toHaveProperty('ok', false)
+        const error = body.error ?? ''
         expect(error).not.toContain('ghp_secret789')
         expect(error).not.toContain('/mnt/efs')
         expect(error).toContain('***@github.com')
@@ -234,18 +214,18 @@ describe('Next.js adapter', () => {
 
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
-        const response: any = await handler(mockNextRequest, {
+        const response = await handler(mockNextRequest, {
           params: { canopycms: ['branches'] },
         })
 
         expect(response.status).toBe(503)
-        expect(response.body).toEqual({
+        expect(await response.json()).toEqual({
           ok: false,
           status: 503,
           error:
             'CMS worker not ready — it may still be starting. Try again in a minute; if this persists, ask an admin to check the CMS worker.',
         })
-        expect(response.headers).toEqual({ 'Retry-After': '30' })
+        expect(response.headers.get('Retry-After')).toBe('30')
       } finally {
         errorSpy.mockRestore()
       }
@@ -326,7 +306,7 @@ describe('binary responses (M2 plumbing)', () => {
       json: async () => undefined,
     }) as any
 
-  it('converts a Uint8Array CanopyBinaryResponse to NextResponse bytes + headers', async () => {
+  it('converts a Uint8Array CanopyBinaryResponse to a Response with its bytes and headers', async () => {
     const { createCanopyRequestHandler } = await import('canopycms/http')
     const bytes = new Uint8Array([1, 2, 3, 4])
     vi.mocked(createCanopyRequestHandler).mockReturnValueOnce(async () => ({
@@ -341,19 +321,16 @@ describe('binary responses (M2 plumbing)', () => {
     }))
 
     const handler = createCanopyCatchAllHandler({ services: {} as any, authPlugin: mockAuthPlugin })
-    const response: any = await handler(mockGetRequest(['assets', 'hash', 'file.png']), {
+    const response = await handler(mockGetRequest(['assets', 'hash', 'file.png']), {
       params: { canopycms: ['assets', 'hash', 'file.png'] },
     })
 
     expect(response.status).toBe(200)
-    // toEqual (not toBe): adapter.ts copies the Uint8Array through a fresh
-    // ArrayBuffer-backed view to satisfy the DOM lib's BodyInit typing -
-    // same bytes, different reference.
-    expect(response.body).toEqual(bytes)
-    expect(response.headers).toEqual({
-      'Content-Type': 'image/png',
-      'Cache-Control': 'public, max-age=60',
-      ETag: '"abc123"',
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
+    expect(Object.fromEntries(response.headers)).toEqual({
+      'content-type': 'image/png',
+      'cache-control': 'public, max-age=60',
+      etag: '"abc123"',
     })
   })
 
@@ -367,14 +344,14 @@ describe('binary responses (M2 plumbing)', () => {
     }))
 
     const handler = createCanopyCatchAllHandler({ services: {} as any, authPlugin: mockAuthPlugin })
-    const response: any = await handler(mockGetRequest(['assets', 'raw', 'assets', 'x.png']), {
+    const response = await handler(mockGetRequest(['assets', 'raw', 'assets', 'x.png']), {
       params: { canopycms: ['assets', 'raw', 'assets', 'x.png'] },
     })
 
     expect(response.status).toBe(302)
-    expect(response.headers).toEqual({
-      'Cache-Control': 'no-store',
-      Location: 'https://bucket.example/x?sig=1',
+    expect(Object.fromEntries(response.headers)).toEqual({
+      'cache-control': 'no-store',
+      location: 'https://bucket.example/x?sig=1',
     })
   })
 
@@ -395,7 +372,7 @@ describe('binary responses (M2 plumbing)', () => {
     }))
 
     const handler = createCanopyCatchAllHandler({ services: {} as any, authPlugin: mockAuthPlugin })
-    const response: any = await handler(mockGetRequest(['assets', 'hash', 'doc.pdf']), {
+    const response = await handler(mockGetRequest(['assets', 'hash', 'doc.pdf']), {
       params: { canopycms: ['assets', 'hash', 'doc.pdf'] },
     })
 
@@ -416,22 +393,21 @@ describe('binary responses (M2 plumbing)', () => {
     }))
 
     const handler = createCanopyCatchAllHandler({ services: {} as any, authPlugin: mockAuthPlugin })
-    const response: any = await handler(mockGetRequest(['assets', 'hash', 'icon.svg']), {
+    const response = await handler(mockGetRequest(['assets', 'hash', 'icon.svg']), {
       params: { canopycms: ['assets', 'hash', 'icon.svg'] },
     })
 
-    expect(response.headers).toEqual({ 'Content-Type': 'image/svg+xml' })
-    expect(response.headers).not.toHaveProperty('Content-Disposition')
+    expect(Object.fromEntries(response.headers)).toEqual({ 'content-type': 'image/svg+xml' })
   })
 
   it('leaves the JSON response path unaffected (regression)', async () => {
     const handler = createCanopyCatchAllHandler({ services: {} as any, authPlugin: mockAuthPlugin })
-    const response: any = await handler(mockGetRequest(['branches']), {
+    const response = await handler(mockGetRequest(['branches']), {
       params: { canopycms: ['branches'] },
     })
 
     expect(response.status).toBe(200)
-    expect(response.body).toEqual({ ok: true, status: 200, data: { branches: [] } })
+    expect(await response.json()).toEqual({ ok: true, status: 200, data: { branches: [] } })
   })
 })
 

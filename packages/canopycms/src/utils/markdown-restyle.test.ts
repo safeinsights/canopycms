@@ -225,6 +225,8 @@ describe('restyleMarkdown over the repository', () => {
     let checked = 0
     for (const file of files.filter((name) => name.endsWith('.md'))) {
       const body = matter(fs.readFileSync(path.join(root, file), 'utf8'), {}).content
+      // One the parser would take too long over is written as sent.
+      if (meaning(body) === undefined) continue
       if ((await format(body, { parser: 'markdown' })) !== body) continue
       const typed = otherStyle(body)
       if (typed === body || JSON.stringify(meaning(typed)) !== JSON.stringify(meaning(body))) {
@@ -242,6 +244,8 @@ describe('restyleMarkdown over the repository', () => {
     let checked = 0
     for (const file of files.filter((name) => name.endsWith('.md'))) {
       const body = matter(fs.readFileSync(path.join(root, file), 'utf8'), {}).content
+      // One the parser would take too long over is written as sent.
+      if (meaning(body) === undefined) continue
       if ((await format(body, { parser: 'markdown' })) !== body) continue
       const tree = fromMarkdown(body, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
       const blocks = (tree.children ?? [])

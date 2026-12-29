@@ -602,7 +602,7 @@ describe('services submitBranch', () => {
         'a.txt',
         ...entries,
       ])
-      const stat = vi.spyOn(fs, 'stat')
+      const stat = vi.spyOn(fs, 'lstat')
 
       await services.submitBranch({ context })
 
@@ -1157,6 +1157,9 @@ describe('services submitBranch', () => {
       await expect(services.submitBranch({ context })).rejects.toBeInstanceOf(
         ContentWriteLockBusyError,
       )
+      await expect(
+        services.commitFiles({ context, files: 'a.txt', message: 'unused' }),
+      ).rejects.toBeInstanceOf(ContentWriteLockBusyError)
       expect(await localSha()).toBe(before)
     })
 

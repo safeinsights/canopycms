@@ -26,12 +26,13 @@
  */
 import type { CanopyUser } from './user'
 import type { CanopyServices } from './services'
-import type { ReadContentInput, ContentReadMeta } from './content-reader'
+import type { ReadContentInput, ContentReadMeta, ContentReadResult } from './content-reader'
 import type { BranchContext } from './types'
 import type { FlatSchemaItem } from './config'
 import { isDeployedStatic, isBuildMode, readsFromCheckout, STATIC_DEPLOY_USER } from './build-mode'
 import { createContentReaderInternal } from './content-reader'
 import { ContentStoreError } from './content-store'
+import { CallerErrors, withSafeReadErrors } from './read-error'
 import {
   createLogicalPath,
   namesNoWorkspace,
@@ -50,12 +51,16 @@ import {
 } from './content-tree'
 import {
   listEntries as listEntriesImpl,
+  matchesEntryType,
   type ContentVisibilityOptions,
   type ListEntriesOptions,
   type ListEntriesItem,
 } from './content-listing'
 import { createDebugLogger } from './utils/debug'
 import { baseBranchOf } from './utils/base-branch'
+import { getErrorMessage, redactCredentials } from './utils/error'
+import { canopyLogError } from './utils/logger'
+import { readEntrySibling } from './utils/sibling-file'
 import { CONTEXT_USER_ID } from './system-users'
 
 const log = createDebugLogger({ prefix: 'Context' })
@@ -96,7 +101,7 @@ interface ListingSource {
 /**
  * The existing branch `param` names (`resolveBranchParam`), or null. A name that cannot name one
  * is null too (`namesNoWorkspace`): it arrives from the request, so it reads as not-found rather
- * than failing the page.
+ * than failing the page. So is a branch that fails to load; the server log has the cause.
  */
 async function loadExistingBranch(
   param: string,
@@ -106,7 +111,12 @@ async function loadExistingBranch(
     return await resolveBranchParam(param, config)
   } catch (err) {
     if (namesNoWorkspace(err)) return null
-    throw err
+    // Its access list cannot be read, so the caller must not learn that the branch exists.
+    canopyLogError(
+      'CanopyCMS: a requested branch reads as missing:',
+      redactCredentials(getErrorMessage(err)),
+    )
+    return null
   }
 }
 
@@ -178,8 +188,8 @@ export interface CanopyBuildContext {
    * `meta.physicalPath` is the resolved entry file's absolute path, and is
    * **server-only**: never serialize it to the client or embed it in public
    * output, since it reveals the deployment's filesystem layout (home dir, EFS
-   * mount, branch name). It is for build-time reads of colocated artifacts, e.g.
-   * `fs.readFile(path.join(path.dirname(result.meta.physicalPath), 'profile.json'))`.
+   * mount, branch name). To read a file kept beside an entry, use `readSibling`,
+   * which checks access; a filesystem read of this path does not.
    *
    * Branch: with no `branch` it reads the active branch, provisioning its workspace if missing.
    * Any other branch must already exist and, on the request-scoped context, be readable by the
@@ -219,7 +229,7 @@ export interface CanopyBuildContext {
    * `meta.entryType`/`entryId` come free with path resolution, so one catch-all
    * route can dispatch on entry type with no extra lookup; check
    * `ContentReadMeta` first — `entryId === undefined` marks `entryType` a
-   * fallback, not a read.
+   * fallback, not a read. A route serving one type passes it as `entryType`.
    *
    * @example
    * ```ts
@@ -229,15 +239,88 @@ export interface CanopyBuildContext {
    */
   readByUrlPath: <T = unknown>(
     urlPath: string,
-    options?: { branch?: string; resolveReferences?: boolean },
+    options?: ReadByUrlPathOptions & { branch?: string },
   ) => Promise<{
     data: T
     path: string
     meta: ContentReadMeta
   } | null>
 
+  /**
+   * The UTF-8 text of `<entryId>.<name>`, a file kept beside the entry at
+   * `urlPath` that is not itself an entry: `readSibling('/data/x',
+   * 'profile.json')` reads `<x's id>.profile.json`. No other name in the
+   * directory is reachable, because it may belong to an entry this user
+   * cannot read; nor is this one when two entries there share the id.
+   *
+   * It reads the entry first, so branch and path access are the entry's own.
+   * Null when `readByUrlPath` is null, when there is no such file, when `name`
+   * is not a plain filename with an extension, and for a symlink. A file over
+   * 5 MB, any failed read, and a `name` spelled like an entry's filename
+   * (`demographics.json` is: a 12-letter word can be an id) throw, with no path
+   * or content; in a build, the entry's own error is the original. The caller
+   * parses: a `JSON.parse` error quotes the content.
+   */
+  readSibling: (
+    urlPath: string,
+    name: string,
+    options?: { branch?: string },
+  ) => Promise<string | null>
+
+  /**
+   * These reads with `branch` already applied, so one loader serves a public
+   * page (no branch) and its preview (the `?branch=` the editor names). Each is
+   * the read above with that `branch` option: the same branch access and path
+   * checks apply, and naming a branch grants nothing.
+   */
+  onBranch: (branch?: string) => BranchReads
+
   /** Underlying services */
   services: CanopyServices
+}
+
+export interface ReadByUrlPathOptions {
+  resolveReferences?: boolean
+  /** Return null unless the entry at the URL is of this type, or of one of these types. */
+  entryType?: string | readonly string[]
+}
+
+/** `CanopyBuildContext`'s reads with the branch already chosen (`onBranch`). */
+export interface BranchReads {
+  read: <T = unknown>(input: {
+    entryPath: string
+    slug?: string
+    resolveReferences?: boolean
+  }) => Promise<ContentReadResult<T>>
+  readByUrlPath: <T = unknown>(
+    urlPath: string,
+    options?: ReadByUrlPathOptions,
+  ) => Promise<ContentReadResult<T> | null>
+  listEntries: <T = Record<string, unknown>>(
+    options?: ListEntriesOptions<T>,
+  ) => Promise<ListEntriesItem<T>[]>
+  buildContentTree: <T = unknown, TEntryTypes = DefaultEntryTypes>(
+    options?: BuildContentTreeOptions<T, TEntryTypes>,
+  ) => Promise<ContentTreeNode<T>[]>
+  readSibling: (urlPath: string, name: string) => Promise<string | null>
+}
+
+/**
+ * `onBranch` over any context's reads. `branch` is spread last, so an untyped
+ * caller's own `branch` option cannot move a bound read to another branch.
+ * @internal
+ */
+export function bindReadsToBranch(
+  reads: Pick<CanopyBuildContext, keyof BranchReads>,
+  branch?: string,
+): BranchReads {
+  return {
+    read: (input) => reads.read({ ...input, branch }),
+    readByUrlPath: (urlPath, options) => reads.readByUrlPath(urlPath, { ...options, branch }),
+    listEntries: (options) => reads.listEntries({ ...options, branch }),
+    buildContentTree: (options) => reads.buildContentTree({ ...options, branch }),
+    readSibling: (urlPath, name) => reads.readSibling(urlPath, name, { branch }),
+  }
 }
 
 export interface CanopyContext extends CanopyBuildContext {
@@ -270,8 +353,11 @@ export function createCanopyContext(options: CanopyContextOptions) {
     // Dev mode follows the developer's git HEAD (no-op in prod/static or when
     // defaultActiveBranch is explicit). Same contract as the HTTP API handler —
     // switching branches mid-session updates what getCanopy() serves.
-    await services.refreshActiveBranch()
-    await services.resolvePendingBaseBranch()
+    // Only these two are wrapped: the errors a framework throws from `extractUser` must reach it.
+    await withSafeReadErrors(services.config, 'The active branch', async () => {
+      await services.refreshActiveBranch()
+      await services.resolvePendingBaseBranch()
+    })
     const user = await getUser()
 
     // Read once, so every read and listing in this request agrees on it even if
@@ -382,13 +468,13 @@ export function createCanopyContext(options: CanopyContextOptions) {
 
     const readByUrlPath: CanopyContext['readByUrlPath'] = async <T = unknown>(
       urlPath: string,
-      options?: { branch?: string; resolveReferences?: boolean },
+      options?: ReadByUrlPathOptions & { branch?: string },
     ) => {
       const contentRoot = services.config.contentRoot || 'content'
       const candidates = resolveUrlPathCandidates(urlPath, contentRoot)
       if (candidates.length === 0) return null
 
-      const { branch, resolveReferences } = options ?? {}
+      const { branch, resolveReferences, entryType } = options ?? {}
 
       // Swallow a candidate path's "not found", and FORBIDDEN so a denied or
       // anonymous read renders as the adopter's 404 rather than an unhandled
@@ -432,7 +518,11 @@ export function createCanopyContext(options: CanopyContextOptions) {
       }
 
       // One branch and schema resolve for every candidate.
-      return baseReader.readFirst<T>(inputs, isMiss)
+      const result = await baseReader.readFirst<T>(inputs, isMiss)
+      if (!result || entryType === undefined) return result
+      // Without an entryId the type is a guess (ContentReadMeta), and listings omit the file.
+      const { meta } = result
+      return meta.entryId && matchesEntryType(meta.entryType, entryType) ? result : null
     }
 
     /**
@@ -476,11 +566,15 @@ export function createCanopyContext(options: CanopyContextOptions) {
 
       const { branchRoot } = resolveBranchPaths(branchContext, operatingMode)
       const contentRootName = services.config.contentRoot || 'content'
-      const { flatSchema } = await services.branchSchemaCache.getSchema(
-        branchRoot,
-        services.entrySchemaRegistry,
-        contentRootName,
-      )
+      const resolved = await services.branchSchemaCache
+        .getSchema(branchRoot, services.entrySchemaRegistry, contentRootName)
+        .catch((err: unknown) => {
+          // A branch whose content root is a link has no content to list.
+          if (err instanceof ContentStoreError && err.code === 'NOT_FOUND') return null
+          throw err
+        })
+      if (!resolved) return null
+      const { flatSchema } = resolved
       if (!enforceAcls) return { branchRoot, flatSchema, contentRootName, visibility: {} }
 
       // The path-ACL predicate keeps an unfiltered listing on this ACL-enforcing
@@ -509,37 +603,73 @@ export function createCanopyContext(options: CanopyContextOptions) {
       options?: BuildContentTreeOptions<T, TEntryTypes> & { branch?: string },
     ) => {
       const { branch, ...treeOptions } = options ?? {}
-      const source = await resolveListingSource(branch)
-      if (!source) return []
-      return buildContentTreeImpl<T, TEntryTypes>(
-        source.branchRoot,
-        source.flatSchema,
-        source.contentRootName,
-        treeOptions,
-        source.visibility,
-      )
+      const callerErrors = new CallerErrors()
+      const guarded = {
+        ...treeOptions,
+        extract: callerErrors.wrap(treeOptions.extract),
+        filter: callerErrors.wrap(treeOptions.filter),
+        sort: callerErrors.wrap(treeOptions.sort),
+        buildPath: callerErrors.wrap(treeOptions.buildPath),
+      }
+      const list = async () => {
+        const source = await resolveListingSource(branch)
+        if (!source) return []
+        return buildContentTreeImpl<T, TEntryTypes>(
+          source.branchRoot,
+          source.flatSchema,
+          source.contentRootName,
+          guarded,
+          source.visibility,
+        )
+      }
+      return withSafeReadErrors(services.config, 'Content listing', list, callerErrors)
     }
 
     const listEntries: CanopyContext['listEntries'] = async <T = Record<string, unknown>>(
       options?: ListEntriesOptions<T> & { branch?: string },
     ) => {
       const { branch, ...listOptions } = options ?? {}
-      const source = await resolveListingSource(branch)
-      if (!source) return []
-      return listEntriesImpl<T>(
-        source.branchRoot,
-        source.flatSchema,
-        source.contentRootName,
-        listOptions,
-        source.visibility,
-      )
+      const callerErrors = new CallerErrors()
+      const guarded = {
+        ...listOptions,
+        extract: callerErrors.wrap(listOptions.extract),
+        filter: callerErrors.wrap(listOptions.filter),
+        sort: callerErrors.wrap(listOptions.sort),
+      }
+      const list = async () => {
+        const source = await resolveListingSource(branch)
+        if (!source) return []
+        return listEntriesImpl<T>(
+          source.branchRoot,
+          source.flatSchema,
+          source.contentRootName,
+          guarded,
+          source.visibility,
+        )
+      }
+      return withSafeReadErrors(services.config, 'Content listing', list, callerErrors)
     }
 
+    const readSibling: CanopyContext['readSibling'] = async (urlPath, name, options) => {
+      const branch = options?.branch
+      return withSafeReadErrors(services.config, urlPath, async () => {
+        const entry = await readByUrlPath(urlPath, { branch, resolveReferences: false })
+        if (!entry?.meta.entryId) return null
+        const branchContext = await resolveBranch(otherBranch(branch))
+        if (!branchContext) return null
+        return readEntrySibling({
+          root: resolveBranchPaths(branchContext, services.config.mode).branchRoot,
+          entryFile: entry.meta.physicalPath,
+          entryId: entry.meta.entryId,
+          name,
+        })
+      })
+    }
+
+    const reads = { read, readByUrlPath, buildContentTree, listEntries, readSibling }
     return {
-      read,
-      readByUrlPath,
-      buildContentTree,
-      listEntries,
+      ...reads,
+      onBranch: (branch) => bindReadsToBranch(reads, branch),
       services,
       user,
     }

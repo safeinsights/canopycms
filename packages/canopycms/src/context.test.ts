@@ -353,8 +353,14 @@ describe('listEntries / buildContentTree path ACLs', () => {
       extractUser: async () => REGULAR_USER,
     }).getContext()
 
-    await expect(ctx.listEntries()).rejects.toThrow('settings branch unavailable')
-    await expect(ctx.buildContentTree()).rejects.toThrow('settings branch unavailable')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(ctx.listEntries()).rejects.toMatchObject({ code: 'UNREADABLE' })
+    await expect(ctx.buildContentTree()).rejects.toMatchObject({ code: 'UNREADABLE' })
+    expect(logged.mock.calls.map((args) => args[1])).toEqual([
+      'settings branch unavailable',
+      'settings branch unavailable',
+    ])
+    logged.mockRestore()
   })
 
   describe('against the id-suffixed on-disk layout', () => {
@@ -802,13 +808,16 @@ describe('readByUrlPath', () => {
       extractUser: async () => STATIC_DEPLOY_USER,
     }).getContext()
 
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     injectNonContentStoreError = true
     try {
-      await expect(ctx.readByUrlPath('/docs/whatever')).rejects.toThrow(
-        'simulated non-ContentStoreError failure',
-      )
+      await expect(ctx.readByUrlPath('/docs/whatever')).rejects.toMatchObject({
+        code: 'UNREADABLE',
+      })
+      expect(logged.mock.calls[0]?.[1]).toBe('simulated non-ContentStoreError failure')
     } finally {
       injectNonContentStoreError = false
+      logged.mockRestore()
     }
   })
 

@@ -83,4 +83,107 @@ describe('withContentWriteLock outcomes', () => {
     expect(consoleSpy).toHaveWarned(/compromised/)
     consoleSpy.restore()
   })
+
+  /** What an acquirer taking the lock over does to the holder's lease. */
+  const revokeLease = async () => {
+    const leases = path.join(branchRoot, '.canopy-meta', 'content-write.leases')
+    for (const name of await fs.readdir(leases)) {
+      await fs.rm(path.join(leases, name), { recursive: true })
+    }
+  }
+
+  it('writes nothing when the lock is taken over between staging the text and publishing it', async () => {
+    const target = path.join(branchRoot, 'entry.md')
+    const write = fs.writeFile
+    const spy = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (...args) => {
+      await write(...args)
+      await revokeLease()
+    })
+    await expect(
+      withContentWriteLock(branchRoot, (lease) => lease.writeFile(target, 'text')),
+    ).rejects.toMatchObject({ outcome: 'not-run' })
+    spy.mockRestore()
+    await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it("reports 'unknown' for a takeover after a first change, and refuses the second", async () => {
+    const [one, two] = [path.join(branchRoot, 'one'), path.join(branchRoot, 'two')]
+    await expect(
+      withContentWriteLock(branchRoot, async (lease) => {
+        await lease.writeFile(one, 'text')
+        await revokeLease()
+        await lease.writeFile(two, 'text')
+      }),
+    ).rejects.toMatchObject({ outcome: 'unknown' })
+    expect(await fs.readFile(one, 'utf8')).toBe('text')
+    await expect(fs.stat(two)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('never reports success for work whose lock was taken over, though it wrote nothing since', async () => {
+    await expect(withContentWriteLock(branchRoot, revokeLease)).rejects.toMatchObject({
+      outcome: 'unknown',
+    })
+  })
+
+  it('leaves no staged file behind when a write fails for another reason', async () => {
+    const dir = path.join(branchRoot, 'a-directory')
+    await fs.mkdir(path.join(dir, 'x'), { recursive: true })
+    await withContentWriteLock(branchRoot, async (lease) => {
+      await expect(lease.writeFile(dir, 'text')).rejects.not.toBeInstanceOf(
+        ContentWriteLockBusyError,
+      )
+      expect(await lease.isHeld()).toBe(true)
+    })
+    expect(await fs.readdir(path.join(branchRoot, '.canopy-meta', 'content-write.leases'))).toEqual(
+      [],
+    )
+  })
+
+  it('does not evict the next holder when it was taken over before it made its lease', async () => {
+    const consoleSpy = mockConsole()
+    const marker = path.join(branchRoot, '.canopy-meta', 'content-write.lock')
+    const mkdir = fs.mkdir
+    let next: Awaited<ReturnType<typeof tryAcquireContentWriteLock>> | undefined
+    const leases = path.join(branchRoot, '.canopy-meta', 'content-write.leases')
+    const spy = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args) => {
+      if (args[0] === leases && !next) {
+        // Held up here while its marker goes stale and another process takes the lock.
+        spy.mockRestore()
+        const old = new Date(Date.now() - 31_000)
+        await fs.utimes(marker, old, old)
+        next = await tryAcquireContentWriteLock(branchRoot)
+      }
+      return mkdir(...args)
+    })
+    await expect(tryAcquireContentWriteLock(branchRoot)).rejects.toMatchObject({ code: 'ELOCKED' })
+    expect(await next?.isHeld()).toBe(true)
+    await expect(fs.stat(marker)).resolves.toBeDefined()
+    consoleSpy.restore()
+  })
+
+  it('reports a marker missing at release as a lost lock', async () => {
+    const consoleSpy = mockConsole()
+    await expect(
+      withContentWriteLock(branchRoot, () =>
+        fs.rmdir(path.join(branchRoot, '.canopy-meta', 'content-write.lock')),
+      ),
+    ).rejects.toMatchObject({ outcome: 'unknown' })
+    consoleSpy.restore()
+  })
+
+  it("answers a worker's check with no when the lock cannot be checked", async () => {
+    const consoleSpy = mockConsole()
+    const release = await tryAcquireContentWriteLock(branchRoot)
+    expect(await release.isHeld()).toBe(true)
+    const leases = path.join(branchRoot, '.canopy-meta', 'content-write.leases')
+    await fs.chmod(leases, 0)
+    try {
+      expect(await release.isHeld()).toBe(false)
+    } finally {
+      await fs.chmod(leases, 0o755)
+    }
+    await release()
+    expect(consoleSpy).toHaveWarned('Could not check the content-write lock')
+    consoleSpy.restore()
+  })
 })

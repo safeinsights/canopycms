@@ -16,7 +16,10 @@ vi.mock('@mantine/modals', () => ({
 
 vi.mock('@mantine/notifications', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@mantine/notifications')>()
-  return { ...actual, notifications: { show: vi.fn(), hide: vi.fn() } }
+  return {
+    ...actual,
+    notifications: { show: vi.fn(), clean: vi.fn(), cleanQueue: vi.fn(), hide: vi.fn() },
+  }
 })
 
 vi.mock('./PreviewFrame', () => ({

@@ -24,6 +24,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { isValidId } from './id'
+import { isUnlinkedWithin } from './utils/contained-file'
 import { isNotFoundError } from './utils/error'
 import { canopyLogWarn } from './utils/logger'
 import { type LogicalPath, type PhysicalPath, type Slug, type ContentId } from './paths'
@@ -150,9 +151,11 @@ export class ContentIdIndex {
   /**
    * Build the index by scanning filenames recursively. Duplicate embedded IDs
    * are quarantined, not thrown on — see the class doc and
-   * {@link getDuplicateIds}.
+   * {@link getDuplicateIds}. A `startPath` reached through a link holds nothing, as a link met
+   * during the scan does.
    */
   async buildFromFilenames(startPath: string = ''): Promise<void> {
+    if (!(await isUnlinkedWithin(this.root, path.join(this.root, startPath)))) return
     await this.scanDirectory(startPath)
   }
 
@@ -201,6 +204,8 @@ export class ContentIdIndex {
         if (entry.name.startsWith('.') || entry.name === '_ids_') {
           continue
         }
+        // A link is neither an entry nor a collection, as in a listing.
+        if (!entry.isDirectory() && !entry.isFile()) continue
 
         const fullRelativePath = path.join(relativePath, entry.name)
         const id = extractIdFromFilename(entry.name)

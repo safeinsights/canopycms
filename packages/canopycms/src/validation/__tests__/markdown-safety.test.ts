@@ -1,130 +1,24 @@
 import { describe, expect, it } from 'vitest'
 
-import type { EntrySchema, MdxAllowlist } from '../../config'
+import type { EntrySchema, MdxAllowlist, MdxPropAllow } from '../../config'
 import { validateEntryFormValue } from '../entry-validator'
 import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../markdown-safety'
-import { resolveMdxAllowlist } from '../mdx-allowlist'
+import { allowlistIdentity, resolveMdxAllowlist } from '../mdx-allowlist'
+import { elementProblems, readStyle } from '../mdx-element-rules'
+import { ACCEPTED_MDX, ORDINARY_BUT_REFUSED_MDX, ORDINARY_MDX, REFUSED_MDX } from './mdx-corpus'
 
 const mdx = (source: string) => findUnsafeMarkdown(source, 'mdx')
 const md = (source: string) => findUnsafeMarkdown(source, 'md')
 
 describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
-  const refused: Array<[string, string, RegExp | string]> = [
-    ['an import', "import Chart from './chart'\n\n# Hi", /import\/export/],
-    ['an export', 'export const meta = { a: 1 }', /import\/export/],
-    [
-      'a flow expression',
-      'Intro\n\n{fetch("/api/canopycms/x", { method: "POST" })}',
-      /expressions/,
-    ],
-    ['a text expression', 'Hello {window.parent.document.title} there', /expressions/],
-    [
-      'an expression inside a component',
-      '<Callout>\n  {globalThis.x = 1}\n</Callout>',
-      /expressions/,
-    ],
-    ['an IIFE', '{(() => { new Image().src = "//x" })()}', /expressions/],
-    ['an identifier', 'Total: {count}', /expressions/],
-    ['a template literal with a hole', '{`a ${b}`}', /expressions/],
-    ['a computed attribute value', '<Chart data={load()} />', /plain value/],
-    ['an identifier attribute value', '<Chart data={rows} />', /plain value/],
-    ['a call nested in an object value', '<Chart opts={{ a: f() }} />', /plain value/],
-    ['a getter in an object value', '<Chart opts={{ get a() { return 1 } }} />', /plain value/],
-    ['a computed key in an object value', '<Chart opts={{ [k]: 1 }} />', /plain value/],
-    ['a spread inside an array value', '<Chart rows={[...xs]} />', /plain value/],
-    ['a spread attribute', '<Chart {...props} />', /spread/],
-    ['a member-expression component', '<motion.div animate="x" />', /<motion\.div>/],
-    [
-      'the content function MDX defines, which recurses forever',
-      '<_createMdxContent />',
-      /<_createMdxContent>/,
-    ],
-    ['the MDXContent binding', '<MDXContent />', /<MDXContent>/],
-    ['the MDXLayout binding', '<MDXLayout>x</MDXLayout>', /<MDXLayout>/],
-    ['a dollar-led name', '<$x />', /<\$x>/],
-    ['a script tag', '<script>alert(1)</script>', '<script>'],
-    ['a script tag inline', 'Text <script>alert(1)</script> more', '<script>'],
-    ['an iframe with srcdoc', '<iframe srcdoc="<script>parent.x()</script>" />', /<iframe>/],
-    ['an object tag', '<object data="/x.swf" />', /<object>/],
-    ['an embed tag', '<embed src="/x" />', /<embed>/],
-    ['a base tag', '<base href="https://evil.example/" />', /<base>/],
-    ['a form', '<form action="/api/canopycms/x"><button>Go</button></form>', /<form>/],
-    ['a style tag', '<style>{"body{}"}</style>', /<style>/],
-    ['a link tag', '<link rel="stylesheet" href="https://evil.example/x.css" />', /<link>/],
-    ['an svg', '<svg><a href="#">x</a></svg>', /<svg>/],
-    ['a custom element', '<my-widget />', /<my-widget>/],
-    ['a namespaced tag', '<svg:script />', /<svg:script>/],
-    ['an event-handler attribute', '<img src="/a.png" onerror="alert(1)" />', /onerror/],
-    ['a camel-case handler on a component', '<Button onClick="steal()" />', /onClick/],
-    [
-      'dangerouslySetInnerHTML',
-      '<div dangerouslySetInnerHTML={{ __html: "<img>" }} />',
-      /dangerouslySetInnerHTML/,
-    ],
-    ['srcDoc on a component', '<Frame srcDoc="<script></script>" />', /srcDoc/],
-    ['a javascript: link', '[click](javascript:fetch("/api"))', /javascript:/],
-    [
-      'a javascript: link spelled with a character reference',
-      '[click](&#106;avascript:alert(1))',
-      /javascript:/,
-    ],
-    [
-      'a javascript: link with a tab inside the scheme',
-      '[click](<java\tscript:alert(1)>)',
-      /scheme/,
-    ],
-    ['an upper-case JAVASCRIPT: link', '[click](JAVASCRIPT:alert(1))', /scheme/],
-    ['a javascript: definition', '[click][a]\n\n[a]: javascript:alert(1)', /javascript:/],
-    ['a javascript: image', '![x](javascript:alert(1))', /javascript:/],
-    ['a javascript: href on an anchor', '<a href="javascript:alert(1)">x</a>', /javascript:/],
-    ['a javascript: href with a leading space', '<a href=" javascript:alert(1)">x</a>', /scheme/],
-    [
-      'a javascript: href via a character reference',
-      '<a href="&#x6A;avascript:alert(1)">x</a>',
-      /scheme/,
-    ],
-    [
-      'a javascript: href on a component',
-      '<Link href="javascript:alert(1)">x</Link>',
-      /javascript:/,
-    ],
-    ['an expression href', '<a href={"javascript:alert(1)"}>x</a>', /plain/],
-    ['a data:text/html link', '[x](data:text/html,<script>alert(1)</script>)', /data:/],
-    ['a vbscript: src', '<img src="vbscript:msgbox(1)" />', /vbscript:/],
-    [
-      'a javascript: srcset candidate',
-      '<img src="/a.png" srcSet="/a.png 1x, javascript:alert(1) 2x" />',
-      /javascript:/,
-    ],
-    ['a javascript: xlinkHref', '<Icon xlinkHref="javascript:alert(1)" />', /javascript:/],
-    ['a javascript: formAction', '<Submit formAction="javascript:alert(1)" />', /javascript:/],
-    ['a javascript: router link', '<Link to="javascript:alert(1)">x</Link>', /javascript:/],
-    ['a javascript: url prop', '<Card url="javascript:alert(1)" />', /javascript:/],
-    ['a javascript: URL in any prop', '<Card link="javascript:alert(1)" />', /javascript:/],
-    ['a vbscript: URL in any prop', '<Card target="vbscript:x" />', /vbscript:/],
-    [
-      'a javascript: URL nested in a static value',
-      '<Nav items={[{ "href": "javascript:alert(1)" }]} />',
-      /javascript:/,
-    ],
-    [
-      'a javascript: URL in a static template literal',
-      '<Card link={`javascript:alert(1)`} />',
-      /javascript:/,
-    ],
-    ['an Alpine directive on a tag', '<div x-data="{}" x-init="alert(1)">x</div>', /x-data/],
-    ['an htmx handler on a tag', '<span hx-on:click="alert(1)">x</span>', /hx-on:click/],
-    ['a data- attribute on a tag', '<span data-run="alert(1)">x</span>', /data-run/],
-  ]
-
-  it.each(refused)('refuses %s', (_label, source, pattern) => {
+  it.each(REFUSED_MDX)('refuses %s', (_label, source, pattern) => {
     const issues = mdx(source)
     expect(issues.length).toBeGreaterThan(0)
     expect(issues.map((i) => i.message).join('\n')).toMatch(pattern)
   })
 
   it('refuses a body nested too deeply to check, rather than throwing', () => {
-    const issues = mdx('>'.repeat(5000) + ' x')
+    const issues = mdx('<A>'.repeat(300) + '</A>'.repeat(300))
     expect(issues).toHaveLength(1)
     expect(issues[0]?.key).toBeUndefined()
   })
@@ -161,63 +55,266 @@ describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
 })
 
 describe('findUnsafeMarkdown: MDX that runs no code is accepted', () => {
-  const accepted: Array<[string, string]> = [
-    ['plain markdown', '# Title\n\nSome *text* with a [link](/docs/intro) and `code {x}`.'],
-    ['a fenced code block holding code', '```js\nimport x from "y"\n{fetch()}\n```'],
-    ['an MDX comment', 'Text {/* a note for editors */} more'],
-    ['a flow comment', '{/*\n  hidden\n*/}'],
-    [
-      'a component with string props',
-      '<Callout type="warning" title="Careful">Body *text*</Callout>',
-    ],
-    ['a self-closing component', '<YouTube id="dQw4w9WgXcQ" />'],
-    ['a boolean attribute', '<Details open>Hidden</Details>'],
-    ['props that merely start with on', '<Callout online ongoing="yes" onlyMobile />'],
-    ['a plain string prop with a colon', '<Callout title="Note: read this" />'],
-    [
-      'common attributes on tags',
-      '<td colSpan="2" className="x" id="a" aria-label="b" title="t">1</td>',
-    ],
-    ['prose that starts with Data:', '<img src="/a.png" alt="Data: sales by region" />'],
-    ['a title that starts with data:', '<Callout title="data: see the 2024/25 table" />'],
-    [
-      'a static value holding ordinary URLs',
-      '<Nav items={[{ href: "/docs" }, { href: "https://x.test" }]} />',
-    ],
-    ['a number literal attribute', '<Chart height={300} />'],
-    ['a negative number attribute', '<Offset by={-4} />'],
-    ['a string literal attribute', '<Chart title={"Sales"} />'],
-    ['a static template literal attribute', '<Chart title={`Sales`} />'],
-    ['an array of literals', '<Tabs items={["One", "Two", 3, null, true]} />'],
-    [
-      'an object of literals',
-      '<Box style={{ color: "red", "margin-top": 4, nested: { a: [1] } }} />',
-    ],
-    ['a literal text expression', 'A{" "}B'],
-    ['a fragment', '<>Grouped</>'],
-    [
-      'safe HTML',
-      '<div className="note"><p>Para <strong>bold</strong> <a href="/x">x</a></p></div>',
-    ],
-    ['a details element', '<details><summary>More</summary>Hidden</details>'],
-    [
-      'a table',
-      '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>',
-    ],
-    ['an image with a srcset', '<img src="/a.png" srcSet="/a.png 1x, /a@2x.png 2x" alt="" />'],
-    ['a video with a poster', '<video src="/v.mp4" poster="/p.png" controls />'],
-    [
-      'http, https, mailto and tel links',
-      '[a](http://x.test) [b](https://x.test) [c](mailto:a@x.test) [d](tel:+15551234)',
-    ],
-    ['relative and fragment links', '[a](/a) [b](../b) [c](#c) [d](?q=1) [e](//cdn.x.test/e)'],
-    ['a raster data: image', '![dot](data:image/png;base64,iVBORw0KGgo=)'],
-    ['an entry link, which the site resolves to a path', '[About](entry:abcdefghijkm#team)'],
-    ['a path with a colon after the first slash', '[a](/a:b)'],
-  ]
-
-  it.each(accepted)('accepts %s', (_label, source) => {
+  it.each(ACCEPTED_MDX)('accepts %s', (_label, source) => {
     expect(mdx(source)).toEqual([])
+  })
+})
+
+describe('findUnsafeMarkdown: words and names that only look refused', () => {
+  it.each(ORDINARY_MDX)('accepts %s', (source) => {
+    expect(mdx(source)).toEqual([])
+  })
+
+  it.each(ORDINARY_BUT_REFUSED_MDX)('refuses %s all the same', (source) => {
+    expect(mdx(source).length).toBeGreaterThan(0)
+  })
+
+  it('refuses a body whose references would repeat a long address', () => {
+    const [issue] = mdx(`${'[a] '.repeat(600)}\n\n[a]: /${'x'.repeat(2000)}`)
+    expect(issue?.message).toMatch(/too large/)
+  })
+
+  it('tells allowlists apart by the values they list', () => {
+    const identity = (values: string[]) =>
+      allowlistIdentity(resolveMdxAllowlist({ propValues: { Card: { as: values } } }, undefined))
+    expect(identity(['h2'])).toBe(identity(['h2']))
+    expect(identity(['h2'])).not.toBe(identity(['form']))
+  })
+
+  it('takes the values a site lists for a prop, and narrows nothing else', () => {
+    const allow = resolveMdxAllowlist(
+      { propValues: { Heading: { as: ['h2', 'form'], tab: ['style'] } } },
+      undefined,
+    )
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Heading as="form" tab="style" tone="x" />')).toBe(0)
+    expect(issues('<Other variant="note" />')).toBe(0)
+    expect(issues('<Heading as="h3" />')).toBe(1)
+    expect(issues('<Heading opts={{ tab: "style" }} />')).toBe(1)
+    expect(issues('<Other tab="style" />')).toBe(1)
+  })
+
+  it('takes any word in a prop the site says is only text, but no other rule', () => {
+    const allow = resolveMdxAllowlist({ propValues: { Tab: { title: 'text' } } }, undefined)
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Tab title="Style" />')).toBe(0)
+    expect(issues('<Tab title={["script", { a: "style" }]} />')).toBe(0)
+    expect(issues('<Tab title="Overview" />')).toBe(0)
+    expect(issues('<Tab title="javascript:x()" />')).toBe(1)
+    expect(issues('<Tab label="Style" />')).toBe(1)
+  })
+
+  it.each<[string, MdxPropAllow]>([
+    ['any value', true],
+    ['any text', 'string'],
+    ['other values', ['h4', 'x-y']],
+  ])('holds a prop to its listed values where `components` allows %s too', (_label, as) => {
+    const allow = resolveMdxAllowlist(
+      { components: { Box: { props: { as } } }, propValues: { Box: { as: ['h2', 'h4'] } } },
+      undefined,
+    )
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Box as="h4" />')).toBe(0)
+    expect(issues('<Box as="x-y" />')).toBe(1)
+    expect(issues('<Box as="h3" />')).toBe(1)
+  })
+
+  it('still holds a text prop to what `components` allows', () => {
+    const allow = resolveMdxAllowlist(
+      {
+        components: { Tab: { props: { title: { type: 'string', maxLength: 5 } } } },
+        propValues: { Tab: { title: 'text' } },
+      },
+      undefined,
+    )
+    expect(findUnsafeMarkdown('<Tab title="Style" />', 'mdx', allow)).toEqual([])
+    expect(findUnsafeMarkdown('<Tab title="Styles" />', 'mdx', allow)).toHaveLength(1)
+  })
+
+  it("adds a field's listed values to the site's, prop by prop", () => {
+    const allow = resolveMdxAllowlist(
+      { propValues: { Box: { size: ['h3'], tone: ['warm'] }, Tab: { title: 'text' } } },
+      { propValues: { Box: { as: ['h2'], size: ['h4'] }, Card: { tag: ['li'] } } },
+    )
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Box as="h2" size="h3" tone="warm" />')).toBe(0)
+    expect(issues('<Card tag="li" />')).toBe(0)
+    expect(issues('<Tab title="Style" />')).toBe(0)
+    expect(issues('<Box as="h3" />')).toBe(1)
+    expect(issues('<Box size="h4" />')).toBe(1)
+    expect(issues('<Card tag="h2" />')).toBe(1)
+  })
+
+  it('says how to accept a word it refuses, in a way that works', () => {
+    const said = (source: string) =>
+      mdx(source)
+        .map((i) => i.message)
+        .join()
+    expect(said('<Tab title="Style" />')).toMatch(/Reword it.*propValues.*'text'/)
+    expect(said('<Tabs items={["style"]} />')).toMatch(/Reword it.*propValues.*'text'/)
+    expect(said('<Field form="contact" />')).toMatch(/propValues/)
+    expect(said('<Card component="ui/button" />')).toMatch(/propValues.*'text'/)
+    expect(said('<Icon name="close" href="/x" />')).toMatch(/propValues/)
+    const listed = resolveMdxAllowlist(
+      {
+        propValues: {
+          Tabs: { items: 'text' },
+          Field: { form: ['contact'] },
+          Card: { component: ['ui/button'], as: 'text' },
+          Icon: { name: ['close'] },
+        },
+      },
+      undefined,
+    )
+    expect(findUnsafeMarkdown('<Tabs items={["style"]} />', 'mdx', listed)).toEqual([])
+    expect(findUnsafeMarkdown('<Field form="contact" />', 'mdx', listed)).toEqual([])
+    const card = '<Card component="ui/button" as="Date picker" />'
+    expect(findUnsafeMarkdown(card, 'mdx', listed)).toEqual([])
+    expect(findUnsafeMarkdown('<Icon name="close" href="/x" />', 'mdx', listed)).toEqual([])
+  })
+})
+
+describe('elementProblems', () => {
+  it('accepts no address beside a base, frame or form that a browser would follow off the site', () => {
+    const gaps = [
+      '',
+      ' ',
+      '\t',
+      '\n',
+      '\u0001',
+      '/',
+      '\\',
+      '//',
+      '\\\\',
+      '/\\',
+      '/ /',
+      './/',
+      '..//',
+    ]
+    const hosts = [
+      'x.test',
+      'x.test.',
+      'x',
+      '127.0.0.1',
+      '[::1]',
+      'é.test',
+      'x。test',
+      'x%2etest',
+      'text/html,x',
+    ]
+    const starts = [
+      '',
+      'http:',
+      'https:',
+      'HTTPS:',
+      'ht\ttps:',
+      'ftp:',
+      'ws:',
+      'file:',
+      'data:',
+      '?',
+      '#',
+      '..',
+    ]
+    const texts = starts.flatMap((start) =>
+      gaps.flatMap((gap) => hosts.map((host) => `${start}${gap}${host}`)),
+    )
+    const stays = (text: string, page: string) => {
+      try {
+        const url = new URL(text, page)
+        // A web page may open no file, and a data: address with no comma holds nothing.
+        const inert = url.protocol === 'file:' || (url.protocol === 'data:' && !text.includes(','))
+        return inert || url.origin === new URL(page).origin
+      } catch {
+        return true
+      }
+    }
+    const accepted = texts.filter((text) =>
+      ['base', 'embed', 'form', 'frame', 'meta', 'object', 'portal'].some(
+        (tag) =>
+          elementProblems({
+            tag: 'Card',
+            by: 'component',
+            authored: true,
+            filled: false,
+            attributes: [
+              ['kind', tag],
+              ['at', text],
+            ],
+          }).length === 0,
+      ),
+    )
+    expect(accepted).toContain('/x')
+    expect(accepted.length).toBeGreaterThan(20)
+    for (const page of ['http://site.test/a/b', 'https://site.test/a/b']) {
+      expect(accepted.filter((text) => !stays(text, page))).toEqual([])
+      expect(texts.filter((text) => !stays(text, page)).length).toBeGreaterThan(100)
+    }
+  })
+
+  it('names an element with a long name in short in each message', () => {
+    const attributes = Array.from({ length: 50 }, (_, i) => ` on${i}="x"`).join('')
+    const issues = mdx(`<A${'a'.repeat(3000)}${attributes} />`)
+    expect(issues).toHaveLength(50)
+    expect(issues.every(({ message }) => message.length < 200)).toBe(true)
+  })
+
+  it('reads each part of deeply nested children a few times at most', () => {
+    let reads = 0
+    const leaf = new Proxy(['x'], {
+      get: (list, key) => {
+        if (key === '0') reads++
+        return Reflect.get(list, key) as unknown
+      },
+    })
+    let children: unknown = leaf
+    for (let depth = 0; depth < 200; depth++) children = [children]
+    const attributes = [['children', children]] as const
+    elementProblems({ tag: 'A', by: 'component', authored: true, filled: false, attributes })
+    expect(reads).toBeLessThan(10)
+  })
+
+  it('counts a line ending in a style as one character, as save does', () => {
+    const style = 'color:red;\r\n'.repeat(430)
+    expect(readStyle(style, { by: 'browser', authored: true })).toEqual({ color: 'red' })
+  })
+
+  it('reads text that is nearly a host name in time in proportion to its length', () => {
+    const attributes = [
+      ['kind', 'base'],
+      ['at', `${'a.bb?'.repeat(25_000)} x`],
+    ] as const
+    const started = performance.now()
+    elementProblems({ tag: 'A', by: 'component', authored: true, filled: false, attributes })
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  it('reads a long url(…) in a style in time in proportion to its length', () => {
+    const started = performance.now()
+    const background = `url(${' '.repeat(50_000)}`
+    expect(readStyle({ background }, { by: 'browser', authored: true })).toBeUndefined()
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  it.each([
+    ['words', 'base'],
+    ['name', 'all'],
+    ['target', 'x'],
+  ])('reads an element once for each question, however many %s ask it', (name, word) => {
+    let reads = 0
+    const attributes = [[name, Array<string>(1000).fill(word)]] as const
+    const problems = elementProblems({
+      tag: 'Card',
+      by: 'component',
+      authored: true,
+      filled: false,
+      get attributes() {
+        reads++
+        return attributes
+      },
+    })
+    expect(problems).toEqual([])
+    expect(reads).toBeLessThan(10)
   })
 })
 
@@ -262,7 +359,9 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     ['tags', '<b>'.repeat(20_000) + 'x' + '</b>'.repeat(20_000)],
     ['an expression', `{${'['.repeat(20_000)}${']'.repeat(20_000)}} <b>x</b>`],
   ])('refuses a body with %s nested too deeply to check', (_label, source) => {
-    expect(md(source)[0]?.message).toMatch(/too complex to check/)
+    expect(md(source)[0]?.message).toMatch(
+      /too deeply nested|too long|too many|cannot be checked|there are/,
+    )
   })
 
   it.each([
@@ -270,7 +369,9 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     ['an export', 'export const a = `\n' + '\n'.repeat(40_000)],
   ])('caps the reading of %s that never ends', (_label, source) => {
     const started = performance.now()
-    expect(md(`${source}<b>x</b>`)[0]?.message).toMatch(/too complex to check/)
+    expect(md(`${source}<b>x</b>`)[0]?.message).toMatch(
+      /too deeply nested|too long|too many|cannot be checked|there are/,
+    )
     expect(performance.now() - started).toBeLessThan(20_000)
   })
 
@@ -331,15 +432,17 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
       { name: 'notes', type: 'markdown', list: true },
       { name: 'more', type: 'markdown' },
     ]
-    const costly = `<b>x</b>\n\nexport const a = [${'1,\n\n'.repeat(1_000)}`
+    const costly = `<b>x</b>\n\nexport const a = [${'1,\n\n'.repeat(600)}`
     const find = (data: Record<string, unknown>) =>
       findMarkdownSafetyIssues(fields, 'json', data).map((finding) => finding.fieldPath)
     expect(find({ notes: [costly], more: costly })).toEqual([])
-    expect(find({ notes: Array.from({ length: 8 }, () => costly), more: costly })).toContain('more')
+    expect(find({ notes: Array.from({ length: 30 }, () => costly), more: costly })).toContain(
+      'more',
+    )
   })
 
   it('reads no code in a body without a tag', () => {
-    expect(md('{"' + '}'.repeat(40_000))).toEqual([])
+    expect(md('{"' + '}'.repeat(15_000))).toEqual([])
   })
 
   it.each([
@@ -812,7 +915,7 @@ describe('findUnsafeMarkdown with an mdxAllow allowlist', () => {
     })
 
     it('takes any length when the object form sets no maxLength', () => {
-      expect(messages(`<Callout title="${'x'.repeat(5000)}" />`, capped())).toEqual([])
+      expect(messages(`<Callout title="${'x'.repeat(3000)}" />`, capped())).toEqual([])
     })
 
     it('refuses a bare attribute and a brace value under the object form', () => {

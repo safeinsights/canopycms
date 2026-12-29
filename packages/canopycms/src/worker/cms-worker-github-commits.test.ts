@@ -2112,6 +2112,16 @@ describe('bringing commits made on GitHub into a branch clone', () => {
     expect(await s.head()).toBe(tip)
   })
 
+  it('takes in a commit that adds only the retired schema cache', async () => {
+    await writeMeta(s, {})
+    const tip = await s.commitOnGitHub({ '.canopy-meta/schema-cache.json': '{}\n' })
+
+    const summary = await cycle(s)
+
+    expect(summary.failed).toEqual([])
+    expect(await s.head()).toBe(tip)
+  })
+
   it('keeps the live file when a branch added then removed it and the base moves', async () => {
     await s.commitOnGitHub({ '.canopy-meta/branch.json': '{"branch":{"status":"approved"}}\n' })
     await s.commitOnGitHub({}, 'took it out again', ['.canopy-meta/branch.json'])

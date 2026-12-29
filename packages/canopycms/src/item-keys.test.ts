@@ -107,6 +107,12 @@ describe('withItemKeys with content keys', () => {
     expect(keyOf(reversed[1])).toBe(keyOf(forward[0]))
   })
 
+  it('keys a long list of identical items in linear time', () => {
+    const keys = itemKeysAsRead(Array.from({ length: 60_000 }, () => ({})))
+    expect(new Set(keys).size).toBe(60_000)
+    expect(keys[59_999]).toBe(`${keys[0]}-60000`)
+  }, 15_000)
+
   it('suffixes identical items -2, -3 in order, the same on every call', () => {
     const data = { team: [{ name: 'Same' }, { name: 'Same' }, { name: 'Same' }] }
 

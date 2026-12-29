@@ -193,61 +193,44 @@ The `npx canopycms init` command generates a shared helper that provides the Can
 
 ```ts
 // app/lib/canopy.ts
-import { createNextCanopyContext } from 'canopycms-next'
+import { editorAuthMode } from 'canopycms'
+import { createNextCanopy } from 'canopycms-next'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import config from '../../canopycms.config'
 import { entrySchemaRegistry } from '../schemas'
 
-const canopyContextPromise = createNextCanopyContext({
+export const {
+  getCanopy,
+  getCanopyForBuild,
+  readByUrlPath,
+  read,
+  listEntries,
+  contentStaticParams,
+  routeHandlers,
+} = createNextCanopy({
   config: config.server,
   authPlugin:
-    process.env.CANOPY_AUTH_MODE === 'clerk'
-      ? createClerkAuthPlugin({ useOrganizationsAsGroups: true })
+    editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
+      ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
       : createDevAuthPlugin(),
   entrySchemaRegistry,
 })
-
-// For server component pages
-export const getCanopy = async () => {
-  const context = await canopyContextPromise
-  return context.getCanopy()
-}
-
-// For build-time functions (generateStaticParams, generateMetadata)
-export const getCanopyForBuild = async () => {
-  const context = await canopyContextPromise
-  return context.getCanopyForBuild()
-}
-
-// For API routes
-export const getHandler = async () => {
-  const context = await canopyContextPromise
-  return context.handler
-}
 ```
 
-This is the same code that `npx canopycms init` generates. It exports three helpers:
-
+- `readByUrlPath()`, `read()`, `listEntries()` -- content reads for pages: the working tree during a build, the active branch, access-checked, at request time
+- `contentStaticParams()` -- the params for `generateStaticParams`
 - `getCanopy()` -- request-scoped context with auth from the current user
-- `getCanopyForBuild()` -- non-request-scoped context with full admin privileges (for `generateStaticParams`, `generateMetadata`, build scripts)
-- `getHandler()` -- the API route handler
+- `getCanopyForBuild()` -- context with full admin privileges, for build scripts
+- `routeHandlers` -- the API route's handlers
 
 Then wire up the catch-all API route:
 
 ```ts
 // app/api/canopycms/[...canopycms]/route.ts
-import { getHandler } from '../../../lib/canopy'
-import type { NextRequest } from 'next/server'
+import { routeHandlers } from '../../../lib/canopy'
 
-const handler = getHandler()
-
-type RouteContext = { params: Promise<Record<string, string | string[]>> }
-
-export const GET = async (req: NextRequest, ctx: RouteContext) => (await handler)(req, ctx)
-export const POST = async (req: NextRequest, ctx: RouteContext) => (await handler)(req, ctx)
-export const PUT = async (req: NextRequest, ctx: RouteContext) => (await handler)(req, ctx)
-export const DELETE = async (req: NextRequest, ctx: RouteContext) => (await handler)(req, ctx)
+export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers
 ```
 
 The `authPlugin` is required and handles authentication for all API requests. See [canopycms-auth-clerk](../canopycms-auth-clerk) for Clerk integration or create your own plugin implementing the `AuthPlugin` interface.
@@ -261,27 +244,15 @@ Use `readByUrlPath` to resolve a URL path to content automatically. It tries a d
 ```ts
 // app/docs/[[...slug]]/page.tsx (catch-all server component)
 import { notFound } from 'next/navigation'
-import { getCanopy, getCanopyForBuild } from '../../lib/canopy'
-import type { DocContent } from '../../schemas'
+import { contentStaticParams, readByUrlPath } from '../../lib/canopy'
 import DocView from '../../components/DocView'
 
-// Build-time: use getCanopyForBuild() (no request scope needed)
-export async function generateStaticParams() {
-  const canopy = await getCanopyForBuild()
-  const entries = await canopy.listEntries({ rootPath: 'content/docs' })
-  // urlPath has index collapsing applied — strip the route prefix for Next.js params
-  return entries.map((entry) => ({
-    slug: entry.urlPath.replace(/^\/docs\/?/, '').split('/').filter(Boolean),
-  }))
-}
+export const generateStaticParams = () =>
+  contentStaticParams({ rootPath: 'content/docs', basePath: '/docs' })
 
-export default async function DocPage({ params }: { params: { slug?: string[] } }) {
-  const slugParts = params.slug || []
-
-  // Request-time: use getCanopy() for auth-aware reads
-  const canopy = await getCanopy()
-  const urlPath = `/docs/${slugParts.join('/')}`
-  const result = await canopy.readByUrlPath<DocContent>(urlPath)
+export default async function DocPage({ params }: { params: Promise<{ slug?: string[] }> }) {
+  const { slug = [] } = await params
+  const result = await readByUrlPath(`/docs/${slug.join('/')}`, { entryType: 'doc' })
   if (!result) return notFound()
 
   return <DocView data={result.data} />
@@ -357,7 +328,7 @@ return notFound()
 ```
 
 4. **Wire auth**
-   Provide an `authPlugin` in `createNextCanopyContext` (e.g., Clerk) so branch/path permissions can be enforced.
+   Provide an `authPlugin` in `createNextCanopy` (e.g., Clerk) so branch/path permissions can be enforced.
 
 **Permission Model:**
 

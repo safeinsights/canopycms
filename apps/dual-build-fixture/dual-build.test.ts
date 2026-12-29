@@ -70,6 +70,9 @@ const RUNTIME_PUBLISHABLE_KEY = `pk_test_${Buffer.from('canopycms-dual-build-run
 const FALLBACK_PUBLISHABLE_KEY =
   'pk_test_Y2Fub3B5Y21zLWR1YWwtYnVpbGQtZml4dHVyZS5jbGVyay5hY2NvdW50cy5kZXYk'
 
+// next.config.mjs's `editorAssetPrefix`, which only the CMS build may apply.
+const EDITOR_ASSET_PREFIX = '/edit-assets'
+
 interface BuildResult {
   ok: boolean
   output: string
@@ -285,6 +288,11 @@ describe('static build (CANOPY_BUILD=static)', () => {
     ).toEqual([])
   })
 
+  it("does not take the editor's asset prefix", () => {
+    expect(filesContaining(OUT_DIR, EDITOR_ASSET_PREFIX)).toEqual([])
+    expect(filesContaining(OUT_DIR, '/_next/static/')).not.toEqual([])
+  })
+
   it('excludes /edit and the catch-all API route', () => {
     const files = listFiles(OUT_DIR)
     const editFiles = files.filter((f) => f === 'edit.html' || f.startsWith(`edit${path.sep}`))
@@ -432,6 +440,15 @@ describe('cms build (CANOPY_BUILD=cms)', () => {
         editBody.includes(FALLBACK_PUBLISHABLE_KEY),
         `cms server's /edit rendered the layout's fallback publishable key despite ${RUNTIME_KEY_ENV} being set`,
       ).toBe(false)
+
+      // The editor's chunks are requested under the prefix, and the server answers there.
+      const chunk = /src="([^"]*\/_next\/static\/[^"]+\.js)[^"]*"/.exec(editBody)?.[1]
+      expect(chunk, 'cms /edit references no chunk').toMatch(
+        new RegExp(`^${EDITOR_ASSET_PREFIX}/_next/static/`),
+      )
+      const chunkRes = await fetch(`${origin}${chunk}`)
+      expect(chunkRes.status, `cms server did not serve ${chunk}`).toBe(200)
+      expect(chunkRes.headers.get('content-type')).toContain('javascript')
 
       // CanopyCMS's handler itself returns a JSON 404 for an unrecognized
       // sub-path (e.g. /health isn't part of its API surface), so status

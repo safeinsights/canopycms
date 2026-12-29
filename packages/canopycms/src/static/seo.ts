@@ -10,6 +10,8 @@
  * the read side cannot drift.
  */
 
+import { assetUrl, type AssetRef } from '../assets/asset-url'
+import { isValidCropRect, type CropRect } from '../assets/transform-directives'
 import {
   isAbsoluteUrl,
   joinUrlPrefix,
@@ -74,6 +76,11 @@ export interface ExtractSeoFieldsOptions {
   fallbackTitle?: string
   /** Used when the entry has no meta description. */
   fallbackDescription?: string
+  /**
+   * Used when the entry has no og:image (typically the entry's hero image): a URL, or an `image`
+   * field's value, whose crop applies.
+   */
+  fallbackOgImage?: string | AssetRef
 }
 
 /** Just the parts of `ExtractSeoFieldsOptions` that locate the fields, with no fallbacks. */
@@ -101,15 +108,28 @@ const asText = (value: unknown): string | undefined => {
 const asFlag = (value: unknown): boolean | undefined =>
   typeof value === 'boolean' ? value : undefined
 
+/** A stored crop, or undefined for anything `assetUrl` could not put in a URL. */
+const asCrop = (value: unknown): CropRect | undefined => {
+  const rect = asRecord(value)
+  const [x, y, w, h] = [rect?.x, rect?.y, rect?.w, rect?.h].map((n) =>
+    typeof n === 'number' ? n : NaN,
+  )
+  return isValidCropRect(x, y, w, h) ? { x, y, w, h } : undefined
+}
+
 /**
  * An image URL from either convention: a plain string field, or an `image` field, whose value
  * is a structured `{ src, alt, ... }` object. Supporting both means switching the recommended
- * `ogImage` field to `type: 'image'` doesn't silently drop every OG image.
+ * `ogImage` field to `type: 'image'` doesn't silently drop every OG image. A crop applies here as
+ * it does on the page, so a card never shows what the editor cropped out.
  */
 const asImageUrl = (value: unknown): string | undefined => {
   const text = asText(value)
   if (text) return text
-  return asText(asRecord(value)?.src)
+  const image = asRecord(value)
+  const src = asText(image?.src)
+  const crop = asCrop(image?.crop)
+  return src && crop ? assetUrl({ src, crop }) : src
 }
 
 const asOgType = (value: unknown): SeoOgType | undefined => {
@@ -144,7 +164,7 @@ export function extractSeoFields(
   return {
     title: asText(source?.[names.title]) ?? asText(opts.fallbackTitle),
     description: asText(source?.[names.description]) ?? asText(opts.fallbackDescription),
-    ogImage: asImageUrl(source?.[names.ogImage]),
+    ogImage: asImageUrl(source?.[names.ogImage]) ?? asImageUrl(opts.fallbackOgImage),
     ogType: asOgType(source?.[names.ogType]),
     canonical: asText(source?.[names.canonical]),
     noindex: asFlag(source?.[names.noindex]),

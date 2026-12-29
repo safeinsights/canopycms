@@ -112,6 +112,9 @@ export type MdxPropAllow =
   | { type: 'string'; maxLength?: number }
   | Array<string | number | boolean>
 
+/** See `MdxAllowlist.propValues`. */
+export type MdxPropValues = 'text' | Array<string | number | boolean>
+
 export interface MdxComponentAllow {
   /** Allowed props by name. Omitted: any prop. `{}`: none. */
   props?: Record<string, MdxPropAllow>
@@ -124,6 +127,15 @@ export interface MdxComponentAllow {
 export interface MdxAllowlist {
   /** Allowed components by name. Omitted: any plainly named component. `{}`: none. */
   components?: Record<string, MdxComponentAllow>
+  /**
+   * What a component's prop takes, by component and prop. A list closes that prop to those values:
+   * use it for one that picks an element, `{ Heading: { size: ['h2', 'h3'] } }`. `'text'` says the
+   * component only shows the prop, so a word such as `Style` is just a word there. The component's
+   * other props, and other components, stay as they are. It only narrows what `components` allows.
+   * A field's merge into the site's by prop, where its other keys replace the site's; for the same
+   * prop the field's replaces the site's, and so can open it.
+   */
+  propValues?: Record<string, Record<string, MdxPropValues>>
   /** Allowed HTML tags, from the base policy's safe set. Omitted: that whole set. `[]`: none. */
   htmlTags?: string[]
   /** `false` refuses every `{…}`, comments and plain values included. Default `true`. */
@@ -402,6 +414,27 @@ export interface EditorSignInProps {
   sessionRejected: boolean
 }
 
+/** Props for an auth provider's `SessionObserver`, which renders nothing. */
+export interface EditorSessionObserverProps {
+  /**
+   * Call on every change with the browser session's user: the id the API knows them by, null when
+   * nobody is signed in, or undefined while the provider is loading or changing it. Leaving a user,
+   * for any of these, removes the editor from the page at once; the API then decides whom to open
+   * it for. After null, that takes a new user here or the sign-in UI's `onSignedIn`.
+   */
+  onUserChange: (userId: string | null | undefined) => void
+}
+
+/** Which entries the editor's preview pane shows; see `CanopyEditorConfig.preview`. */
+export type EditorPreviewConfig =
+  | boolean
+  | {
+      /** For entries no other rule names. Default `true`. */
+      readonly default?: boolean
+      /** By entry type name, in whatever collection the type appears. */
+      readonly entryTypes?: Readonly<Record<string, boolean>>
+    }
+
 export interface CanopyEditorConfig {
   title?: string
   theme?: unknown
@@ -427,6 +460,20 @@ export interface CanopyEditorConfig {
    * value skips this prefix.
    */
   previewPrefix?: string
+  /**
+   * Switches the preview pane off, where it says "No preview for this entry." instead of framing
+   * a page: `false` for every entry, whatever `previewBase` says, or by entry type.
+   * `{ default: false, entryTypes: { post: true } }` previews posts only.
+   *
+   * The most specific rule wins: a root entry's own `previewBase` key, then `entryTypes`, then the
+   * collection's `previewBase` key (a route is on, `false` off), then `default`. A type turned on
+   * in a collection whose `previewBase` is `false` previews at its own `urlPath`.
+   *
+   * Unlike `previewBase: false`, off does not say the entry has no page: the editor still shows
+   * its URL. A type missing from `createPreviewPage`'s `views` needs no rule here, and a host's own
+   * `renderPreview` ignores this.
+   */
+  preview?: EditorPreviewConfig
   onAccountClick?: () => void
   onLogoutClick?: () => void
   AccountComponent?: React.ComponentType
@@ -435,6 +482,11 @@ export interface CanopyEditorConfig {
    * by the auth provider; absent, the editor shows a plain notice.
    */
   SignInComponent?: React.ComponentType<EditorSignInProps>
+  /**
+   * Tells the editor when the provider's user changes or signs out, so it need not wait for a
+   * request to be refused. Supplied by the auth provider; absent, only a 401 does.
+   */
+  SessionObserver?: React.ComponentType<EditorSessionObserverProps>
 }
 
 export type DefaultBranchAccess = 'allow' | 'deny'
@@ -535,7 +587,7 @@ export type ValidateEntryHook = (
  * Validated CanopyConfig - the runtime configuration object.
  */
 export interface CanopyConfig {
-  media?: MediaConfig
+  media?: MediaConfig | undefined
   defaultBranchAccess?: DefaultBranchAccess
   defaultPathAccess?: DefaultPathAccess
   defaultBaseBranch?: DefaultBaseBranch
@@ -586,7 +638,7 @@ export interface CanopyConfig {
  * Input type for config authoring (allows looser types before validation)
  */
 export interface CanopyConfigInput {
-  media?: MediaConfig
+  media?: MediaConfig | undefined
   defaultBranchAccess?: DefaultBranchAccess
   defaultPathAccess?: DefaultPathAccess
   defaultBaseBranch?: string
@@ -759,5 +811,6 @@ export interface ClientOnlyFields {
     onLogoutClick?: () => void | Promise<void>
     AccountComponent?: React.ComponentType
     SignInComponent?: React.ComponentType<EditorSignInProps>
+    SessionObserver?: React.ComponentType<EditorSessionObserverProps>
   }
 }

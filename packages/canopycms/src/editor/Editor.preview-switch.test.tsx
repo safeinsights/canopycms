@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SWRConfig } from 'swr'
 
@@ -8,7 +8,11 @@ import type { EditorEntry } from './Editor'
 import { Editor } from './Editor'
 import { ApiClientProvider } from './context'
 import { editorLayoutStorageKey } from './hooks/useEditorLayout'
-import { CANOPY_PREVIEW_MESSAGE, CANOPY_PREVIEW_READY } from './preview-bridge'
+import {
+  CANOPY_PREVIEW_MESSAGE,
+  CANOPY_PREVIEW_NAVIGATE,
+  CANOPY_PREVIEW_READY,
+} from './preview-bridge'
 import { unsafeAsContentId, unsafeAsLogicalPath } from '../paths/test-utils'
 import { mockConsole } from '../test-utils/console-spy'
 import { plainBranchPath } from '../test-utils/branch-wire'
@@ -212,7 +216,7 @@ const stubApi = () => {
   }
 }
 
-const renderEditor = () =>
+const renderEditor = (props: Partial<React.ComponentProps<typeof Editor>> = {}) =>
   renderWithProviders(
     <Editor
       entries={[hello, world]}
@@ -222,6 +226,7 @@ const renderEditor = () =>
       operatingMode="dev"
       themeOptions={{}}
       previewPrefix="/preview"
+      {...props}
     />,
   )
 
@@ -377,5 +382,143 @@ describe('the site header and footer toggle', () => {
         .getByRole('button', { name: 'Show site header and footer' })
         .getAttribute('aria-pressed'),
     ).toBe('false')
+  })
+})
+
+describe('an entry with no preview', () => {
+  const NO_PREVIEW = 'No preview for this entry.'
+  const entryMenu = () => screen.getByTestId('file-dropdown-button')
+  const open = async (entry: EditorEntry) => {
+    fireEvent.click(await screen.findByTestId(`entry-nav-item-${entry.slug}`))
+  }
+
+  it('gives way to the sentence when its page says it has no view, and is asked again', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize preview' }))
+    const status = screen.getByTestId('no-view-status')
+    expect(status.textContent).toBe('')
+
+    sayReady({ noView: true })
+    expect(iframe()).toBeNull()
+    expect(within(screen.getByTestId('preview-pane')).getByText(NO_PREVIEW)).toBeTruthy()
+    expect(status.textContent).toBe(NO_PREVIEW)
+    // Maximizing put focus on Restore, which left with the pane.
+    await waitFor(() => expect(document.activeElement).toBe(entryMenu()))
+    expect(screen.queryByTestId('preview-toolbar')).toBeNull()
+    expect(screen.getByDisplayValue('Hello title')).toBeTruthy()
+
+    // Another entry frames its own page: the report was about one entry.
+    fireEvent.click(screen.getByTestId('content-panel-toggle'))
+    await open(world)
+    await api.release(world, 'World title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(worldSrc))
+    expect(screen.queryByText(NO_PREVIEW)).toBeNull()
+
+    await open(hello)
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+  })
+
+  it('hands focus on only once the pane is gone, however soon a frame runs', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    act(() => screen.getByRole('button', { name: 'Reload preview' }).focus())
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
+      run(0)
+      return 0
+    })
+
+    sayReady({ noView: true })
+    expect(document.activeElement).toBe(entryMenu())
+  })
+
+  it('leaves focus where it is when that is outside the pane', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    const title = screen.getByDisplayValue('Hello title')
+    act(() => title.focus())
+
+    sayReady({ noView: true })
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(document.activeElement).toBe(title)
+
+    // Nor does it take focus nobody had placed.
+    fireEvent.click(screen.getByTestId('content-panel-toggle'))
+    await open(world)
+    await api.release(world, 'World title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(worldSrc))
+    act(() => (document.activeElement as HTMLElement).blur())
+    sayReady({ noView: true })
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('hands on the focus a followed link was bringing to its page', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    sayReady()
+    const from = iframe() as HTMLIFrameElement
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: CANOPY_PREVIEW_NAVIGATE, href: `${window.location.origin}/posts/world` },
+          origin: window.location.origin,
+          source: from.contentWindow,
+        }),
+      )
+    })
+    await api.release(world, 'World title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(worldSrc))
+
+    sayReady({ noView: true })
+    await waitFor(() => expect(document.activeElement).toBe(entryMenu()))
+  })
+
+  it.each([
+    ['its type is off', { entryTypes: { post: false } }],
+    ['the default is off', { default: false }],
+    ['preview is off', false],
+  ] as const)('frames nothing when %s, and still shows its URL', async (_name, preview) => {
+    const api = stubApi()
+    renderEditor({ preview })
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(screen.getByDisplayValue('Hello title')).toBeTruthy())
+    expect(iframe()).toBeNull()
+    expect(screen.getByText(NO_PREVIEW)).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('content-panel-toggle'))
+    expect((await screen.findByTestId('entry-nav-item-hello')).textContent).toContain(
+      '/posts/hello',
+    )
+  })
+
+  it('frames the types turned on over a default of off', async () => {
+    const api = stubApi()
+    renderEditor({ preview: { default: false, entryTypes: { post: true } } })
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+  })
+
+  it("frames a host-supplied entry's own `previewSrc` over its collection's `false`", async () => {
+    // The list never answers, so the host's entry is the one open.
+    const api = stubApi()
+    const answer = vi.mocked(fetch).getMockImplementation()
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      String(input).includes('/entries') ? new Promise(() => {}) : answer!(input, init),
+    )
+    renderEditor({
+      entries: [{ ...hello, previewSrc: '/custom' }],
+      previewBaseByCollection: { posts: false },
+    })
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe('/custom'))
   })
 })
