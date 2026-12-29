@@ -13,6 +13,7 @@ import { Editor } from './Editor'
 import { EditorAuthGate } from './EditorAuthGate'
 import { ApiClientProvider } from './context'
 import { EDITOR_USER_HEADER, isEditorUserMismatch } from '../auth/editor-user-check'
+import { mockConsole } from '../test-utils/console-spy'
 import { plainBranchPath } from '../test-utils/branch-wire'
 
 const CONTENT_ID = 'def456ABC123'
@@ -174,6 +175,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.localStorage.clear()
 })
@@ -195,6 +197,7 @@ describe('drafts across users of one browser', () => {
   })
 
   it('swaps drafts when a different user signs in over a lapsed session, without a reload', async () => {
+    const consoleSpy = mockConsole()
     openEditor()
     await typeDraft('Alice private edit')
 
@@ -208,9 +211,11 @@ describe('drafts across users of one browser', () => {
     await waitFor(() => expect(screen.queryByTestId('canopy-sign-in-overlay')).toBeNull())
     await expectNoDraft()
     expect(storedText()).toContain('Alice private edit')
+    expect(consoleSpy).toHaveErrored('Unauthorized')
   })
 
   it('keeps the form and its draft when the same user signs back in over a lapsed session', async () => {
+    const consoleSpy = mockConsole()
     openEditor()
     await typeDraft('Alice private edit')
 
@@ -223,6 +228,7 @@ describe('drafts across users of one browser', () => {
     fireEvent.click(screen.getByText('report signed in'))
     await waitFor(() => expect(screen.queryByTestId('canopy-sign-in-overlay')).toBeNull())
     await expectTitle('Alice private edit')
+    expect(consoleSpy).toHaveErrored('Unauthorized')
   })
 
   it('swaps drafts on returning to a tab whose session another tab gave to a different user', async () => {
@@ -249,6 +255,7 @@ describe('drafts across users of one browser', () => {
   })
 
   it('takes the previous user\'s "Save as new entry" toast down with their editor', async () => {
+    const consoleSpy = mockConsole()
     answerWrite = entryGone
     openEditor()
     await typeDraft('Alice private edit')
@@ -259,9 +266,11 @@ describe('drafts across users of one browser', () => {
     fireEvent.focus(window)
     await expectNoDraft()
     expect(saveAsNew()).toBeNull()
+    expect(consoleSpy).toHaveErrored('deleted or moved')
   })
 
   it('raises no toast for a save that fails after its editor has gone', async () => {
+    const consoleSpy = mockConsole()
     let release = () => {}
     answerWrite = () => new Promise((resolve) => (release = () => resolve(entryGone())))
     openEditor()
@@ -276,6 +285,7 @@ describe('drafts across users of one browser', () => {
     await settle()
     expect(document.body.textContent).not.toContain('not saved')
     expect(document.body.textContent).toContain('Signed in as a different user')
+    expect(consoleSpy).toHaveErrored('deleted or moved')
   })
 
   it("keeps a late save's warnings, which can quote the entry, out of the next user's editor", async () => {
@@ -302,6 +312,7 @@ describe('drafts across users of one browser', () => {
   })
 
   it("refuses the previous user's save while the editor cannot learn who is signed in", async () => {
+    const consoleSpy = mockConsole()
     openEditor()
     await typeDraft('Alice private edit')
     session = 'bob'
@@ -316,6 +327,7 @@ describe('drafts across users of one browser', () => {
     fireEvent.focus(window)
     await expectNoDraft()
     expect(writes).toEqual([])
+    expect(consoleSpy).toHaveErrored('Another user is signed in')
   })
 
   it('never shows a draft stored without a user', async () => {
