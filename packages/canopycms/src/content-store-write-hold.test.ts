@@ -154,7 +154,5 @@ describe('ContentStore.write', () => {
     expect((err as BranchSyncingError).outcome).toBe('not-run')
     expect(await fs.readdir(dir)).toEqual([path.basename(file)])
     expect(await fs.readFile(file, 'utf8')).toBe('title: v1\n')
-    // The marker is the next holder's to remove.
-    await fs.rmdir(marker)
   })
 })

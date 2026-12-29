@@ -138,4 +138,48 @@ describe('withContentWriteLock outcomes', () => {
       [],
     )
   })
+
+  it('does not evict the next holder when it was taken over before it made its lease', async () => {
+    const consoleSpy = mockConsole()
+    const marker = path.join(branchRoot, '.canopy-meta', 'content-write.lock')
+    const mkdir = fs.mkdir
+    let next: Awaited<ReturnType<typeof tryAcquireContentWriteLock>> | undefined
+    const leases = path.join(branchRoot, '.canopy-meta', 'content-write.leases')
+    const spy = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args) => {
+      if (args[0] === leases && !next) {
+        // Held up here while its marker goes stale and another process takes the lock.
+        spy.mockRestore()
+        const old = new Date(Date.now() - 31_000)
+        await fs.utimes(marker, old, old)
+        next = await tryAcquireContentWriteLock(branchRoot)
+      }
+      return mkdir(...args)
+    })
+    await expect(tryAcquireContentWriteLock(branchRoot)).rejects.toMatchObject({ code: 'ELOCKED' })
+    expect(await next?.isHeld()).toBe(true)
+    await expect(fs.stat(marker)).resolves.toBeDefined()
+    consoleSpy.restore()
+  })
+
+  it('reports a marker missing at release as a lost lock', async () => {
+    const consoleSpy = mockConsole()
+    await expect(
+      withContentWriteLock(branchRoot, () =>
+        fs.rmdir(path.join(branchRoot, '.canopy-meta', 'content-write.lock')),
+      ),
+    ).rejects.toMatchObject({ outcome: 'unknown' })
+    consoleSpy.restore()
+  })
+
+  it('refuses work while a rebase is in progress, and lets go of the lock', async () => {
+    const state = path.join(branchRoot, '.git', 'rebase-merge')
+    await fs.mkdir(state, { recursive: true })
+    const work = vi.fn()
+    await expect(withContentWriteLock(branchRoot, work)).rejects.toMatchObject({
+      outcome: 'not-run',
+    })
+    expect(work).not.toHaveBeenCalled()
+    await fs.rmdir(state)
+    await withContentWriteLock(branchRoot, async () => {})
+  })
 })

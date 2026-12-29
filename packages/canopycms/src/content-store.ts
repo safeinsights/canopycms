@@ -1419,6 +1419,7 @@ export class ContentStore {
             }
           }
           if (staleOldAbsPath) {
+            await heldContentWriteLease(this.root).assertHeld()
             await fs.unlink(staleOldAbsPath).catch((err: unknown) => {
               if (!isNodeError(err) || err.code !== 'ENOENT') throw err
             })

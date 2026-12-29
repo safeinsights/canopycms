@@ -28,7 +28,6 @@ import {
   isSeq,
   Pair,
   Scalar,
-  stringify as yamlStringify,
   visit,
   type Document,
   type YAMLMap,
@@ -46,7 +45,7 @@ import { parseFrontmatter } from './frontmatter'
 import { serializeJson } from './json-source-splice'
 import { preserveMarkdownSource } from './markdown-body-splice'
 import type { MarkdownBodyFormat } from './markdown-parse'
-import { parseYamlDocument } from './yaml-parse'
+import { parseYamlDocument, printYaml, stringifyYaml } from './yaml-parse'
 import { snapshotDocument, spliceSource, withSourceLineEndings } from './yaml-source-splice'
 
 const log = createDebugLogger({ prefix: 'ContentSerialize' })
@@ -505,10 +504,10 @@ function reconcileYamlSource(
   const snapshot = snapshotDocument(doc)
   const ctx: ReconcileContext = { doc, replaced: new WeakMap(), restyled: [], quote }
   doc.contents = reconcileNode(ctx, doc.contents, data) as Document['contents']
-  let reconciled = withSourceLineEndings(doc.toString(), raw)
+  let reconciled = withSourceLineEndings(printYaml(doc), raw)
   if (!readsBackAs(reconciled, doc)) {
     for (const scalar of ctx.restyled) scalar.type = undefined
-    reconciled = withSourceLineEndings(doc.toString(), raw)
+    reconciled = withSourceLineEndings(printYaml(doc), raw)
     if (!readsBackAs(reconciled, doc)) return undefined
   }
 
@@ -540,8 +539,8 @@ function readsBackAs(text: string, doc: Document): boolean {
  * fail because the previous content was malformed.
  */
 export function serializeYaml(data: Record<string, unknown>, existingRaw?: string): string {
-  if (existingRaw === undefined) return yamlStringify(data)
-  return reconcileYamlSource(existingRaw, data) ?? yamlStringify(data)
+  if (existingRaw === undefined) return stringifyYaml(data)
+  return reconcileYamlSource(existingRaw, data) ?? stringifyYaml(data)
 }
 
 /**

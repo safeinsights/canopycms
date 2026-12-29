@@ -138,6 +138,8 @@ function listKeys(items: readonly unknown[], fill: ItemKeyFill): Array<string | 
     }
   }
   const kept = new Set<string>()
+  // Per content key, the suffix to try next: starting over makes a list of equal items quadratic.
+  const suffixes = new Map<string, number>()
   return items.map((item) => {
     if (!isPlainRecord(item)) return undefined
     const own = item[ITEM_KEY]
@@ -145,7 +147,7 @@ function listKeys(items: readonly unknown[], fill: ItemKeyFill): Array<string | 
       kept.add(own)
       return own
     }
-    const key = fill === 'content' ? unheld(contentKey(item), held) : mintItemKey()
+    const key = fill === 'content' ? unheld(contentKey(item), held, suffixes) : mintItemKey()
     held.add(key)
     kept.add(key)
     return key
@@ -160,10 +162,12 @@ export const itemKeysAsRead = (items: readonly unknown[]): Array<string | undefi
   listKeys(items, 'content')
 
 /** `key`, or with a suffix when another item of the list already holds it (identical items). */
-function unheld(key: string, held: ReadonlySet<string>): string {
-  let out = key
-  for (let n = 2; held.has(out); n++) out = `${key}-${n}`
-  return out
+function unheld(key: string, held: ReadonlySet<string>, suffixes: Map<string, number>): string {
+  if (!held.has(key)) return key
+  let n = suffixes.get(key) ?? 2
+  while (held.has(`${key}-${n}`)) n++
+  suffixes.set(key, n + 1)
+  return `${key}-${n}`
 }
 
 /** The item with the lists inside it keyed. */

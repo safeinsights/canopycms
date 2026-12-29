@@ -7,10 +7,11 @@
 export const MAX_ENTRY_VALUES = 50_000
 
 /**
- * Lists and objects inside one another; writing nested YAML costs its indentation again per line.
+ * Lists and objects inside one another. YAML indents every line of a string by its depth, so this
+ * also bounds how far a file outgrows its data.
  * @internal
  */
-export const MAX_ENTRY_DEPTH = 100
+export const MAX_ENTRY_DEPTH = 30
 
 /** Why `data` is too large to save, in words for its author, or undefined when it is not. */
 export function entrySizeProblem(data: Record<string, unknown>): string | undefined {

@@ -229,6 +229,7 @@ async function replaceWorkspaceContent(
   // Done in the finally AFTER the git add/commit below, and staging skips
   // .canopy-meta/, where the marker lives.
   try {
+    await lease.assertHeld()
     await stageAllExceptCanopyState(wsGit)
     const staged = (await wsGit.status()).files.filter((f) => !isCanopyInternalPath(f.path))
 
@@ -237,6 +238,7 @@ async function replaceWorkspaceContent(
       return { fileCount: 0, savedEditorState }
     }
 
+    await lease.assertHeld()
     await wsGit.commit(commitMessage ?? 'sync: update content from working tree')
     if (baseTag) await wsGit.tag(['-f', baseTag])
 

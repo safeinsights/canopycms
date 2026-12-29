@@ -73,41 +73,72 @@ async function markerStat(marker: string): Promise<nodeFs.Stats> {
   }
 }
 
-/** How far a marker's mtime may read from the one written to it: file systems keep seconds. */
-const MTIME_TOLERANCE_MS = 1000
+/** One lock's view of its marker. */
+export interface LockMarker {
+  /** The `fs` option for proper-lockfile. */
+  readonly fs: Record<string, unknown>
+  /** Whether the marker on disk is the one this lock last wrote. */
+  isOurs(): Promise<boolean>
+  /** Whether the lock failed only because this lock's new marker vanished under it. */
+  lostWhileAcquiring(): boolean
+}
 
 /**
  * The file system one proper-lockfile lock runs on. It judges staleness by {@link markerStat}, and
- * releasing removes the marker only while it carries the mtime this lock last wrote: the library
- * removes whatever is there, which after a takeover is the next holder's. A release that finds
- * another's marker reports it to `onCompromised`, and one told `takenOver()` is so removes nothing.
+ * removes the marker only while it is this lock's own: the library removes whatever is there, on
+ * release and on process exit, which after a takeover is the next holder's. A release that finds
+ * another's reports it to `onCompromised`.
+ *
+ * What tells two markers apart is the mtime, which the holder writes: the first carries a random
+ * fraction, since two processes racing for one stale marker can both write within a millisecond.
  */
-export function lockMarkerFs(
-  onCompromised: OnLockCompromised,
-  takenOver: () => boolean = () => false,
-): Record<string, unknown> {
+export function lockMarker(markerPath: string, onCompromised: OnLockCompromised): LockMarker {
   const stat = callbackify(markerStat)
-  // The last two, since a refresh may still be in flight. Written first right after the `mkdir`
-  // that acquires, so an `rmdir` before any is a takeover of a stale marker.
+  // The last two mtimes written, in ms, since a refresh may still be in flight. The first follows
+  // the `mkdir` that acquires, so an `rmdir` before any is a takeover of a stale marker.
   let written: number[] = []
+  let refreshed = false
+  const wrote = ({ mtimeMs }: { mtimeMs: number }): boolean =>
+    written.some((at) =>
+      // Some file systems keep whole seconds.
+      mtimeMs % 1000 === 0 ? Math.abs(mtimeMs - at) < 1000 : Math.abs(mtimeMs - at) < 0.01,
+    )
   return {
-    ...nodeFs,
-    stat,
-    utimes(marker: string, atime: Date, mtime: Date, done: nodeFs.NoParamCallback) {
-      written = [...written.slice(-1), mtime.getTime()]
-      nodeFs.utimes(marker, atime, mtime, done)
+    isOurs: async () => {
+      try {
+        return wrote(await markerStat(markerPath))
+      } catch (err: unknown) {
+        if (isNodeError(err) && (err.code === 'ENOENT' || err.code === 'ESTALE')) return false
+        throw err
+      }
     },
-    rmdir(marker: string, done: nodeFs.NoParamCallback) {
-      if (written.length === 0) return nodeFs.rmdir(marker, done)
-      if (takenOver()) return done(null)
-      stat(marker, (err, stats) => {
-        if (err) return done(err)
-        if (written.some((at) => Math.abs(stats.mtimeMs - at) < MTIME_TOLERANCE_MS)) {
-          return nodeFs.rmdir(marker, done)
-        }
-        onCompromised(new Error('another process took the lock over during the hold'))
-        done(null)
-      })
+    lostWhileAcquiring: () => written.length > 0,
+    fs: {
+      ...nodeFs,
+      stat,
+      utimes(marker: string, atime: Date, mtime: Date, done: nodeFs.NoParamCallback) {
+        const at = written.length === 0 ? Date.now() + Math.random() : mtime.getTime()
+        written = [...written.slice(-1), at]
+        nodeFs.utimes(marker, atime, at / 1000, (err) => {
+          refreshed ||= !err
+          done(err)
+        })
+      },
+      rmdir(marker: string, done: nodeFs.NoParamCallback) {
+        if (written.length === 0) return nodeFs.rmdir(marker, done)
+        stat(marker, (err, stats) => {
+          if (err) return done(err)
+          if (wrote(stats)) {
+            return nodeFs.rmdir(marker, done)
+          }
+          if (refreshed) onCompromised(new Error('another process took the lock over'))
+          done(null)
+        })
+      },
+      // proper-lockfile's exit hook.
+      rmdirSync(marker: string) {
+        if (wrote(nodeFs.statSync(marker))) nodeFs.rmdirSync(marker)
+      },
     },
   }
 }
@@ -137,8 +168,7 @@ function provisioningLockOptions(
   retries: LockOptions['retries'],
   onCompromised: OnLockCompromised | undefined,
   staleMs: number,
-  takenOver?: () => boolean,
-): LockOptions {
+): { options: LockOptions; marker: LockMarker } {
   const compromised = guardOnCompromised(
     onCompromised ??
       ((err) =>
@@ -151,15 +181,19 @@ function provisioningLockOptions(
         )),
     lockPath,
   )
+  const marker = lockMarker(lockPath, compromised)
   return {
-    lockfilePath: lockPath,
-    realpath: false,
-    retries,
-    stale: staleMs,
-    // Fixed, not stale/2: every holder refreshes at 15s whatever threshold it judges others by.
-    update: 15_000,
-    fs: lockMarkerFs(compromised, takenOver),
-    onCompromised: compromised,
+    marker,
+    options: {
+      lockfilePath: lockPath,
+      realpath: false,
+      retries,
+      stale: staleMs,
+      // Fixed, not stale/2: every holder refreshes at 15s whatever threshold it judges others by.
+      update: 15_000,
+      fs: marker.fs,
+      onCompromised: compromised,
+    },
   }
 }
 
@@ -233,10 +267,13 @@ export async function acquireProvisioningLock(
       { retries: 600, factor: 1, minTimeout: 300, maxTimeout: 800, randomize: true },
       onCompromised,
       PROVISIONING_LOCK_STALE_MS,
-    ),
+    ).options,
   )
   return releaseIgnoringAlreadyReleased(release, lockPath)
 }
+
+/** Releases the lock when called. */
+export type MarkerRelease = (() => Promise<void>) & Pick<LockMarker, 'isOurs'>
 
 /**
  * Zero-retry variant of {@link acquireProvisioningLock}, for admin actions inside a synchronous
@@ -256,9 +293,6 @@ export async function acquireProvisioningLock(
  * @param createParents whether a missing parent of `lockTargetDir` is created. A lock inside a
  *   branch passes false: a waiter must never recreate a branch root a delete removed, so a missing
  *   parent fails with ENOENT instead.
- *
- * Release it with `takenOver` when the caller knows another process has the lock now, so that
- * process's marker stays.
  */
 export async function tryAcquireProvisioningLock(
   lockTargetDir: string,
@@ -266,7 +300,7 @@ export async function tryAcquireProvisioningLock(
   onCompromised?: OnLockCompromised,
   staleMs: number = PROVISIONING_LOCK_STALE_MS,
   createParents = true,
-): Promise<(options?: { takenOver?: boolean }) => Promise<void>> {
+): Promise<MarkerRelease> {
   if (createParents) {
     await fs.mkdir(lockTargetDir, { recursive: true })
   } else {
@@ -276,17 +310,28 @@ export async function tryAcquireProvisioningLock(
   }
   const lockPath = path.join(lockTargetDir, lockName)
 
-  let takenOver = false
-  const release = await lockfile.lock(
-    lockPath,
-    provisioningLockOptions(lockPath, 0, onCompromised, staleMs, () => takenOver),
-  )
-  const releaseMarker = releaseIgnoringAlreadyReleased(release, lockPath)
-  return (options) => {
-    takenOver = options?.takenOver ?? false
-    return releaseMarker()
+  const { options, marker } = provisioningLockOptions(lockPath, 0, onCompromised, staleMs)
+  let release: () => Promise<void>
+  try {
+    release = await lockfile.lock(lockPath, options)
+  } catch (err: unknown) {
+    // Another acquirer that judged the same marker stale removed the one just made here.
+    const vanished = isNodeError(err) && ['ENOENT', 'ESTALE', 'EINVAL'].includes(err.code ?? '')
+    if (vanished && marker.lostWhileAcquiring() && (await directoryExists(lockTargetDir))) {
+      throw Object.assign(new Error('Lock file is already being held'), { code: 'ELOCKED' })
+    }
+    throw err
   }
+  return Object.assign(releaseIgnoringAlreadyReleased(release, lockPath), {
+    isOurs: marker.isOurs,
+  })
 }
+
+const directoryExists = (dir: string): Promise<boolean> =>
+  fs.stat(dir).then(
+    () => true,
+    () => false,
+  )
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {

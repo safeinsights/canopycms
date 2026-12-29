@@ -1,9 +1,10 @@
 /**
- * Parsing YAML entry files in time linear in their size. `yaml` checks each map key against every
- * key before it, so a file of 30,000 keys costs seconds per parse, and a save parses several times.
+ * Parsing and printing YAML entry files in time linear in their size, which `yaml` alone does not:
+ * it checks each map key against every key before it, and folding a string re-scans each run of
+ * whitespace-only lines from every line in it.
  */
 
-import { isScalar, parseDocument, visit, type Document } from 'yaml'
+import { Document, isScalar, parseDocument, Scalar, visit, type ToStringOptions } from 'yaml'
 
 /** Whether any map in `doc` repeats a key, as `yaml`'s own `uniqueKeys` check judges it. */
 function repeatsKey(doc: Document): boolean {
@@ -38,3 +39,24 @@ export function parseYaml(text: string): unknown {
   if (doc.errors.length > 0) throw doc.errors[0]
   return doc.toJS()
 }
+
+/**
+ * `doc.toString()`, with any string that has a whitespace-only line written as a literal block
+ * (`|`). Folding one is what takes quadratic time, and it reads back with a line break too many.
+ */
+export function printYaml(doc: Document, options?: ToStringOptions): string {
+  visit(doc, {
+    Scalar(position, scalar) {
+      if (typeof scalar.value !== 'string' || !/\n[ \t]+\n/.test(scalar.value)) return
+      const folds = scalar.type === undefined || scalar.type === Scalar.PLAIN
+      if (scalar.type === Scalar.BLOCK_FOLDED || (folds && position !== 'key')) {
+        scalar.type = Scalar.BLOCK_LITERAL
+      }
+    },
+  })
+  return doc.toString(options)
+}
+
+/** `yaml`'s `stringify` of a record, printed by {@link printYaml}. */
+export const stringifyYaml = (data: Record<string, unknown>): string =>
+  printYaml(new Document(data))

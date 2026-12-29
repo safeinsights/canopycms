@@ -89,7 +89,7 @@ _Staleness is a guess, so keep its two inputs honest:_
   (`ContentStore.write`).
 
 A holder suspended past the threshold still loses the lock while alive, and no threshold
-prevents that. Releasing therefore removes the marker only while it carries this holder's mtime,
+prevents that. Releasing therefore removes the marker, on process exit too, only while it carries the exact mtime this holder wrote,
 since after a takeover it is the next holder's, and the content-write lock also fences its
 writes (below).
 
@@ -264,20 +264,12 @@ waiting on a save:
     for at most `taskTimeoutMs`) would read as dirty forever: `skippedDirty` every
     cycle while `branch-health` scans it as healthy.
 
-    **The abort is not lossless, and this is the canonical place to say so.** A
-    `rebase --abort` hard-resets tracked files. While the worker was DOWN nothing held
-    this lock, so an editor could have saved into the wedged clone and received a 200 —
-    that save is working-tree state, and the abort reverts it. (New, untracked entry
-    files survive; edits to existing ones do not.) Taking the lock here prevents a
-    _further_ save racing the abort; it cannot recover one that already landed.
-    Aborting is still correct — the alternative is a branch wedged forever whose tree
-    serves conflict-marker content to editors — but it must not be silent, so the
-    recovery logs by path every working-tree modification it is about to discard. It
-    keys that on the working-tree status column only: an interrupted replay's own
-    cleanly-merged files are already STAGED (`M `) and survive the abort, while an
-    editor's save is an unstaged modification (` M`) that does not. One case escapes
-    the log and is called out in the code — a save onto one of the rebase's own
-    conflicted paths reads `UU` either way, so `git status` cannot distinguish it.
+    **The abort is not lossless, so nothing may write before it.** A `rebase --abort`
+    hard-resets tracked files, and with them an editor's unstaged save. So `withContentWriteLock`
+    refuses as busy while a rebase is in progress, whoever has the lock: neither a worker that
+    crashed mid-rebase nor one that lost the lock and aborts late can discard an acknowledged
+    save. The recovery still logs by path every working-tree modification it is about to
+    discard, for changes made outside canopycms.
 
   - **The exit guarantee**, in the same `finally` that releases the lock, so no exit path
     — including an unexpected throw — can leave a clone mid-rebase. It must be in the
@@ -308,9 +300,12 @@ acquirer creates its own, then deletes every other, before it does anything else
 written by staging it inside the lease and renaming it into place, so once a takeover has deleted
 the lease the rename fails, however late it runs: `rename()` and `rmdir()` are decided by the
 file server. Two acquirers that both judged a marker stale each delete the other's lease, so at
-most one of them can write. Changes that are not a file replacement (a delete, a rename, a
+most one of them can write. One held up since it made its marker checks that the marker is still
+its own before it deletes any lease, so it does not evict the holder that replaced it. Changes that are not a file replacement (a delete, a rename, a
 commit, a push) call `lease.assertHeld()` right before; a suspension between that check and the
-step it guards is the residual gap. Code under a lock its caller took gets the lease from
+step it guards is the residual gap. A process of a version without leases can take the lock from one
+with them without revoking its lease; the marker, found missing or replaced at release, then
+reports the outcome as unknown. Code under a lock its caller took gets the lease from
 `heldContentWriteLease`.
 
 **A content write is a read-modify-write of the content file itself.** To stop editor

@@ -44,7 +44,7 @@ import {
   type Pair,
 } from 'yaml'
 
-import { parseYamlDocument } from './yaml-parse'
+import { parseYamlDocument, printYaml } from './yaml-parse'
 
 /** Successor markers: the end of a collection, and an item with no source counterpart. */
 const END = Symbol('end')
@@ -465,9 +465,8 @@ class SourceSplicer {
     fragment.contents = container
     // A comment parsed from a CRLF file keeps a `\r` on every line but its last; the line ending
     // is this.eol's to write.
-    const text = fragment
-      .toString({ lineWidth: Math.max(MIN_LINE_WIDTH, LINE_WIDTH - col) })
-      .replace(/\r\n?/g, '\n')
+    const lineWidth = Math.max(MIN_LINE_WIDTH, LINE_WIDTH - col)
+    const text = printYaml(fragment, { lineWidth }).replace(/\r\n?/g, '\n')
     const indent = ' '.repeat(col)
     const lines = text.split('\n')
     if (lines[lines.length - 1] === '') lines.pop()
@@ -587,7 +586,7 @@ function printsAs(candidate: string, reconciled: Document, printed: string): boo
   const reparsed = parseYamlDocument(candidate)
   if (reparsed.errors.length > 0) return false
   if (!isDeepStrictEqual(reparsed.toJS(), reconciled.toJS())) return false
-  return layoutFree(reparsed.toString()) === layoutFree(parseYamlDocument(printed).toString())
+  return layoutFree(printYaml(reparsed)) === layoutFree(printYaml(parseYamlDocument(printed)))
 }
 
 function layoutFree(text: string): string {

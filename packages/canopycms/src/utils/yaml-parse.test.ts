@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { parse, parseDocument } from 'yaml'
+import { parse, parseDocument, Scalar, stringify } from 'yaml'
 
-import { parseYaml, parseYamlDocument } from './yaml-parse'
+import { parseYaml, parseYamlDocument, printYaml, stringifyYaml } from './yaml-parse'
 
 const messages = (errors: readonly Error[]) => errors.map((e) => e.message)
 
@@ -41,5 +41,28 @@ describe('parseYaml', () => {
       }
       expect(() => parseYaml(text)).toThrow(thrown)
     }
+  })
+})
+
+describe('stringifyYaml', () => {
+  it('prints what yaml prints', () => {
+    const data = {
+      a: 1,
+      long: 'word '.repeat(40),
+      text: 'one\n\n  two\nthree\n',
+      list: [null, ' x'],
+    }
+    expect(stringifyYaml(data)).toBe(stringify(data))
+  })
+
+  it('writes a long string with a whitespace-only line so that it reads back', () => {
+    const data = { text: `${'w '.repeat(45)}\n \n \nb`, key: { 'k\n \nk': 'v' } }
+    expect(parse(stringifyYaml(data))).toEqual(data)
+  })
+
+  it('unfolds such a string a file holds folded', () => {
+    const doc = parseYamlDocument('t: >-\n  a\n\n  b\n')
+    doc.set('t', Object.assign(new Scalar('a\n \nb'), { type: Scalar.BLOCK_FOLDED }))
+    expect(parse(printYaml(doc))).toEqual({ t: 'a\n \nb' })
   })
 })

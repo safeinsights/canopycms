@@ -80,18 +80,56 @@ class JsonSplicer {
 
   /**
    * Edit the value of `node` from `before` to `after`. Both sides are JSON-normalised, so
-   * `undefined` never appears and a key is absent or present.
+   * `undefined` never appears and a key is absent or present. False when an object inside has to be
+   * laid out over lines while its line holds more than it: the outermost container on that line is
+   * then rendered whole instead.
    */
-  private reconcile(node: Node, before: unknown, after: unknown, parent: Slot): void {
+  private reconcile(node: Node, before: unknown, after: unknown, parent: Slot): boolean {
     const slot = this.slotAt(node.offset, parent)
+    const [pieces, cursor] = [this.pieces.length, this.cursor]
+    if (this.editInPlace(node, before, after, slot)) return true
+    if (slot.open > 0) return false
+    this.pieces.length = pieces
+    this.cursor = cursor
+    this.edit(
+      node.offset,
+      node.offset + node.length,
+      this.renderLike(node, after, this.levelAt(slot)),
+    )
+    return true
+  }
+
+  private editInPlace(node: Node, before: unknown, after: unknown, slot: Slot): boolean {
     const children = node.children ?? []
     if (isRecord(before) && isRecord(after)) return this.object(node, before, after, slot)
     if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
-      children.forEach((child, i) => this.reconcile(child, before[i], after[i], slot))
-      return
+      return children.every((child, i) => this.reconcile(child, before[i], after[i], slot))
     }
-    if (JSON.stringify(before) === JSON.stringify(after)) return
-    this.edit(node.offset, node.offset + node.length, this.render(after, this.levelAt(slot)))
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      this.edit(node.offset, node.offset + node.length, this.render(after, this.levelAt(slot)))
+    }
+    return true
+  }
+
+  /** `after` over lines, each object's keys in the order `node` has them, then its new ones. */
+  private renderLike(node: Node | undefined, after: unknown, level: number): string {
+    const inner = this.eol + this.unit.repeat(level + 1)
+    const outer = this.eol + this.unit.repeat(level)
+    if (node?.type === 'array' && Array.isArray(after) && after.length > 0) {
+      const same = node.children?.length === after.length ? node.children : undefined
+      return `[${after.map((item, i) => inner + this.renderLike(same?.[i], item, level + 1)).join(',')}${outer}]`
+    }
+    if (node?.type === 'object' && isRecord(after) && Object.keys(after).length > 0) {
+      const values = new Map<string, Node | undefined>()
+      for (const { key, value } of membersOf(node)) if (has(after, key)) values.set(key, value)
+      for (const key of Object.keys(after)) if (!values.has(key)) values.set(key, undefined)
+      const lines = [...values].map(
+        ([key, value]) =>
+          `${inner}${JSON.stringify(key)}: ${this.renderLike(value, after[key], level + 1)}`,
+      )
+      return `{${lines.join(',')}${outer}}`
+    }
+    return this.render(after, level)
   }
 
   private object(
@@ -99,13 +137,9 @@ class JsonSplicer {
     before: Record<string, unknown>,
     after: Record<string, unknown>,
     slot: Slot,
-  ): void {
-    const members = (node.children ?? []).map((member) => {
-      const [key, value] = member.children ?? []
-      return { member, key: String(key.value), value }
-    })
-    const isKept = ({ key }: { key: string }) => has(after, key)
-    const kept = members.filter(isKept)
+  ): boolean {
+    const members = membersOf(node)
+    const keepsSome = members.some(({ key }) => has(after, key))
     const added = Object.keys(after).filter((key) => !has(before, key))
     const last = members.at(-1)?.member
     const end = last === undefined ? 0 : last.offset + last.length
@@ -114,27 +148,20 @@ class JsonSplicer {
     CLOSING_LINE.lastIndex = end
     const closing = added.length > 0 ? CLOSING_LINE.exec(this.text) : null
     if (members.length > 0 && Object.keys(after).length === 0) {
-      return this.edit(node.offset, node.offset + node.length, '{}')
+      this.edit(node.offset, node.offset + node.length, '{}')
+      return true
     }
-    if (added.length > 0 && (kept.length === 0 || closing === null)) {
-      const keys = [...new Set([...kept.map(({ key }) => key), ...added])]
-      const level = this.levelAt(slot)
-      const inner = this.eol + this.unit.repeat(level + 1)
-      const lines = keys.map(
-        (key) => `${inner}${JSON.stringify(key)}: ${this.render(after[key], level + 1)}`,
-      )
-      const rendered = `{${lines.join(',')}${this.eol}${this.unit.repeat(level)}}`
-      return this.edit(node.offset, node.offset + node.length, rendered)
-    }
+    if (added.length > 0 && (!keepsSome || closing === null)) return false
 
     // The last member of a repeated name is the one JSON reads.
     const read = new Map(members.map(({ key, member }) => [key, member]))
     let anyKept = false
-    members.forEach(({ member, key, value }, i) => {
+    for (const [i, { member, key, value }] of members.entries()) {
       if (has(after, key)) {
         anyKept = true
-        if (read.get(key) === member) this.reconcile(value, before[key], after[key], slot)
-        return
+        if (read.get(key) !== member) continue
+        if (!this.reconcile(value, before[key], after[key], slot)) return false
+        continue
       }
       // A dropped member takes the comma before it, or the one after it when nothing before stays.
       if (anyKept) {
@@ -143,7 +170,7 @@ class JsonSplicer {
       } else {
         this.edit(member.offset, members[i + 1].member.offset, '')
       }
-    })
+    }
     if (closing !== null) {
       const indent = closing[1] + this.unit
       for (const key of added) {
@@ -154,6 +181,7 @@ class JsonSplicer {
         this.edit(end, end, `,${this.eol}${indent}${JSON.stringify(key)}: ${rendered}`)
       }
     }
+    return true
   }
 
   private render(value: unknown, level: number): string {
@@ -177,6 +205,13 @@ class JsonSplicer {
 /** The rest of an object after its last member, when its closing brace has a line of its own. */
 const CLOSING_LINE = /[ \t]*\r?\n([ \t]*)\}/y
 const LEADING_SPACE = /[ \t]*/y
+
+/** An object node's members, each with its name and value node. */
+const membersOf = (node: Node) =>
+  (node.children ?? []).map((member) => {
+    const [key, value] = member.children ?? []
+    return { member, key: String(key.value), value }
+  })
 
 const has = (record: Record<string, unknown>, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(record, key)

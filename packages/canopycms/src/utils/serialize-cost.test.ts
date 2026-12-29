@@ -31,6 +31,11 @@ const CASES: [string, Data, Data][] = [
   ],
   ['an object, every key renamed', keys('k'), keys('j')],
   ['a run of blank lines', { t: '\n'.repeat(N * 10) }, { t: `${'\n'.repeat(N * 10)}z` }],
+  [
+    'a run of whitespace-only lines beside a long one',
+    { t: `${'long '.repeat(30)}${'\n '.repeat(N * 2)}` },
+    { t: `${'long '.repeat(30)}${'\n '.repeat(N * 2)}z` },
+  ],
   ['a run of spaces', { t: `a${' '.repeat(N * 10)}b` }, { t: `a${' '.repeat(N * 10)}c` }],
 ]
 

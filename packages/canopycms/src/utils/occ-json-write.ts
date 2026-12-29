@@ -7,7 +7,7 @@ import lockfile from 'proper-lockfile'
 import { getErrorMessage, isFileExistsError, isNodeError } from './error'
 import { createDebugLogger } from './debug'
 import { canopyLogWarn } from './logger'
-import { guardOnCompromised, lockMarkerFs } from './provisioning-lock'
+import { guardOnCompromised, lockMarker } from './provisioning-lock'
 
 const log = createDebugLogger({ prefix: 'OccJsonWrite' })
 
@@ -271,7 +271,7 @@ export async function withOccFileLock<T>(
         // section finish.
         onCompromised: compromised,
         // Per attempt: it remembers what its own lock wrote.
-        fs: lockMarkerFs(compromised),
+        fs: lockMarker(`${filePath}.lock`, compromised).fs,
       })
     } catch (err) {
       const code = isNodeError(err) ? err.code : undefined

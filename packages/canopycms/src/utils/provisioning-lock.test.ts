@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -13,6 +14,19 @@ import {
 } from './provisioning-lock'
 import { isNodeError } from './error'
 import { mockConsole } from '../test-utils/console-spy'
+
+/** The part of proper-lockfile's own record of a lock that its exit hook uses. */
+interface HeldLock {
+  lockfilePath: string
+  options: { fs: { rmdirSync: (path: string) => void } }
+}
+
+const properLockfileLocks = (): Record<string, HeldLock> =>
+  (
+    createRequire(import.meta.url)('proper-lockfile/lib/lockfile.js') as {
+      getLocks: () => Record<string, HeldLock>
+    }
+  ).getLocks()
 
 describe('provisioning lock', () => {
   let tmpRoot: string
@@ -50,6 +64,22 @@ describe('provisioning lock', () => {
     await release()
     expect(lost).toHaveBeenCalledOnce()
     await expect(fs.stat(marker)).resolves.toBeDefined()
+  })
+
+  it('exiting leaves a marker another process has taken over, and removes its own', async () => {
+    const marker = path.join(branchesRoot, '.branch-a.init.lock')
+    const release = await tryAcquireProvisioningLock(branchesRoot, '.branch-a.init.lock', () => {})
+    // What proper-lockfile's exit hook calls for each lock still held.
+    const held = Object.values(properLockfileLocks()).find((lock) => lock.lockfilePath === marker)
+    const exitHook = () => held?.options.fs.rmdirSync(marker)
+    expect(held).toBeDefined()
+
+    const own = (await fs.stat(marker)).mtime
+    await fs.utimes(marker, own, new Date(own.getTime() + 90_000))
+    exitHook()
+    await expect(fs.stat(marker)).resolves.toBeDefined()
+    await release()
+    await fs.rmdir(marker)
   })
 
   // Regression: proper-lockfile keys its module-level `locks{}` bookkeeping by

@@ -40,7 +40,12 @@ import path from 'node:path'
 import { assertUnlinkedState } from './contained-file'
 import { getErrorMessage, isNodeError } from './error'
 import { canopyLogWarn } from './logger'
-import { tryAcquireProvisioningLock, type OnLockCompromised } from './provisioning-lock'
+import { isRebaseInProgress } from './git'
+import {
+  tryAcquireProvisioningLock,
+  type MarkerRelease,
+  type OnLockCompromised,
+} from './provisioning-lock'
 
 /** Directory the lock marker lives in, relative to the branch root. */
 const META_DIR = '.canopy-meta'
@@ -96,8 +101,8 @@ function lockTargetDir(branchRoot: string): string {
   return path.join(path.resolve(branchRoot), META_DIR)
 }
 
-/** Where each holder's lease directory lives, under {@link META_DIR}. */
-const LEASES_DIR = 'content-write.leases'
+/** Where each holder's lease directory lives, under {@link META_DIR}; it stays, empty. */
+export const LEASES_DIR = 'content-write.leases'
 
 /** Raised by a write under the lock once the lock is another's, or by a hold that ends lost. */
 function lockLostError(changed: boolean): ContentWriteLockBusyError {
@@ -128,7 +133,7 @@ export class ContentWriteLease {
 
   private constructor(
     private readonly dir: string,
-    private readonly releaseMarker: (options: { takenOver: boolean }) => Promise<void>,
+    private readonly marker: MarkerRelease,
   ) {}
 
   static async acquire(
@@ -137,12 +142,15 @@ export class ContentWriteLease {
   ): Promise<ContentWriteLease> {
     const root = path.resolve(branchRoot)
     const leases = path.join(root, META_DIR, LEASES_DIR)
+    await assertUnlinkedState(root, path.join(root, META_DIR, CONTENT_WRITE_LOCK_NAME))
     await assertUnlinkedState(root, leases)
     let lease: ContentWriteLease | undefined
-    const releaseMarker = await tryAcquireProvisioningLock(
+    let lost = false
+    const marker = await tryAcquireProvisioningLock(
       lockTargetDir(branchRoot),
       CONTENT_WRITE_LOCK_NAME,
       (err) => {
+        lost = true
         if (lease) lease.lost = true
         onCompromised?.(err)
       },
@@ -155,7 +163,12 @@ export class ContentWriteLease {
         if (!isNodeError(err) || err.code !== 'EEXIST') throw err
       })
       await fs.mkdir(path.join(leases, own))
-      lease = new ContentWriteLease(path.join(leases, own), releaseMarker)
+      lease = new ContentWriteLease(path.join(leases, own), marker)
+      // One held up since it made its marker may have been taken over already, and must not then
+      // revoke the live holder's lease. A suspension between here and the next step still can.
+      if (lost || !(await marker.isOurs())) {
+        throw Object.assign(new Error('Lock file is already being held'), { code: 'ELOCKED' })
+      }
       // Before anything else: until these are gone, a writer this one took over from can publish.
       for (const other of await fs.readdir(leases)) {
         if (other === own) continue
@@ -163,7 +176,7 @@ export class ContentWriteLease {
       }
       return lease
     } catch (err: unknown) {
-      await (lease ? lease.release() : releaseMarker())
+      await (lease ? lease.release() : marker())
       throw err
     }
   }
@@ -195,10 +208,10 @@ export class ContentWriteLease {
    */
   async writeFile(filePath: string, content: string): Promise<void> {
     if (this.lost) throw lockLostError(this.changed)
-    await fs.mkdir(path.dirname(filePath), { recursive: true })
     const staged = path.join(this.dir, String(this.staged++))
     try {
       await fs.writeFile(staged, content, 'utf-8')
+      await fs.mkdir(path.dirname(filePath), { recursive: true })
       await fs.rename(staged, filePath)
     } catch (err: unknown) {
       if (isGone(err) && !(await this.isHeld())) throw lockLostError(this.changed)
@@ -215,8 +228,13 @@ export class ContentWriteLease {
     } catch (err: unknown) {
       if (isGone(err)) this.lost = true
       else await fs.rm(this.dir, { recursive: true, force: true })
+    } finally {
+      // Gone, or another's: a process that knows nothing of leases can still take the marker. It is
+      // then left to its refresh timer to let go of, since proper-lockfile releases by path, which
+      // in one process is by now the next holder's record.
+      if (await this.marker.isOurs()) await this.marker()
+      else this.lost = true
     }
-    await this.releaseMarker({ takenOver: this.lost })
   }
 
   get isLost(): boolean {
@@ -307,6 +325,10 @@ export function heldContentWriteLease(branchRoot: string): ContentWriteLease {
  * Run `fn` holding the branch's content-write lock, releasing in a `finally` so a throw cannot
  * strand it. `fn` changes the tree only through its lease, or right after `lease.assertHeld()`.
  *
+ * Refused as busy while a rebase is in progress, whoever has the lock: aborting it, as the worker
+ * does to one it lost the lock over or crashed in, resets the tree and with it any change made
+ * meanwhile.
+ *
  * @throws ContentWriteLockBusyError on contention, or when the lock was lost during the hold: the
  *   work may then not have been exclusive, so it is never reported as a success.
  */
@@ -323,6 +345,7 @@ export async function withContentWriteLock<T>(
   )
   let result: T
   try {
+    if (await isRebaseInProgress(branchRoot)) throw new ContentWriteLockBusyError()
     const held = new Map(heldLeases.getStore()).set(path.resolve(branchRoot), lease)
     result = await heldLeases.run(held, () => fn(lease))
   } finally {

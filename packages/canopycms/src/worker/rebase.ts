@@ -1503,14 +1503,11 @@ async function rebaseOneBranch(
       // worker's own abandoned work (nothing else rebases these clones) left by
       // a crash, an OOM, a spot interruption, or the ASG rolling the instance.
       //
-      // NOT LOSSLESS, and it is important not to claim otherwise. `git rebase
-      // --abort` hard-resets tracked files to the pre-rebase head. While the
-      // worker was DOWN nothing held the [SYNC-C1] content-write lock, so an
-      // editor could have saved into this wedged clone and received a 200; that
-      // save is a working-tree modification and the abort reverts it (new,
-      // untracked entry files survive; edits to existing ones do not). Taking
-      // the lock here stops any FURTHER save racing the abort but cannot
-      // recover one that already landed.
+      // NOT LOSSLESS. `git rebase --abort` hard-resets tracked files to the
+      // pre-rebase head, and with them any working-tree modification (new,
+      // untracked entry files survive). canopycms's own writers are refused while a
+      // rebase is in progress (`withContentWriteLock`), so what is left to lose is
+      // a change made outside them, or by a version without that refusal.
       //
       // Aborting anyway is still right -- the alternative is a branch wedged
       // forever serving conflict-marker content to editors -- but it must not
@@ -1873,10 +1870,9 @@ async function rebaseOneBranch(
       // conflictStatus save. That turns a transient lock compromise into a
       // permanently wedged published branch.
       //
-      // Nor does bailing protect a racing save: a rebase replays COMMITTED
-      // history while a concurrent save is uncommitted working-tree state, and
-      // that writer is already told to retry via ContentWriteLockBusyError. So
-      // when the rebase completed, log the lost exclusivity loudly and finish.
+      // Nor does bailing protect a racing writer: every one is refused while a rebase is in
+      // progress, whoever has the lock (`withContentWriteLock`), so none can have written since it
+      // started. So when it completed, log the lost exclusivity loudly and finish.
       if (!completed && (await lockCompromised())) {
         workerLogWarn(
           `  Skipping ${branchDir}: a lock it held was compromised mid-rebase (retrying next cycle)`,
@@ -1966,10 +1962,9 @@ async function rebaseOneBranch(
       // would hard-reset a working tree an editor's save could already be
       // racing -- precisely the [SYNC-C1] hazard the lock exists to prevent.
       // Inside the finally the lock is still held, EXCEPT on the narrow path
-      // where it was compromised mid-hold, where a newly-admitted writer may be
-      // live and this abort carries the same exposure as the compromise path's
-      // own abort above. Not special-cased: leaving a clone wedged mid-rebase
-      // is worse, and that writer is already being told to retry.
+      // where it was lost mid-hold. A writer that has the lock by then is refused
+      // while the rebase is in progress (`withContentWriteLock`), so this abort
+      // discards nothing of its.
       //
       // Guarded on actual rebase state, so the happy path and the early returns
       // cost one stat and do nothing.

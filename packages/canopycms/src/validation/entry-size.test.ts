@@ -31,6 +31,6 @@ describe('entrySizeProblem', () => {
     ['lists', (inner: unknown) => [inner]],
   ])('accepts exactly the depth limit in %s, and refuses one more', (_shape, wrap) => {
     expect(entrySizeProblem(nested(MAX_ENTRY_DEPTH, wrap))).toBeUndefined()
-    expect(entrySizeProblem(nested(MAX_ENTRY_DEPTH + 1, wrap))).toMatch(/more than 100 levels/)
+    expect(entrySizeProblem(nested(MAX_ENTRY_DEPTH + 1, wrap))).toMatch(/more than 30 levels/)
   })
 })
