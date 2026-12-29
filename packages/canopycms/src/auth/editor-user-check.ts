@@ -1,7 +1,5 @@
-/**
- * Refuses a request whose editor was opened by another user than its credentials name, as after a
- * sign-in in another tab. `whoami` is exempt: the editor learns the new user from it.
- */
+// Refuses a request from the editor of a user other than the one signed in, as after a sign-in in
+// another tab. `whoami` is exempt: the editor learns the new user from it.
 
 export const EDITOR_USER_HEADER = 'x-canopy-editor-user'
 
