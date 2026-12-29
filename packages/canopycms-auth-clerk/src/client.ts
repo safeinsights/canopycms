@@ -10,16 +10,15 @@ export { ClerkSignIn, type ClerkSignInProps } from './ClerkSignIn'
 export { useSkipClerkSetActiveAction } from './skip-set-active-action'
 
 export interface ClerkAuthConfigOptions {
-  /** Where `onLogoutClick` goes after sign-out. Defaults to the editor page it was clicked on. */
+  /** Where `onLogoutClick` goes. Defaults to the current editor page. */
   afterSignOutUrl?: string
 }
 
 /**
- * Clerk's auth handlers and components for the editor, including the sign-in screen
- * (`ClerkSignIn`), with or without `clerkMiddleware`. Customize it at module scope:
- * `SignInComponent: (p) => <ClerkSignIn {...p} signInProps={...} />`.
+ * Clerk's auth handlers and components for the editor, with or without
+ * `clerkMiddleware`. Customize sign-in: `SignInComponent: (p) => <ClerkSignIn {...p} … />`.
  *
- * The account button is Clerk's `<UserButton>`, which follows only your `<ClerkProvider>`'s
+ * The account button, Clerk's `<UserButton>`, follows only your `<ClerkProvider>`'s
  * `afterSignOutUrl`: set it to the editor's URL. `onLogoutClick` runs if you replace that button.
  *
  * @example
@@ -46,9 +45,10 @@ export function useClerkAuthConfig(
       SignInComponent: ClerkSignIn,
       onLogoutClick: async () => {
         try {
-          await signOut({
-            redirectUrl: options.afterSignOutUrl ?? window.location.href.split('#')[0],
-          })
+          const url = options.afterSignOutUrl ?? window.location.href.split('#')[0]
+          await signOut({ redirectUrl: url })
+          // Clerk's own redirect is a router push, which keeps this page and its drafts mounted.
+          window.location.assign(url)
         } catch (error) {
           console.error('Failed to sign out:', error)
         }

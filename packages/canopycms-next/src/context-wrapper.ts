@@ -1,6 +1,5 @@
 import path from 'node:path'
-// With the extension, because `next` has no `exports` map: Node resolves only the file name, and
-// Next aliases both spellings alike.
+// With the extension, because `next` has no `exports` map, so Node resolves only the file name.
 import { headers } from 'next/headers.js'
 import {
   createCanopyContext,
