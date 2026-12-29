@@ -261,7 +261,7 @@ describe('what one entry may hold in all', () => {
 describe('containers', () => {
   const OPENERS: Record<string, string[]> = {
     blockQuote: ['> ', '>'],
-    gfmFootnoteDefinition: ['[^a]: ', '[^a\\]b]:', '[^\u00a0\u2003]:'],
+    gfmFootnoteDefinition: ['[^a]: ', '[^a\\]b]:', '[^\u00a0\u2003]:', '[^\\\u2028]:'],
     list: ['- ', '+ ', '* ', '1. ', '12) '],
   }
 
@@ -282,6 +282,7 @@ describe('containers', () => {
     const read = (body: string) => () => assertReadable(body, checkingBudget())
     expect(read(`${opener.repeat(20)}a`)).not.toThrow()
     expect(read(`${opener.repeat(60)}a`)).toThrow(/too deeply nested/)
+    expect(read(`\uFEFF${opener.repeat(60)}a`)).toThrow(/too deeply nested/)
     expect(read(`${opener}a\n\n`.repeat(150))).not.toThrow()
   })
 })

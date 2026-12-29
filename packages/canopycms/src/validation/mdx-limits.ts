@@ -91,7 +91,7 @@ const MAX_DEPTH = 250
  * What opens a container, each inside the one before: a quote, a list item and, with GFM, a footnote's
  * definition. They are the parser's `document` constructs, which a test compares with this.
  */
-const OPENER = /([ \t]*)(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)|(\[\^(?:\\.|[^\]\\ \t])+\]:))/y
+const OPENER = /([ \t]*)(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)|(\[\^(?:\\[^\n]|[^\]\\ \t])+\]:))/y
 
 /** Openers on one line. */
 const MAX_NESTED = 50
@@ -177,7 +177,8 @@ function refuseBlock(block: Block): never {
  */
 export function assertReadable(source: string, budget: ReadingBudget): void {
   // Save makes each line ending one character before it checks, and a renderer may not have.
-  const text = source.replace(/\r\n?/g, '\n')
+  // The parser drops a byte-order mark, so an opener may follow one.
+  const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   if (text.length > budget.body) {
     refuse(
       /data:image\/[^\s)"']{5000}/.test(text)
