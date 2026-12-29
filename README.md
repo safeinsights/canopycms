@@ -1001,7 +1001,7 @@ const text = await readSibling('/data/schools', 'profile.json') // <entryId>.pro
 const profile = text === null ? null : JSON.parse(text)
 ```
 
-It reads no other name and no symlink, and throws past 5 MB or for a name with a 12-letter word before its extension (`demographics.json`), which reads as an entry id. Reading `meta.physicalPath` yourself skips access checks.
+It reads no other name and no symlink, and throws past 5 MB or for a name whose last word before the extension reads as an entry id, as most 12-letter words do (`demographics.json`). Reading `meta.physicalPath` yourself skips access checks.
 
 ### Index Entries and URL Resolution
 
@@ -1907,7 +1907,7 @@ Return `''` from the transform to drop the field entirely, or use `exclude.where
 **`entryTransforms`** append their markdown after the entry's body and fields, and that content flows automatically into the per-entry file, the collection `all.md`, and any bundle the entry belongs to. Unlike `bodyTransforms` they fire for **every** format, including data-only JSON/YAML entries. Reach for them when an entry should export its own Canopy content **plus** a colocated, machine-generated neighbour. Four things to know:
 
 - **`contentId`** is the entry's stable Base58 ID, the same one embedded in its filename, and invariant when an editor renames the slug. Name sibling artifacts with it so they stay matched across slug changes.
-- **`readSibling(name)`** reads a bare filename colocated in the entry's directory. It rejects slashes, `..` and absolute paths, and resolves `null` for a missing file; the entry's absolute path is never handed out, so it cannot leak into the published output.
+- **`readSibling(name)`** reads a bare filename colocated in the entry's directory. It resolves `null` for a missing file, a symlink, or a name with slashes or `..`, and never hands out the entry's absolute path.
 - **The transform sees one entry, not the whole tree.** Cross-entry context must be built in your own config code.
 - **Appended content is published** at `/ai/...`, so do not append secrets or PII a public reader should not see. And sibling files must exist where the exporter reads: the static build reads your repo checkout, the runtime route handler reads the branch clone, so commit sibling artifacts into your content tree if you rely on the handler.
 
