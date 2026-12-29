@@ -329,6 +329,11 @@ describe('ContentStore', () => {
         body: 'Content',
       }),
     ).rejects.toThrow('Slugs cannot contain backslashes')
+
+    // Reads resolve through the same check: no file name is this long.
+    const posts = unsafeAsLogicalPath('content/posts')
+    await expect(store.resolveDocumentPath(posts, 'a'.repeat(256))).rejects.toThrow('Slug too long')
+    await expect(store.resolveDocumentPath(posts, 'a'.repeat(255))).resolves.toBeDefined()
   })
 
   // [SLUG] The store is the authoritative layer for this: api/content.ts has a

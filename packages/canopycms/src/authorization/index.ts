@@ -12,7 +12,7 @@ export type {
   PermissionPath,
 } from './types'
 
-export { parsePermissionPath } from './validation'
+export { parsePermissionPath, permissionRuleProblem, quoteRulePath } from './validation'
 
 export {
   checkContentAccess,
