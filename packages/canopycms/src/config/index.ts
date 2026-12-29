@@ -70,6 +70,7 @@ export type {
   CanopyClientConfig,
   ClientOnlyFields,
   EditorSignInProps,
+  EditorSessionObserverProps,
   // Save-time validation hook
   EntryValidationIssue,
   ValidateEntryInput,

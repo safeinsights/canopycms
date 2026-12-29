@@ -3,6 +3,7 @@
 import { useClerk } from '@clerk/nextjs'
 import { UserButton } from '@clerk/nextjs'
 import type { CanopyClientConfig } from 'canopycms/client'
+import { ClerkSessionObserver } from './ClerkSessionObserver'
 import { ClerkSignIn } from './ClerkSignIn'
 import { useSkipClerkSetActiveAction } from './skip-set-active-action'
 
@@ -43,6 +44,7 @@ export function useClerkAuthConfig(
     editor: {
       AccountComponent: UserButton,
       SignInComponent: ClerkSignIn,
+      SessionObserver: ClerkSessionObserver,
       onLogoutClick: async () => {
         try {
           const url = options.afterSignOutUrl ?? window.location.href.split('#')[0]

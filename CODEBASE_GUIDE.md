@@ -459,7 +459,7 @@ see [README.md](README.md#listing-entries) and
 
 **Location**: `packages/canopycms/src/config/`
 
-- `types.ts` — every config type, including `ReferenceFieldConfig`, `InlineGroupFieldConfig`, `DevConfig`, `ValidateEntryHook`, `DefaultPathAccess`, `EntryTypeConfig.unavailable`, `basePath` and `EditorSignInProps` for `editor.SignInComponent`
+- `types.ts` — every config type, including `ReferenceFieldConfig`, `InlineGroupFieldConfig`, `DevConfig`, `ValidateEntryHook`, `DefaultPathAccess`, `EntryTypeConfig.unavailable`, `basePath`, and `EditorSignInProps` / `EditorSessionObserverProps` for auth providers
 - `schemas/config.ts` — the Zod schema for `CanopyConfig`; `mode` has no default, so omitting it fails validation
 - `schemas/field.ts` — Zod schemas for field types
 - `schemas/collection.ts` — Zod schemas for collections and entry types

@@ -636,7 +636,7 @@ The editor provides schema-driven forms, block-based page building and live prev
 
 **Why refuse code at save rather than isolate the preview?** An MDX body is code, and it runs wherever the site renders it: in the preview, with the viewer's session and a handle on the editor window; in a server render of a work branch, inside the CMS; and on CI, which may build a content branch's PR before anyone reviews it. The one write boundary covers all three, and keeps one renderer for preview and production. A sandboxed or separate-origin preview would cover only the first, and break its session-authenticated reads.
 
-**Signed-out is decided by the server.** A 401 from the CMS API is the only signed-out signal the editor trusts, since a provider's client-side state can disagree with what the API accepts. Before the editor mounts, a 401 shows the provider's sign-in UI full-screen; after, it overlays the still-mounted editor so unsaved edits survive. Cache isolation between users and the other rules are in [EditorAuthGate.tsx](packages/canopycms/src/editor/EditorAuthGate.tsx).
+**Signed-out is decided by the server.** Only the CMS API's answer opens the editor, since a provider's client-side state can disagree with it; that state, through `editor.SessionObserver`, can only close it. Before the editor mounts, a 401 shows the provider's sign-in UI full-screen; after, it overlays the still-mounted editor so unsaved edits survive. Cache isolation between users and the other rules are in [EditorAuthGate.tsx](packages/canopycms/src/editor/EditorAuthGate.tsx).
 
 ### Preview Bridge Trust Model
 

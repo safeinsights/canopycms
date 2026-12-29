@@ -1,9 +1,10 @@
 import React, { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { notifications } from '@mantine/notifications'
 import useSWR from 'swr'
 
-import type { EditorSignInProps } from '../config'
+import type { EditorSessionObserverProps, EditorSignInProps } from '../config'
 import { createApiClient } from '../api/client'
 import { ApiClientProvider, useApiClient } from './context'
 import { EditorAuthGate } from './EditorAuthGate'
@@ -16,6 +17,8 @@ interface Reply {
   body?: unknown
   html?: boolean
   networkError?: boolean
+  /** Holds the answer back until this resolves. */
+  until?: Promise<void>
 }
 const signedInAs = (userId: string): Reply => ({
   status: 200,
@@ -49,6 +52,7 @@ const fetchMock = vi.fn(async (url: string) => {
   if (isWhoami) calls.whoami++
   else calls.other++
   const reply = isWhoami ? (whoamiQueue.shift() ?? whoamiReply) : otherReply
+  await reply.until
   if (reply.networkError) throw new TypeError('Failed to fetch')
   return {
     status: reply.status,
@@ -121,12 +125,17 @@ function renderGate(
     signIn?: React.ComponentType<EditorSignInProps>
     client?: ReturnType<typeof createApiClient>
     editorMode?: 'prod' | 'dev'
+    observer?: React.ComponentType<EditorSessionObserverProps>
   } = {},
 ) {
-  const { withSignIn = true, signIn = TestSignIn, client, editorMode } = props
+  const { withSignIn = true, signIn = TestSignIn, client, editorMode, observer } = props
   return render(
     <ApiClientProvider client={client} editorMode={editorMode}>
-      <EditorAuthGate SignInComponent={withSignIn ? signIn : undefined} editorMode={editorMode}>
+      <EditorAuthGate
+        SignInComponent={withSignIn ? signIn : undefined}
+        SessionObserver={observer}
+        editorMode={editorMode}
+      >
         <Probe />
       </EditorAuthGate>
     </ApiClientProvider>,
@@ -422,6 +431,122 @@ describe('EditorAuthGate', () => {
         'NEXT_PUBLIC_CANOPY_MODE=prod',
       )
       expect((screen.getByLabelText('draft') as HTMLInputElement).value).toBe('unsaved edit')
+    })
+  })
+
+  describe('when the provider reports who is signed in', () => {
+    let report: (userId: string | null) => void
+    const Observer = ({ onUserChange }: EditorSessionObserverProps) => {
+      report = onUserChange
+      return null
+    }
+    /** A reply held back until `release`, so a test can look before the server has answered. */
+    const held = (reply: Reply) => {
+      let release = () => {}
+      const until = new Promise<void>((resolve) => (release = resolve))
+      return { reply: { ...reply, until }, release: () => act(async () => release()) }
+    }
+
+    async function mountAsAlice() {
+      renderGate({ observer: Observer })
+      await screen.findByTestId('probe-user')
+      act(() => report('alice'))
+      fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'unsaved edit' } })
+    }
+
+    it('removes the editor on sign-out before the server answers, then offers sign-in', async () => {
+      await mountAsAlice()
+      const cleanToasts = vi.spyOn(notifications, 'clean')
+      const answer = held(unauthorized)
+      whoamiQueue = [answer.reply]
+      act(() => report(null))
+
+      expect(screen.queryByTestId('probe-user')).toBeNull()
+      expect(screen.queryByDisplayValue('unsaved edit')).toBeNull()
+      expect(cleanToasts).toHaveBeenCalled()
+
+      await answer.release()
+      expect(await screen.findByTestId('canopy-sign-in-screen')).toBeTruthy()
+      expect(screen.queryByTestId('probe-user')).toBeNull()
+    })
+
+    it("removes one user's editor before opening the next one's", async () => {
+      await mountAsAlice()
+      const answer = held(signedInAs('bob'))
+      whoamiQueue = [answer.reply]
+      act(() => report('bob'))
+      expect(screen.queryByTestId('probe-user')).toBeNull()
+
+      await answer.release()
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
+      expect((screen.getByLabelText('draft') as HTMLInputElement).value).toBe('')
+    })
+
+    it('drops an answer the server was asked for before the sign-out', async () => {
+      const before = held(signedInAs('alice'))
+      const after = held(unauthorized)
+      whoamiQueue = [before.reply, after.reply]
+      renderGate({ observer: Observer })
+      act(() => report('alice'))
+      act(() => report(null))
+
+      await before.release()
+      expect(screen.queryByTestId('probe-user')).toBeNull()
+      await after.release()
+      expect(await screen.findByTestId('canopy-sign-in-screen')).toBeTruthy()
+    })
+
+    it('stays closed when the server cannot be asked', async () => {
+      await mountAsAlice()
+      whoamiReply = unavailable
+      act(() => report(null))
+
+      expect(await screen.findByText('Retry')).toBeTruthy()
+      expect(screen.queryByTestId('probe-user')).toBeNull()
+    })
+
+    it('changes nothing for the first report, or for the same user again', async () => {
+      await mountAsAlice()
+      act(() => report('alice'))
+
+      expect(calls.whoami).toBe(1)
+      expect(screen.getByDisplayValue('unsaved edit')).toBeTruthy()
+    })
+
+    it('re-checks when the first report is that nobody is signed in', async () => {
+      renderGate({ observer: Observer })
+      await screen.findByTestId('probe-user')
+      whoamiReply = unauthorized
+      act(() => report(null))
+
+      expect(screen.queryByTestId('probe-user')).toBeNull()
+      expect(await screen.findByTestId('canopy-sign-in-screen')).toBeTruthy()
+    })
+
+    it('opens the editor after a sign-in in another tab', async () => {
+      whoamiReply = unauthorized
+      renderGate({ observer: Observer })
+      await screen.findByTestId('canopy-sign-in-screen')
+      act(() => report(null))
+      await waitFor(() => expect(calls.whoami).toBe(2))
+      await screen.findByTestId('canopy-sign-in-screen')
+
+      whoamiReply = signedInAs('alice')
+      act(() => report('alice'))
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('alice')
+    })
+
+    it('still reports a rejection when the user changes while a sign-in is being checked', async () => {
+      await mountAsAlice()
+      otherReply = unauthorized
+      fireEvent.click(screen.getByText('call api'))
+      await screen.findByTestId('canopy-sign-in-overlay')
+
+      whoamiReply = unauthorized
+      fireEvent.click(screen.getByText('report signed in'))
+      act(() => report('bob'))
+      await screen.findByTestId('canopy-sign-in-screen')
+      expect(screen.getByTestId('rejected').textContent).toBe('true')
     })
   })
 })

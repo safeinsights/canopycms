@@ -36,6 +36,25 @@ export function setDevUserCookie(userId: string): void {
   if (typeof document === 'undefined') return
 
   document.cookie = `${DEV_USER_COOKIE_NAME}=${userId}; path=/; max-age=${DEV_USER_COOKIE_MAX_AGE}; SameSite=Lax`
+  window.dispatchEvent(new Event(DEV_USER_CHANGE_EVENT))
+}
+
+const DEV_USER_CHANGE_EVENT = 'canopy-dev-user-change'
+
+/** Client-side: who the cookie says is signed in, or null when signed out. */
+export function getDevSessionUser(): string | null {
+  const cookie = getDevUserCookie()
+  return cookie === DEV_SIGNED_OUT ? null : (cookie ?? DEFAULT_USER_ID)
+}
+
+/** Client-side: calls `listener` on a switch in this tab, and on focus, for one in another tab. */
+export function subscribeToDevUser(listener: () => void): () => void {
+  window.addEventListener(DEV_USER_CHANGE_EVENT, listener)
+  window.addEventListener('focus', listener)
+  return () => {
+    window.removeEventListener(DEV_USER_CHANGE_EVENT, listener)
+    window.removeEventListener('focus', listener)
+  }
 }
 
 /** Client-side: sign out (clearing the cookie would only return to the default user). */

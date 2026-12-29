@@ -3,8 +3,8 @@
 /**
  * EditorAuthGate — decides, from the SERVER, whether the editor below it may mount.
  *
- * A 401 from the CMS API is the only signed-out signal trusted: the API accepts or rejects every
- * request, and client-side auth state (Clerk's `isSignedIn`, a dev cookie) can disagree with it.
+ * Only the CMS API's answer opens the editor: it accepts or rejects every request, and client-side
+ * auth state (Clerk's `isSignedIn`, a dev cookie) can disagree with it. That state can close it.
  *
  * - The editor mounts only once `whoami` succeeds, so it always belongs to a known identity. A
  *   401 first shows the provider's `SignInComponent` full-screen; any other failure shows the
@@ -13,6 +13,9 @@
  *   unsaved edits survive re-authentication. The request that 401'd is not retried.
  * - Re-authenticating as the same user keeps the editor and revalidates its SWR cache; as a
  *   different user the editor and its cache remount, because the SWRProvider is keyed by user id.
+ * - When the provider's `SessionObserver` reports another user, or none, the editor unmounts before
+ *   any request, so nobody reads the last person's screen; then `whoami` decides. An answer asked
+ *   for before the change is dropped. Field edits are in localStorage, and return with their author.
  * - A re-check that fails for a non-auth reason keeps the sign-in UI up with the error and Retry,
  *   so a provider that has already reported sign-in is never left waiting on nothing.
  * - A response refusing the editor's mode (`EDITOR_MODE_MISMATCH`, see
@@ -22,9 +25,10 @@
 
 import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
 import { Alert, Box, Button, Center, Loader, Modal, Paper, Stack, Text, Title } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { useSWRConfig } from 'swr'
 
-import type { EditorSignInProps } from '../config'
+import type { EditorSessionObserverProps, EditorSignInProps } from '../config'
 import { getErrorMessage } from '../utils/error'
 import { editorModeMismatchMessage } from '../operating-mode/editor-mode-check'
 import type { OperatingMode } from '../operating-mode/types'
@@ -43,7 +47,7 @@ type GatePhase = 'checking' | 'signed-in' | 'signed-out' | 'error'
 
 interface GateState {
   phase: GatePhase
-  /** The identity the mounted editor belongs to. Set before the editor first mounts, never cleared. */
+  /** The identity the mounted editor belongs to; undefined unmounts it. */
   user: UserContext | undefined
   sessionRejected: boolean
   /** The last non-auth `whoami` failure: the whole screen in 'error', a Retry line in 'signed-out'. */
@@ -59,6 +63,7 @@ type GateAction =
   | { type: 'unauthorized'; afterSignIn: boolean }
   | { type: 'failed'; error: string }
   | { type: 'retry' }
+  | { type: 'sessionChanged' }
   | { type: 'modeMismatch' }
 
 const initialGateState: GateState = {
@@ -103,6 +108,14 @@ function gateReducer(state: GateState, action: GateAction): GateState {
         phase: state.phase === 'checking' ? 'error' : state.phase,
         error: action.error,
       }
+    case 'sessionChanged':
+      return {
+        ...state,
+        phase: 'checking',
+        user: undefined,
+        sessionRejected: false,
+        error: undefined,
+      }
     case 'retry':
       return state.phase === 'error' ? { ...state, phase: 'checking', error: undefined } : state
   }
@@ -112,6 +125,7 @@ export interface EditorAuthGateProps {
   children: React.ReactNode
   /** The auth provider's sign-in UI. Absent, a plain "sign in, then continue" notice is shown. */
   SignInComponent?: React.ComponentType<EditorSignInProps>
+  SessionObserver?: React.ComponentType<EditorSessionObserverProps>
   /** The editor's theme, so the gate's own screens match it. */
   themeOptions?: CanopyThemeOptions
   /** The mode this bundle was built for, named by the mode-mismatch screen. */
@@ -121,6 +135,7 @@ export interface EditorAuthGateProps {
 export function EditorAuthGate({
   children,
   SignInComponent,
+  SessionObserver,
   themeOptions,
   editorMode,
 }: EditorAuthGateProps) {
@@ -137,10 +152,19 @@ export function EditorAuthGate({
   }, [])
   useOnEditorModeMismatch(handleModeMismatch)
 
+  /** Rises with each session change, so an answer about the previous session is dropped. */
+  const session = useRef(0)
+  /** A provider's sign-in report whose answer is still due; a session change must not lose it. */
+  const signInReported = useRef(false)
+
   const check = useCallback(
     async (afterSignIn: boolean) => {
+      const asked = session.current
+      if (afterSignIn) signInReported.current = true
       try {
         const result = await apiClient.user.whoami()
+        if (asked !== session.current) return
+        if (afterSignIn) signInReported.current = false
         if (result.code === 'EDITOR_MODE_MISMATCH') {
           dispatch({ type: 'modeMismatch' })
         } else if (result.ok && result.data) {
@@ -154,6 +178,8 @@ export function EditorAuthGate({
           dispatch({ type: 'failed', error: result.error ?? 'Failed to load user context' })
         }
       } catch (err) {
+        if (asked !== session.current) return
+        if (afterSignIn) signInReported.current = false
         // Only non-auth failures land here: the client returns every 401 as a result.
         dispatch({ type: 'failed', error: getErrorMessage(err) })
       }
@@ -164,6 +190,30 @@ export function EditorAuthGate({
   useEffect(() => {
     void check(false)
   }, [check])
+
+  const latest = useRef(state)
+  latest.current = state
+  const reportedUser = useRef<string | null | undefined>(undefined)
+  const onUserChange = useCallback(
+    (userId: string | null) => {
+      const previous = reportedUser.current
+      if (previous === userId) return
+      reportedUser.current = userId
+      // The first report only says who was here all along, unless that is nobody.
+      if (previous === undefined && userId !== null) return
+      if (previous === null && !latest.current.user && latest.current.phase === 'signed-out') {
+        // Someone signed in at the sign-in screen, or in another tab: nothing to hide.
+        void check(false)
+        return
+      }
+      session.current++
+      // Toasts live outside the editor's tree and can name its entries.
+      notifications.clean()
+      dispatch({ type: 'sessionChanged' })
+      void check(signInReported.current)
+    },
+    [check],
+  )
 
   const onSignedIn = useCallback(() => {
     void check(true)
@@ -198,85 +248,94 @@ export function EditorAuthGate({
 
   const modeMismatchNotice = state.modeMismatch && <ModeMismatchNotice editorMode={editorMode} />
 
-  if (!state.user || !identity) {
-    if (modeMismatchNotice) {
+  const content = (): React.ReactElement => {
+    if (!state.user || !identity) {
+      if (modeMismatchNotice) {
+        return (
+          <CanopyCMSProvider {...themeOptions} withNotifications={false}>
+            <GateScreen>{modeMismatchNotice}</GateScreen>
+          </CanopyCMSProvider>
+        )
+      }
       return (
         <CanopyCMSProvider {...themeOptions} withNotifications={false}>
-          <GateScreen>{modeMismatchNotice}</GateScreen>
+          <GateScreen>
+            {state.phase === 'signed-out' ? (
+              <Stack align="center" gap="md" data-testid="canopy-sign-in-screen">
+                {signIn}
+              </Stack>
+            ) : state.phase === 'error' ? (
+              <RetryNotice
+                title="Couldn't load the editor"
+                error={state.error ?? 'Unknown error'}
+                onRetry={retryInitial}
+              />
+            ) : (
+              <Stack align="center" gap="xs" data-testid="canopy-auth-checking">
+                <Loader />
+                <Text size="sm" c="dimmed">
+                  Checking sign-in…
+                </Text>
+              </Stack>
+            )}
+          </GateScreen>
         </CanopyCMSProvider>
       )
     }
+
     return (
-      <CanopyCMSProvider {...themeOptions} withNotifications={false}>
-        <GateScreen>
-          {state.phase === 'signed-out' ? (
-            <Stack align="center" gap="md" data-testid="canopy-sign-in-screen">
-              {signIn}
-            </Stack>
-          ) : state.phase === 'error' ? (
-            <RetryNotice
-              title="Couldn't load the editor"
-              error={state.error ?? 'Unknown error'}
-              onRetry={retryInitial}
-            />
-          ) : (
-            <Stack align="center" gap="xs" data-testid="canopy-auth-checking">
-              <Loader />
-              <Text size="sm" c="dimmed">
-                Checking sign-in…
-              </Text>
-            </Stack>
-          )}
-        </GateScreen>
-      </CanopyCMSProvider>
+      <EditorIdentityContext.Provider value={identity}>
+        <SWRProvider key={state.user.userId}>
+          <RevalidateOnReauth reauthCount={state.reauthCount} />
+          {children}
+        </SWRProvider>
+        {modeMismatchNotice && (
+          <CanopyCMSProvider {...themeOptions} withNotifications={false}>
+            <Modal
+              opened
+              onClose={keepOpen}
+              withCloseButton={false}
+              closeOnClickOutside={false}
+              closeOnEscape={false}
+              centered
+              size="lg"
+            >
+              {modeMismatchNotice}
+            </Modal>
+          </CanopyCMSProvider>
+        )}
+        {!modeMismatchNotice && state.phase === 'signed-out' && (
+          // The editor's own MantineProvider is inside <Editor>, so the overlay brings its own.
+          // Notifications stay with the editor's provider; a second container would duplicate them.
+          <CanopyCMSProvider {...themeOptions} withNotifications={false}>
+            <Modal
+              opened
+              onClose={keepOpen}
+              withCloseButton={false}
+              closeOnClickOutside={false}
+              closeOnEscape={false}
+              centered
+              title="Sign in to continue"
+            >
+              <Stack gap="md" data-testid="canopy-sign-in-overlay">
+                <Text size="sm">
+                  Your session has ended. Unsaved edits stay in place if you sign back in as the
+                  same user.
+                </Text>
+                {signIn}
+              </Stack>
+            </Modal>
+          </CanopyCMSProvider>
+        )}
+      </EditorIdentityContext.Provider>
     )
   }
 
   return (
-    <EditorIdentityContext.Provider value={identity}>
-      <SWRProvider key={state.user.userId}>
-        <RevalidateOnReauth reauthCount={state.reauthCount} />
-        {children}
-      </SWRProvider>
-      {modeMismatchNotice && (
-        <CanopyCMSProvider {...themeOptions} withNotifications={false}>
-          <Modal
-            opened
-            onClose={keepOpen}
-            withCloseButton={false}
-            closeOnClickOutside={false}
-            closeOnEscape={false}
-            centered
-            size="lg"
-          >
-            {modeMismatchNotice}
-          </Modal>
-        </CanopyCMSProvider>
-      )}
-      {!modeMismatchNotice && state.phase === 'signed-out' && (
-        // The editor's own MantineProvider is inside <Editor>, so the overlay brings its own.
-        // Notifications stay with the editor's provider; a second container would duplicate them.
-        <CanopyCMSProvider {...themeOptions} withNotifications={false}>
-          <Modal
-            opened
-            onClose={keepOpen}
-            withCloseButton={false}
-            closeOnClickOutside={false}
-            closeOnEscape={false}
-            centered
-            title="Sign in to continue"
-          >
-            <Stack gap="md" data-testid="canopy-sign-in-overlay">
-              <Text size="sm">
-                Your session has ended. Unsaved edits stay in place if you sign back in as the same
-                user.
-              </Text>
-              {signIn}
-            </Stack>
-          </Modal>
-        </CanopyCMSProvider>
-      )}
-    </EditorIdentityContext.Provider>
+    <>
+      {SessionObserver && <SessionObserver onUserChange={onUserChange} />}
+      {content()}
+    </>
   )
 }
 

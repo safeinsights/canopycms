@@ -402,6 +402,16 @@ export interface EditorSignInProps {
   sessionRejected: boolean
 }
 
+/** Props for an auth provider's `SessionObserver`, which renders nothing. */
+export interface EditorSessionObserverProps {
+  /**
+   * Call with the browser session's user id, or null when signed out, once it is known and again
+   * whenever it changes. A change removes the editor from the page at once; then the API decides
+   * who, if anyone, it reopens for. Never call it while the provider is still loading.
+   */
+  onUserChange: (userId: string | null) => void
+}
+
 export interface CanopyEditorConfig {
   title?: string
   theme?: unknown
@@ -435,6 +445,11 @@ export interface CanopyEditorConfig {
    * by the auth provider; absent, the editor shows a plain notice.
    */
   SignInComponent?: React.ComponentType<EditorSignInProps>
+  /**
+   * Tells the editor when the provider's user changes or signs out, so it need not wait for a
+   * request to be refused. Supplied by the auth provider; absent, only a 401 does.
+   */
+  SessionObserver?: React.ComponentType<EditorSessionObserverProps>
 }
 
 export type DefaultBranchAccess = 'allow' | 'deny'
@@ -759,5 +774,6 @@ export interface ClientOnlyFields {
     onLogoutClick?: () => void | Promise<void>
     AccountComponent?: React.ComponentType
     SignInComponent?: React.ComponentType<EditorSignInProps>
+    SessionObserver?: React.ComponentType<EditorSessionObserverProps>
   }
 }
