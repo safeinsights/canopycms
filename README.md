@@ -562,25 +562,22 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 #### MDX content cannot run code
 
+**What this guarantees, and where it stops.** CanopyCMS guarantees which HTML elements and attributes an author's text, and your plugins, can produce. For a component it guarantees only what values reach its props, because it cannot see what the component does with them. **A component that picks its element from a prop, or spreads props onto an element, is outside the guarantee until its props and their values are listed:**
+
+```typescript
+mdxAllow: {
+  propValues: { Heading: { as: ['h2', 'h3'] } }, // <Heading as="h2">; narrows nothing else
+  components: { Callout: { props: { type: ['info', 'warning'] } } }, // the only component, and its only prop
+}
+```
+
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
 - HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe one;
-- on tags and components alike, event handlers given as text (`onclick="…"`), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), directives (`x-`, `hx-`, `v-`, `ng-`, `wire:`), SVG animation of links, handlers or styles, `target` other than `_blank`/`_self`, a `rel` not meant for a link, `position: fixed` or `sticky`, and ids frameworks reserve;
-- on components, a value or key that is `script`, `style` or `iframe`, and one such as `form` or `embed` beside the attribute that makes it load or send (`action`, `src`);
+- on tags and components alike, event handlers (`onclick="…"`; a bare `onSale` passes), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), directives (`x-`, `hx-`, `v-`, `ng-`, `wire:`), SVG animation of links, handlers or styles, `target` other than `_blank`/`_self`, a `rel` not meant for a link, `position: fixed` or `sticky`, and ids frameworks reserve;
+- as defence in depth for components outside the guarantee, a value or key that is `script`, `style` or `iframe`, and one such as `form`, `embed` or `base` beside anything like an address;
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images.
-
-**Where this stops.** CanopyCMS decides which HTML elements and attributes a body may hold, and what values a component's props may carry. It cannot know what your component does with a prop. If one picks its element from a prop, or spreads props onto an element, list that prop's values. `propValues` does that and narrows nothing else:
-
-```typescript
-mdxAllow: {
-  propValues: {
-    Heading: {
-      as: ['h2', 'h3']
-    }
-  }
-} // <Heading as="h2">, never as="…"
-```
 
 Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data` under its field name.
 

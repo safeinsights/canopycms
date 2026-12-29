@@ -264,6 +264,43 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
   ['a prop named as an object method', '<Card hasOwnProperty="x" />', /hasOwnProperty/],
   ['a button that opens a popover', '<Card popovertarget="x" />', /popovertarget/],
   ['a handler spelt like a word', '<Card oneRror="x()" />', /oneRror/],
+  ['a handler as a list', '<Card onfocus={["x()"]} autofocus="" />', /onfocus/],
+  ['a handler as a list in an object', '<Card a={{ onfocus: [["x()"]] }} />', /onfocus/],
+  ['a directive as a list', '<Card x-init={["x()"]} />', /x-init/],
+  [
+    'a base beside a repeated address',
+    '<Card size="base" href="ok" href="//x.test/" />',
+    /size="base"/,
+  ],
+  [
+    'a base beside an address in an object',
+    '<Card size="base" a={{ b: ["//x.test/"] }} />',
+    /size="base"/,
+  ],
+  [
+    'a base beside an address of any name',
+    '<Card tag="base" to="https://x.test/" />',
+    /tag="base"/,
+  ],
+  [
+    'a refresh of any name',
+    '<Card tag="meta" equiv="refresh" value="0;url=//x.test" />',
+    /tag="meta"/,
+  ],
+  ['a stylesheet of any name', '<Card tag="link" kind="StyleSheet" to="x" />', /tag="link"/],
+  [
+    'a script URL later in a value of any name',
+    '<Card frames="#;javascript:x()" />',
+    /javascript:/,
+  ],
+  ['the top window under any name', '<Card opens="_top" />', /_top/],
+  [
+    'a named window beside an address of any name',
+    '<Card go="/x" target="editor" />',
+    /target="editor"/,
+  ],
+  ['a handler as an object in an object', '<Card a={{ onfocus: { b: "x()" } }} />', /onfocus/],
+  ['a base beside an address with no slash', '<Card tag="base" to="https:x.test" />', /tag="base"/],
 ]
 
 /** Label and body. */
@@ -402,9 +439,11 @@ export const ORDINARY_MDX: string[] = [
   '<Callout 日本="x"/>',
   '<Callout _x="1"/>',
   '<Callout children="x"/>',
-  '<Button size="base" href="/docs">x</Button>',
+  '<Button variant="link" href="/docs">x</Button>',
+  '<Swatch variant="base" color="#fff" note="Note: warm" />',
   '<Goal target="_all" />',
   '<Table keywords={["link", "form", "object"]} />',
+  '<Offer onSale onStock={3} />',
 ]
 
 /** Bodies as ordinary, refused all the same: each could run, load or reach outside the preview. */

@@ -4,10 +4,11 @@
  * writes (`mdx-node-policy.ts`, at save and render) and one a plugin makes (`mdx/`). An allowlist may
  * refuse more before it, never less after it.
  *
- * It decides which elements and attributes may appear and what a component's props may carry. It
- * cannot know what a site's component does with a prop, so it judges props as if the component spread
- * them, or an object inside one, onto a tag that one of them names. A component that really does must
- * have that prop's values listed in `mdxAllow`.
+ * For a tag, whoever made it, this is a guarantee: nothing refused here reaches the page. For a
+ * component it guarantees only what values reach its props, since it cannot know what the component
+ * does with them. One that picks its element from a prop, or spreads props onto an element, is outside
+ * the guarantee unless the site lists its props and their values in `mdxAllow`. The rules that judge
+ * props as if spread onto a tag they name are defence in depth for that case.
  */
 
 import { find, hastToReact, html } from 'property-information'
@@ -151,16 +152,23 @@ const DIRECTIVE = /^(?:data-)?(?:x|hx|v|ng|wire|on)[-:.]|^(?:data-bind|_+)$/i
 /** Ordinary names that begin like one. */
 const NOT_DIRECTIVES = /^(?:x-(?:axis|label|large|offset|small)|v-align)$/i
 
+/**
+ * True for a value that is no text and can become none. Anything else can: React writes `['x()']` as
+ * `x()`. A rule that turns on a value's type asks this, never whether the value is a string.
+ */
+const isInert = (value: unknown) =>
+  value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number'
+
 const isDirective = (name: string, value: unknown) =>
-  typeof value === 'string' && DIRECTIVE.test(name) && !NOT_DIRECTIVES.test(name)
+  !isInert(value) && DIRECTIVE.test(name) && !NOT_DIRECTIVES.test(name)
 
 /** The namespaces HTML and SVG give a meaning to. Any other prefix belongs to some script. */
 const NAMESPACED = /^(?:xlink|xml|xmlns):/i
 
 /** Why no element may have an attribute or prop of this name with this value. */
 function nameProblem(name: string, value: unknown, by: ElementFacts['by']): Problem | undefined {
-  // A handler is text; `onSale` alone, or a number, is none.
-  if (isHandlerName(name) && typeof value === 'string') {
+  // `onSale` alone, or a number, is no handler.
+  if (isHandlerName(name) && !isInert(value)) {
     return [name, `${NOT_ALLOWED}: event handlers run code`]
   }
   if (FORBIDDEN_ATTRIBUTES.has(name.toLowerCase()) || name === 'is') return [name, NOT_ALLOWED]
@@ -181,8 +189,10 @@ function urlProblem(
   name: string,
   value: unknown,
 ): Problem | undefined {
-  if (typeof value !== 'string' || !isUrlAttribute(name)) return undefined
-  const urls = name.toLowerCase() === 'srcset' ? srcsetUrls(value) : [value]
+  if (!isUrlAttribute(name)) return undefined
+  const urls = textsIn(value).flatMap((text) =>
+    name.toLowerCase() === 'srcset' ? srcsetUrls(text) : [text],
+  )
   const drawn = !authored && IMAGE_TAGS.has(localTagName(tag).toLowerCase())
   const scheme = urls
     .filter((url) => !(drawn && /^\s*data:image\//i.test(url)))
@@ -209,11 +219,14 @@ function mayBeUrl({ by }: ElementFacts, name: string): boolean {
   return by === 'component for a tag' && URL_LIKE_NAME.test(name)
 }
 
-/** The parts of a value a browser may read as a URL of their own. */
-function urlParts(name: string, value: string): string[] {
+/**
+ * The parts of a value a browser may read as a URL of their own. A component may pass any prop on as
+ * an animation's list, so all of its text is read in parts.
+ */
+function urlParts({ by }: ElementFacts, name: string, value: string): string[] {
   const lower = name.toLowerCase()
   if (lower === 'srcset') return srcsetUrls(value)
-  return ANIMATED_VALUES.has(lower) ? value.split(';') : [value]
+  return by !== 'browser' || ANIMATED_VALUES.has(lower) ? value.split(';') : [value]
 }
 
 /** A value and the key it is under, which an item of a list shares. `nested`: inside an object. */
@@ -236,7 +249,7 @@ function walk(element: ElementFacts, name: string, value: unknown): Problem | un
     if (problem !== undefined) return problem
     const texts = [
       ...(typeof item === 'string' && (nested || mayBeUrl(element, key))
-        ? urlParts(key, item)
+        ? urlParts(element, key, item)
         : []),
       ...(nested ? [key] : []),
     ]
@@ -253,10 +266,10 @@ function walk(element: ElementFacts, name: string, value: unknown): Problem | un
   return undefined
 }
 
-/** As `nameProblem`, for a key of an object: data may have any name, unless text there is code. */
+/** As `nameProblem`, for a key of an object: data may have any name, unless its value is code. */
 function isRefusedKey(key: string, value: unknown): boolean {
   if (FORBIDDEN_ATTRIBUTES.has(key.toLowerCase())) return true
-  return isDirective(key, value) || (typeof value === 'string' && isHandlerName(key))
+  return isDirective(key, value) || (isHandlerName(key) && !isInert(value))
 }
 
 /** Props that by convention name the tag to render, so a word there is never just a word. */
@@ -266,21 +279,32 @@ const TAG_PROPS = new Set(['as', 'component'])
 const ACTIVE_TAGS = new Set(['iframe', 'plaintext', 'script', 'style'])
 
 /**
- * Tags that do harm only with an attribute beside them. They are also common words, so
- * `variant="link"` passes and only the pair is refused. `link` needs no entry: `relProblem` refuses
- * every `rel` that makes it load something. Nor do SVG's `animate` and `set`: `isRefusedTarget`
- * refuses what they may not change.
+ * Tags that do nothing alone, and are common words: `variant="base"` passes. What makes one act is an
+ * address, or for a form its action. A component may give that any name, repeat it or nest it, so the
+ * word is refused beside anything like an address, wherever on the element that is.
  */
-const TAGS_NEEDING: ReadonlyMap<string, (find: (name: string) => string | undefined) => boolean> =
-  new Map([
-    ['base', (find) => isOffSite(find('href'))],
-    ['embed', (find) => find('src') !== undefined],
-    ['fencedframe', (find) => find('src') !== undefined],
-    ['form', (find) => find('action') !== undefined],
-    ['frame', (find) => find('src') !== undefined],
-    ['object', (find) => find('data') !== undefined],
-    ['portal', (find) => find('src') !== undefined],
-  ])
+const TAGS_THAT_LOAD = new Set([
+  'base',
+  'embed',
+  'fencedframe',
+  'form',
+  'frame',
+  'meta',
+  'object',
+  'portal',
+])
+
+/**
+ * `link` is commoner still (`variant="link" href="…"`), and loads something only with one of these as
+ * its `rel`, by whatever name. The animation tags need no entry: every value on a component is
+ * checked for what they could do with it.
+ */
+const LOADING_RELS =
+  /(?:^|\s)(?:stylesheet|import|(?:module)?preload|prefetch|prerender|preconnect|dns-prefetch|manifest|expect|(?:[\w-]+-)?icon|compression-dictionary)(?:\s|$)/i
+
+/** A path, or an address with a scheme. `Note: this` is prose, and one word leads nowhere else. */
+const isAddress = (text: string) =>
+  /[\\/]/.test(text) || /^\s*[a-z][a-z0-9+.-]*:(?! )/i.test(text.replace(/[\t\n\r]/g, ''))
 
 /** Names that say a prop is a tag. */
 const TAG_LIKE_NAME = /^(?:as|component|el|element|renderas)$|tag(?:name)?$/i
@@ -292,18 +316,26 @@ const PAGE_TAGS = new Set(['body', 'head', 'html'])
 const PAGE_WORD_PROPS =
   /^(?:format|kind|lang|language|part|placement|position|region|section|slot|syntax|type)$|^data-/i
 
-const isOffSite = (url: string | undefined) =>
-  url !== undefined && /^(?:[a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(withoutBlanks(url))
-
-/** The first text on the element, or in an object inside one of its props, whose name fits. */
-function findText(element: ElementFacts, fits: (name: string) => boolean): string | undefined {
-  const pending: Array<readonly [string, unknown]> = [...element.attributes]
-  for (const [key, value] of pending) {
-    if (typeof value === 'string' && fits(key)) return value
-    if (Array.isArray(value)) for (const item of value) pending.push([key, item])
-    else if (isRecord(value)) for (const entry of Object.entries(value)) pending.push(entry)
+/** Every text in a value: itself, a list's items, and an object's values, to any depth. */
+function textsIn(value: unknown): string[] {
+  const texts: string[] = []
+  const pending: unknown[] = [value]
+  for (const item of pending) {
+    if (typeof item === 'string') texts.push(item)
+    else if (Array.isArray(item)) for (const child of item) pending.push(child)
+    else if (isRecord(item)) for (const child of Object.values(item)) pending.push(child)
   }
-  return undefined
+  return texts
+}
+
+/** True when any text on the element fits, under any name. Repeated attributes all count. */
+const someText = ({ attributes }: ElementFacts, fits: (text: string) => boolean) =>
+  attributes.some(([, value]) => textsIn(value).some(fits))
+
+/** True when the element has something a tag of this name could load or send. */
+function canAct(element: ElementFacts, word: string): boolean {
+  if (word === 'link') return someText(element, (text) => LOADING_RELS.test(text))
+  return TAGS_THAT_LOAD.has(word) && someText(element, isAddress)
 }
 
 /**
@@ -325,8 +357,7 @@ function tagWordProblem(element: ElementFacts, { key, item, nested }: Entry): Pr
     ? REFUSED_TAGS.has(word) || ANIMATION_TAGS.has(word)
     : isActiveTag(word) ||
       (PAGE_TAGS.has(word) && !PAGE_WORD_PROPS.test(key)) ||
-      TAGS_NEEDING.get(word)?.((name) => findText(element, (key) => key.toLowerCase() === name)) ===
-        true
+      canAct(element, word)
   if (!refused) return undefined
   return [`${key}=${quote(item)}`, nested ? NESTED_TAG_WORD : TAG_WORD]
 }
@@ -375,7 +406,9 @@ function valueProblem(
   ) {
     return [`${key}=${quote(value)}`, `${NOT_ALLOWED}: scripts reserve names like it`]
   }
-  if (lower === 'target' && isRefusedWindow(element, value)) {
+  // No ordinary word, so refused under any name a component may map to a link's target.
+  const leaves = by !== 'browser' && /^_(?:top|parent|unfencedtop)$/i.test(withoutBlanks(value))
+  if (leaves || (lower === 'target' && isRefusedWindow(element, value))) {
     return [
       `${key}=${quote(value)}`,
       `${NOT_ALLOWED}: a named window can be the editor's. Use _blank or _self`,
@@ -449,16 +482,13 @@ function isReservedId(id: string, authored: boolean): boolean {
   return RESERVED_ID.test(id)
 }
 
-const isLinkName = (name: string) => /^(?:href|to|url|link)$|href$/i.test(name)
-
 /** True unless a link opens in this page or a new one: `_top` is the editor around the preview. */
 function isRefusedWindow(element: ElementFacts, value: string): boolean {
   const { by } = element
   const target = withoutBlanks(value).toLowerCase()
   if (target === '_blank' || target === '_self' || target === '') return false
-  // On a component with no link beside it, `target` may be an ordinary prop, such as a goal's.
-  const link = by === 'browser' || findText(element, isLinkName) !== undefined
-  return link || /^_(?:top|parent|unfencedtop)$/.test(target)
+  // With no address beside it, a component's `target` may be an ordinary prop, such as a goal's.
+  return by === 'browser' || someText(element, isAddress)
 }
 
 /** Names a browser's style object has that are not CSS, on some of which assigning throws. */
