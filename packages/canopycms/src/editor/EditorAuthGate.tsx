@@ -9,7 +9,7 @@
  * - The editor mounts only once `whoami` succeeds, so it always belongs to a known identity. A
  *   401 first shows the provider's `SignInComponent` full-screen; any other failure shows the
  *   error with Retry. The editor's first requests therefore wait one `whoami` round trip.
- * - After mount, a 401 from ANY request overlays the sign-in UI on the still-mounted editor, so
+ * - After mount, a 401 from any of the editor's requests overlays the sign-in UI on the still-mounted editor, so
  *   unsaved edits survive re-authentication. The request that 401'd is not retried.
  * - Re-authenticating as the same user keeps the editor and revalidates its SWR cache; as a
  *   different user the editor and its cache remount, because the SWRProvider is keyed by user id.
