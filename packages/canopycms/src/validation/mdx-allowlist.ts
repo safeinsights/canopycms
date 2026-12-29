@@ -108,8 +108,12 @@ export function isComponentName(name: string): boolean {
   return COMPONENT_NAME.test(name) && !MDX_BINDINGS.has(name)
 }
 
-/** Attribute names, lower-cased, that put markup or a document into the page. */
+/**
+ * Attribute names, lower-cased, that put markup or a document into the page, or set the
+ * prototype of the props a component is given.
+ */
 export const FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set([
+  '__proto__',
   'dangerouslysetinnerhtml',
   'srcdoc',
 ])

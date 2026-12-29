@@ -1,0 +1,565 @@
+import { createRequire } from 'node:module'
+
+import type { ElementType, ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import remarkGfm from 'remark-gfm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { mockConsole } from '../test-utils/console-spy'
+import type { MockConsole } from '../test-utils/console-spy'
+import { ACCEPTED_MDX, REFUSED_MDX } from '../validation/__tests__/mdx-corpus'
+import { findUnsafeMarkdown } from '../validation/markdown-safety'
+import { renderMdx, renderMdxAsync, requireMdx } from './index'
+import type { RenderMdxOptions } from './index'
+
+/** jsdom ships no types. */
+interface PageWindow extends Window {
+  Event: typeof Event
+  HTMLElement: typeof HTMLElement
+  pwned?: () => void
+}
+const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom') as {
+  JSDOM: new (
+    markup: string,
+    options: {
+      runScripts: 'dangerously'
+      virtualConsole: object
+      beforeParse: (window: PageWindow) => void
+    },
+  ) => { window: PageWindow }
+  VirtualConsole: new () => object
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var pwned: ((...args: unknown[]) => string) | undefined
+}
+
+/** Props every component below was given, in order. */
+let given: Array<Record<string, unknown>> = []
+
+/** The least careful component a site could write: it spreads whatever it is given onto a tag. */
+const Spread = (props: Record<string, unknown> = {}) => {
+  given.push(props)
+  const { children, ...rest } = props
+  const attributes = Object.fromEntries(
+    Object.entries(rest).filter(([, value]) => typeof value !== 'object'),
+  )
+  return <a {...attributes}>{children as ReactNode}</a>
+}
+
+const NAMES = new Set(
+  [...REFUSED_MDX, ...ACCEPTED_MDX, ['', '<Callout /><Outer /><Inner />']]
+    .flatMap(([, body]) => [...body.matchAll(/<([A-Z]\w*)/g)])
+    .map((match) => match[1]),
+)
+const components: Record<string, ElementType> = Object.fromEntries(
+  [...NAMES].map((name) => [name, Spread]),
+)
+const site: RenderMdxOptions = { components, remarkPlugins: [remarkGfm] }
+
+const html = (content: ReactNode) => renderToStaticMarkup(<>{content}</>)
+
+const render = (body: string, options: RenderMdxOptions = site) => {
+  const result = renderMdx(body, options)
+  return { ...result, html: html(result.content) }
+}
+
+/** Loads `markup` in a page that runs scripts, fires every likely event, and counts what ran. */
+async function runs(markup: string): Promise<number> {
+  let count = 0
+  const { window } = new JSDOM(`<!doctype html><body>${markup}</body>`, {
+    runScripts: 'dangerously',
+    // Unlistened, so a followed http link says nothing about jsdom not navigating.
+    virtualConsole: new VirtualConsole(),
+    beforeParse(win) {
+      win.pwned = () => {
+        count++
+      }
+    },
+  })
+  for (const element of window.document.querySelectorAll('*')) {
+    for (const type of ['load', 'error', 'mouseover', 'focus', 'toggle', 'begin']) {
+      element.dispatchEvent(new window.Event(type))
+    }
+    if (element instanceof window.HTMLElement) element.click()
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  window.close()
+  return count
+}
+
+function isData(value: unknown): boolean {
+  if (typeof value === 'function' || typeof value === 'symbol') return false
+  if (typeof value !== 'object' || value === null) return true
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return (
+    (prototype === Object.prototype || prototype === Array.prototype) &&
+    Object.values(value).every(isData)
+  )
+}
+
+/** Calls into `pwned` in this process: what evaluating a body would do. */
+let calls = 0
+globalThis.pwned = () => {
+  calls++
+  return 'ran'
+}
+
+let output: MockConsole
+
+beforeEach(() => {
+  output = mockConsole()
+})
+
+afterEach(() => {
+  output.restore()
+  given = []
+  calls = 0
+  // `Spread` puts every prop on a tag, which React names; it should have nothing else to say.
+  expect(output.all().error.filter((line) => !/^Warning: Invalid (event|DOM)/.test(line))).toEqual(
+    [],
+  )
+})
+
+async function expectInert(markup: string) {
+  expect(calls).toBe(0)
+  expect(await runs(markup)).toBe(0)
+  for (const { children: _children, ...props } of given) expect(isData(props)).toBe(true)
+}
+
+describe('the page the tests below load markup in', () => {
+  it.each([
+    ['a script', '<script>pwned()</script>'],
+    ['a handler', '<img src="x" onerror="pwned()">'],
+    ['a javascript: link', '<a href="javascript:pwned()">x</a>'],
+    ['a javascript: link with an entity', '<a href="java&#115;cript:pwned()">x</a>'],
+  ])('runs %s', async (_label, markup) => {
+    expect(await runs(markup)).toBeGreaterThan(0)
+  })
+})
+
+const HOSTILE: Array<[string, string]> = [
+  ['an expression as a flow block', '{pwned()}'],
+  ['an expression in a sentence', 'a {pwned()} b'],
+  ['an expression in a heading', '# a {pwned()}'],
+  ['an expression in emphasis in a link', '[**{pwned()}**](/x)'],
+  ['an expression in an attribute', '<Callout title={pwned()} />'],
+  ['an expression in a tag attribute', '<div title={pwned()}>x</div>'],
+  ['an element holding an expression, as an attribute', '<Callout icon={<b>{pwned()}</b>} />'],
+  ['an expression among children', '<Callout>\n  a {pwned()}\n</Callout>'],
+  ['a spread attribute', '<Callout {...{ title: pwned() }} />'],
+  ['a spread of handlers on a tag', '<img src="x" {...{ onError: pwned }} />'],
+  ['a nested component', '<Outer>\n<Inner>\n<Callout>{pwned()}</Callout>\n</Inner>\n</Outer>'],
+  ['a nested component inline', '<Outer><Inner a={pwned()} /></Outer>'],
+  ['a list item', '- one\n- two\n  - {pwned()}'],
+  ['a table cell', '| a |\n| - |\n| {pwned()} |'],
+  ['a table cell attribute', '| a |\n| - |\n| <Callout a={pwned()} /> |'],
+  ['a blockquote', '> > {pwned()}'],
+  ['a footnote', 'x[^1]\n\n[^1]: {pwned()}'],
+  ['an import', 'import x from "data:text/javascript,pwned()"\n\n# Hi'],
+  ['an export', 'export const x = pwned()\n\n# Hi'],
+  ['an exported default layout', 'export default function L() { return pwned() }'],
+  ['a template literal with a hole', '<Callout title={`a${pwned()}`} />'],
+  ['a tagged template', '<Callout title={pwned`x`} />'],
+  ['a conditional', '{true && pwned()}'],
+  ['a getter', '<Callout a={{ get b() { return pwned() } }} />'],
+  ['a method', '<Callout a={{ toString() { return pwned() } }} />'],
+  ['a computed key', '<Callout a={{ [pwned()]: 1 }} />'],
+  ['a call deep in a literal', '<Callout a={[[{ b: [1, -pwned()] }]]} />'],
+  ['a sequence', '{(pwned(), 1)}'],
+  ['a class', '<Callout a={class { static x = pwned() }} />'],
+  ['a dynamic import', '{import("data:text/javascript,pwned()")}'],
+  ['a script', '<script>pwned()</script>'],
+  ['a script holding a template', '<script>{`pwned()`}</script>'],
+  ['a script in upper case', '<SCRIPT>pwned()</SCRIPT>'],
+  ['a script in an svg', '<svg><script>{"pwned()"}</script></svg>'],
+  ['an svg handler', '<svg onload="pwned()" />'],
+  [
+    'an animated link',
+    '<svg><a><animate attributeName="href" values="javascript:pwned()" /></a></svg>',
+  ],
+  ['an svg link', '<svg><a xlink:href="javascript:pwned()"><text>x</text></a></svg>'],
+  ['a namespaced link on a component', '<Callout xlink:href="javascript:pwned()">x</Callout>'],
+  ['an iframe document', '<iframe srcdoc="<script>pwned()</script>" />'],
+  ['a handler on a tag', '<img src="x" onerror="pwned()" />'],
+  ['a handler in mixed case on a tag', '<img src="x" oNeRrOr="pwned()" />'],
+  ['a handler on a component', '<Callout onClick="pwned()">x</Callout>'],
+  [
+    'dangerouslySetInnerHTML on a tag',
+    '<div dangerouslySetInnerHTML={{ __html: "<img src=x onerror=pwned()>" }} />',
+  ],
+  [
+    'dangerouslySetInnerHTML on a component',
+    '<Callout dangerouslySetInnerHTML={{ __html: "<img src=x onerror=pwned()>" }} />',
+  ],
+  ['a javascript: link', '[x](javascript:pwned())'],
+  ['a javascript: link in mixed case', '[x](JaVaScRiPt:pwned())'],
+  ['a javascript: link spelled with entities', '[x](java&#x73;cript&colon;pwned())'],
+  ['a javascript: autolink', '<Callout>\n[x]: <javascript:pwned()>\n\n[x]\n</Callout>'],
+  ['a javascript: href', '<a href="javascript:pwned()">x</a>'],
+  ['a javascript: href with entities', '<a href="java&#115;cript&#58;pwned()">x</a>'],
+  ['a javascript: href with a newline', '<a href="java\nscript:pwned()">x</a>'],
+  ['a javascript: href after a control character', '<a href="&#1;javascript:pwned()">x</a>'],
+  ['a javascript: href as an expression', '<a href={"javascript:pwned()"}>x</a>'],
+  ['a javascript: href on a component', '<Callout href="javascript:pwned()">x</Callout>'],
+  ['a javascript: href in an unused definition', '[a]: javascript:pwned()'],
+  ['a data: document link', '[x](data:text/html,<script>pwned()</script>)'],
+  ['a data: document image', '<img src="data:image/svg+xml,<svg onload=pwned()>" />'],
+  ['a prop that sets the prototype', '<Callout __proto__={{ onClick: "pwned()" }} />'],
+  ['a member-expression name', '<a.b.c d={pwned()} />'],
+  ['a member of a real component', '<Callout.constructor a="pwned()" />'],
+  ['the name constructor', '<constructor a="pwned()" />'],
+  ['the name __proto__', '<__proto__ a="pwned()" />'],
+  ["the placeholder's own name", '<_CanopyMdxBlocked issues={[{ message: "x" }]} />'],
+  ['a custom element', '<x-y onclick="pwned()">x</x-y>'],
+]
+
+describe('renderMdx: a hostile body', () => {
+  it.each(HOSTILE)('runs nothing and shows a placeholder for %s', async (_label, body) => {
+    const result = render(body)
+    expect(result.issues.length).toBeGreaterThan(0)
+    expect(result.html).toContain('data-canopy-mdx-blocked')
+    expect(result.failed).toBe(false)
+    await expectInert(result.html)
+  })
+
+  it.each([
+    ['an HTML comment', 'a\n\n<!-- <script>pwned()</script> -->'],
+    ['a doctype', '<!doctype html>'],
+    ['an unclosed tag', '<Callout>{pwned()}'],
+    ['an unclosed brace', 'a {pwned('],
+    ['a stray closing tag', '</Callout>{pwned()}'],
+  ])('fails on %s, which is not MDX', async (_label, body) => {
+    const result = render(body)
+    expect(result.failed).toBe(true)
+    expect(result.issues[0]?.message).toMatch(/does not parse/)
+    await expectInert(result.html)
+  })
+
+  it('shows the refused source as text only where a message quotes it', async () => {
+    const result = render('<Callout type="<img src=x onerror=pwned()>" />', {
+      components,
+      allow: { components: { Callout: { props: { type: ['info'] } } } },
+    })
+    expect(result.html).toContain('&lt;img')
+    await expectInert(result.html)
+  })
+
+  it('keeps the rest of the body around what it refuses', () => {
+    const result = render('# Title\n\nBefore {pwned()} after\n\n- <script>x</script>\n- kept')
+    expect(result.html).toContain('<h1>Title</h1>')
+    expect(result.html).toMatch(/Before <span[^>]*>.*<\/span> after/)
+    expect(result.html).toContain('<li>kept</li>')
+  })
+
+  it('reports what only the renderer refuses in line order with the rest', () => {
+    const { issues } = render('<Missing />\n\n{a()}', { components: {} })
+    expect(issues.map((item) => item.line)).toEqual([1, 3])
+  })
+
+  it('reports issues in line order, inside a refused element too', () => {
+    const { issues } = render('{a()}\n\n<Nope>\n\n{b()}\n\n</Nope>\n\n<script />', {
+      components,
+      allow: { components: {} },
+    })
+    expect(issues.map((item) => item.line)).toEqual([1, 3, 5, 9])
+  })
+})
+
+describe('renderMdx and the save check', () => {
+  const messages = (issues: readonly { message: string }[]) => issues.map((i) => i.message).sort()
+
+  it.each(REFUSED_MDX)('agree in refusing %s', (_label, body) => {
+    expect(messages(renderMdx(body, site).issues)).toEqual(
+      messages(findUnsafeMarkdown(body, 'mdx')),
+    )
+  })
+
+  it.each(ACCEPTED_MDX)('agree in accepting %s', async (_label, body) => {
+    const result = render(body)
+    expect(result.issues).toEqual([])
+    expect(result.html).not.toContain('data-canopy-mdx-blocked')
+    await expectInert(result.html)
+  })
+
+  it('share one allowlist', () => {
+    const allow = {
+      components: { Callout: { props: { type: ['info'], title: 'string' } } },
+      htmlTags: ['b'],
+      expressions: false,
+      fragments: false,
+    } satisfies RenderMdxOptions['allow']
+    const refused = (body: string) => render(body, { components, allow }).issues.length
+    expect(refused('<Callout type="info" title="T">**x** <b>y</b></Callout>')).toBe(0)
+    expect(refused('<Callout type="nope" />')).toBe(1)
+    expect(refused('<Callout other="x" />')).toBe(1)
+    expect(refused('<Callout title={"T"} />')).toBe(1)
+    expect(refused('<Outer />')).toBe(1)
+    expect(refused('<i>x</i>')).toBe(1)
+    expect(refused('{1}')).toBe(1)
+    expect(refused('<>x</>')).toBe(1)
+  })
+})
+
+describe('renderMdx: literal props', () => {
+  const propOf = (source: string) => {
+    given = []
+    expect(render(`<Callout value=${source} />`).issues).toEqual([])
+    expect(given).toHaveLength(1)
+    return given[0]?.value
+  }
+
+  it.each<[string, unknown]>([
+    ['"text"', 'text'],
+    ['{"text"}', 'text'],
+    ["{'it\\'s'}", "it's"],
+    ['{300}', 300],
+    ['{0}', 0],
+    ['{-4.5}', -4.5],
+    ['{+1e3}', 1000],
+    ['{0x1f}', 31],
+    ['{true}', true],
+    ['{false}', false],
+    ['{null}', null],
+    ['{""}', ''],
+    ['{`plain`}', 'plain'],
+    ['{/* why */ 1}', 1],
+    ['{[1, 2, 3]}', [1, 2, 3]],
+    ['{[]}', []],
+    ['{[1, , 3]}', [1, undefined, 3]],
+    ['{[[1], [[-2]], { a: [null] }]}', [[1], [[-2]], { a: [null] }]],
+    ['{{ a: 1, "b-c": { d: [true] }, 3: "x" }}', { a: 1, 'b-c': { d: [true] }, 3: 'x' }],
+    ['{{ constructor: 1, toString: "x" }}', { constructor: 1, toString: 'x' }],
+  ])('reads %s', (source, value) => {
+    expect(propOf(source)).toEqual(value)
+  })
+
+  it('reads a bare prop as true and keeps a prop name as written', () => {
+    render('<Callout open class="a" tab-index="2" />')
+    expect(given[0]).toEqual({ open: true, class: 'a', 'tab-index': '2' })
+  })
+
+  it('passes neither key nor ref, which React would take for its own', () => {
+    const { content } = render('<Callout key="k" ref="r" a="1" />')
+    expect(given[0]).toEqual({ a: '1' })
+    // React takes `ref` off the props, so it shows only on the element.
+    expect(JSON.stringify(content)).not.toContain('"r"')
+  })
+
+  it('renders literal text, and nothing for a comment, null or a boolean', () => {
+    const { html: markup } = render('a{" "}b {0} {["c", 1]}{null}{true}{/* no */}')
+    expect(markup).toBe('<p>a b 0 c1</p>')
+  })
+
+  it('refuses an object as text, on which React would throw', () => {
+    const result = render('a {{ b: 1 }}')
+    expect(result.issues).toEqual([{ message: expect.stringMatching(/object/), line: 1 }])
+    expect(render('<Callout children={{ b: 1 }} />').issues).toEqual([])
+  })
+})
+
+describe('renderMdx: HTML tags', () => {
+  it('sets attributes in any spelling, and style from a string or an object', () => {
+    const { html: markup } = render(
+      '<td colspan="2" class="x" style="color: red; margin-top: 1px">a</td>\n\n' +
+        '<div style={{ color: "red", "--gap": 2, bad: { toString: 1 } }} title={{ toString: 1 }}>b</div>',
+    )
+    expect(markup).toContain('<td colSpan="2" class="x" style="color:red;margin-top:1px">')
+    expect(markup).toContain('<div style="color:red;--gap:2">')
+  })
+
+  it.each([
+    ['an unparseable style', '<p style="}{;;:">x</p>'],
+    ['children on a void tag', '<br>x</br>'],
+    ['a style list', '<p style={["a"]}>x</p>'],
+    ['a style that is not a declaration', '<p style={3}>x</p>'],
+  ])('renders %s without throwing', (_label, body) => {
+    expect(render(body).issues).toEqual([])
+  })
+})
+
+describe('renderMdx: the site map', () => {
+  it('maps what markdown makes, but not a tag written out, as MDX does', () => {
+    const { html: markup } = render('# a\n\n<h1>b</h1>', {
+      components: { h1: ({ children }: { children?: ReactNode }) => <h1 id="site">{children}</h1> },
+    })
+    expect(markup).toBe('<h1 id="site">a</h1>\n<h1>b</h1>')
+  })
+
+  it('gives a component its real child elements, which it may inspect', () => {
+    const Tabs = ({ children }: { children?: Array<{ props: { title: string } }> }) => (
+      <p>{children?.map((child) => child.props.title).join()}</p>
+    )
+    const { html: markup } = render('<Tabs>\n<Tab title="a" />\n<Tab title="b" />\n</Tabs>', {
+      components: { Tabs, Tab: () => null },
+    })
+    expect(markup).toBe('<p>a,b</p>')
+  })
+
+  it('does not wrap a component alone on its line in a paragraph', () => {
+    expect(render('<Callout>x</Callout> <Callout>y</Callout>').html).toBe('<a>x</a>\n<a>y</a>')
+    expect(render('<Callout>x</Callout> y').html).toBe('<p><a>x</a> y</p>')
+  })
+
+  it('refuses a component the policy allows but the map lacks', () => {
+    const { issues, html: markup } = render('<Missing />', { components: {} })
+    expect(issues).toEqual([{ message: expect.stringContaining('<Missing>'), line: 1 }])
+    expect(markup).not.toMatch(/<missing/i)
+  })
+
+  it("uses the site's placeholder", () => {
+    const { html: markup } = render('{a()}', {
+      components: {},
+      placeholder: ({ issues }) => <mark>{issues.length}</mark>,
+    })
+    expect(markup).toBe('<mark>1</mark>')
+  })
+})
+
+describe('renderMdx: plugins', () => {
+  interface HtmlNode {
+    type: string
+    tagName?: string
+    properties?: Record<string, unknown>
+    children?: HtmlNode[]
+    value?: string
+  }
+  const adding = (node: HtmlNode) => () => (tree: HtmlNode) => {
+    tree.children = [...(tree.children ?? []), node]
+  }
+  const element = (tagName: string, properties: Record<string, unknown>): HtmlNode => ({
+    type: 'element',
+    tagName,
+    properties,
+    children: [],
+  })
+
+  it('never see what the policy refused', () => {
+    let seen = ''
+    render('a {pwned()} [x](javascript:pwned())\n\n<script>pwned()</script>', {
+      components,
+      remarkPlugins: [
+        () => (tree) => {
+          seen = JSON.stringify(tree, (key, value) => (key === 'data' ? undefined : value))
+        },
+      ],
+    })
+    expect(seen).toContain('"a "')
+    expect(seen).not.toMatch(/pwned|script/)
+  })
+
+  it.each<[string, HtmlNode]>([
+    ['a script element', element('script', { src: 'data:text/javascript,pwned()' })],
+    ['a base element', element('base', { href: 'https://evil.example/' })],
+    ['a script URL', element('a', { href: 'java\tscript:pwned()' })],
+    ['a handler', element('img', { src: 'x', onError: 'pwned()' })],
+    ['a frame document', element('iframe', { srcDoc: '<script>pwned()</script>' })],
+    ['inner HTML', element('p', { dangerouslySetInnerHTML: { __html: '<img onerror=pwned()>' } })],
+    [
+      'an animated link target',
+      element('animate', { attributeName: 'xlink:href', values: 'javascript:pwned()' }),
+    ],
+    ['an MDX expression', { type: 'mdxTextExpression', value: 'pwned()' }],
+    ['an MDX import', { type: 'mdxjsEsm', value: 'pwned()' }],
+  ])('cannot bring in %s', async (_label, node) => {
+    const result = render('x', { components, rehypePlugins: [adding(node)] })
+    expect(result.issues).toHaveLength(1)
+    await expectInert(result.html)
+  })
+
+  it('may add their own elements, attributes and functions', () => {
+    const onClick = () => undefined
+    const result = render('x', {
+      components,
+      rehypePlugins: [
+        adding(element('iframe', { src: 'https://video.example/1', dataId: '1', onClick })),
+        adding(element('img', { src: 'data:image/svg+xml,<svg/>', alt: 'JavaScript: a primer' })),
+      ],
+    })
+    expect(result.issues).toEqual([])
+    expect(result.html).toContain('data-id="1"')
+  })
+
+  it('drop raw HTML and node types React has no element for', () => {
+    const raw = { type: 'raw', value: '<img src=x onerror=pwned()>' }
+    expect(render('x', { components, rehypePlugins: [adding(raw)] }).html).toBe('<p>x</p>')
+  })
+
+  it('run in the site order, after the body is parsed', () => {
+    const order: string[] = []
+    const note = (name: string) => () => () => void order.push(name)
+    render('x', {
+      components,
+      remarkPlugins: [note('remark 1'), note('remark 2')],
+      rehypePlugins: [note('rehype 1'), note('rehype 2')],
+    })
+    expect(order).toEqual(['remark 1', 'remark 2', 'rehype 1', 'rehype 2'])
+  })
+
+  it('may be asynchronous under renderMdxAsync only', async () => {
+    const highlight = () => async (tree: HtmlNode) => {
+      await Promise.resolve()
+      for (const child of tree.children ?? []) child.properties = { className: ['lit'] }
+    }
+    const options = { components, rehypePlugins: [highlight] }
+    const result = await renderMdxAsync('a {1}\n\n{pwned()}', options)
+    expect(html(result.content)).toContain('<p class="lit">a 1</p>')
+    expect(result.issues).toHaveLength(1)
+    expect(calls).toBe(0)
+
+    expect(renderMdx('a', options)).toMatchObject({ failed: true })
+    expect((await renderMdxAsync('<Callout', options)).failed).toBe(true)
+  })
+
+  it('that throw fail the render rather than the caller', async () => {
+    const broken = () => () => {
+      throw new Error('plugin broke')
+    }
+    const options = { components, rehypePlugins: [broken] }
+    expect(render('x', options).issues[0]?.message).toMatch(/plugin broke/)
+    expect((await renderMdxAsync('x', options)).failed).toBe(true)
+  })
+})
+
+describe('renderMdx: large and deep input', () => {
+  it.each([
+    ['blockquotes, which only the depth limit stops', '>'.repeat(400) + ' x'],
+    ['more blockquotes', '>'.repeat(5000) + ' x'],
+    ['components', '<Callout>'.repeat(3000) + '</Callout>'.repeat(3000)],
+    ['array literals', `<Callout a={${'['.repeat(5000)}${']'.repeat(5000)}} />`],
+  ])('fails on %s nested beyond reason, rather than throwing', (_label, body) => {
+    expect(render(body).failed).toBe(true)
+  })
+
+  it('renders nesting a person could write', () => {
+    const deep = Array.from({ length: 40 }, (_, i) => `${'  '.repeat(i)}- ${i}`).join('\n')
+    expect(render(deep)).toMatchObject({ failed: false, issues: [] })
+  })
+
+  it('takes time in proportion to the number of refusals', () => {
+    const time = (count: number) => {
+      const start = performance.now()
+      expect(renderMdx('{a()}\n\n'.repeat(count), site).issues).toHaveLength(count)
+      return performance.now() - start
+    }
+    time(500)
+    const small = Math.max(time(500), 5)
+    // Eight times the input: a quadratic pass would take 64 times as long.
+    expect(time(4000)).toBeLessThan(small * 30)
+  })
+})
+
+describe('requireMdx', () => {
+  it('returns the content of a body with no issues', () => {
+    expect(html(requireMdx(renderMdx('**a**', site)))).toBe('<p><strong>a</strong></p>')
+  })
+
+  it.each([
+    ['refused', '{pwned()}\n\n<script />', /expressions.*<script>/],
+    ['unparseable', '<Callout', /does not parse/],
+  ])('throws on a %s body, naming every issue', (_label, body, message) => {
+    expect(() => requireMdx(renderMdx(body, site))).toThrow(message)
+  })
+})

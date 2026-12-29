@@ -61,6 +61,7 @@ const PACKAGES = [
         '(TypeError: Unknown file extension ".css") — only ever consumed through ' +
         'a bundler (webpack/Next), never plain Node.',
       './preview': 'test',
+      './mdx': 'test',
       './server': 'test',
       './auth': 'test',
       './auth/cache': 'test',
