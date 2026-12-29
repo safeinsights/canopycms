@@ -117,11 +117,9 @@ describe('canopycms init', () => {
       path.join(tmpDir, 'app/api/canopycms/[...canopycms]/route.ts'),
       'utf-8',
     )
-    expect(route).toContain('getHandler')
-    expect(route).toContain('export const GET')
-    expect(route).toContain('export const POST')
-    expect(route).toContain('export const PATCH')
-    expect(route).toContain('RouteContext')
+    expect(route).toContain('export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers')
+    const canopy = await fs.readFile(path.join(tmpDir, 'app/lib/canopy.ts'), 'utf-8')
+    expect(canopy).toMatch(/export const \{[^}]*\brouteHandlers\b[^}]*\} = createNextCanopy\(/)
   })
 
   it('generates dev-only edit page by default (non-interactive)', async () => {

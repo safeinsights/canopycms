@@ -349,7 +349,7 @@ Adapters extract user identity from the framework's request context, apply frame
 
 ### Two Contexts, and the Guard Between Them
 
-`createNextCanopyContext` is called once in a central file (typically `app/lib/canopy.ts`) and returns both contexts plus the phase-selecting helpers, the API handler and the services.
+`createNextCanopy` is called once (typically in `app/lib/canopy.ts`) and returns functions the site exports directly: both contexts, the phase-selecting reads and the API route's handlers.
 
 - **`getCanopy()`** is request-scoped: it calls `headers()` to authenticate the user and is wrapped in React `cache()` for per-request memoization. Use it in server components and route handlers.
 - **`getCanopyForBuild()`** is process-scoped: a synthetic admin with no auth, safe to call from `generateStaticParams`, `generateMetadata` and other non-request contexts where `headers()` is unavailable, and memoized for the process lifetime. **Security note:** it bypasses all branch and path ACLs, so it belongs only in build-time code paths.

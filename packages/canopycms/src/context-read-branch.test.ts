@@ -51,13 +51,14 @@ describe('read / readByUrlPath with a branch option', () => {
   const contextFor = async (
     defaultBranchAccess: 'allow' | 'deny' = 'allow',
     defaultActiveBranch = 'main',
+    defaultPathAccess: 'allow' | 'deny' = 'allow',
   ) => {
     const config = {
       mode: 'prod' as const,
       defaultBaseBranch: 'main',
       defaultActiveBranch,
       defaultBranchAccess,
-      defaultPathAccess: 'allow' as const,
+      defaultPathAccess,
       schema,
     }
     const services = await createTestServices(config, {
@@ -309,6 +310,91 @@ describe('read / readByUrlPath with a branch option', () => {
       const ctx = await contextIn('prod')
       await expect(readHello(ctx)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     })
+  })
+
+  describe('onBranch', () => {
+    type Reads = ReturnType<Awaited<ReturnType<typeof contextFor>>['ctx']['onBranch']>
+    const HELLO = { entryPath: 'content/posts', slug: 'hello' }
+
+    const expectNothing = async (reads: Reads) => {
+      await expectNotFound(reads.read(HELLO))
+      expect(await reads.readByUrlPath('/posts/hello')).toBeNull()
+      expect(await reads.listEntries()).toEqual([])
+      expect(await reads.buildContentTree()).toEqual([])
+    }
+
+    it('reads the named branch through all four reads, and the active branch with none', async () => {
+      await addBranch('feature', 'on feature')
+      const { ctx } = await contextFor()
+
+      for (const [branch, title] of [
+        ['feature', 'on feature'],
+        [undefined, 'on main'],
+        ['', 'on main'],
+      ] as const) {
+        const reads = ctx.onBranch(branch)
+        expect((await reads.read(HELLO)).data).toEqual({ title })
+        expect((await reads.readByUrlPath('/posts/hello'))?.data).toEqual({ title })
+        expect((await reads.listEntries()).map((e) => e.data)).toEqual([{ title }])
+        const [posts] = await reads.buildContentTree()
+        expect(posts.children?.map((node) => node.entry?.data)).toEqual([{ title }])
+      }
+    })
+
+    it('shows nothing of a branch the user cannot access', async () => {
+      await addBranch('feature', 'on feature', { allowedUsers: ['someone-else'] })
+      const { ctx } = await contextFor()
+
+      await expectNothing(ctx.onBranch('feature'))
+    })
+
+    it('shows nothing of a missing branch, provisioning none, nor of a malformed or repeated one', async () => {
+      const { ctx } = await contextFor()
+
+      for (const branch of ['never-created', '../main', ['main'] as unknown as string]) {
+        await expectNothing(ctx.onBranch(branch))
+      }
+      expect(provisioned).toEqual([])
+    })
+
+    it('applies path permissions on a branch the user can access', async () => {
+      await addBranch('feature', 'on feature')
+      const { ctx } = await contextFor('allow', 'main', 'deny')
+      const reads = ctx.onBranch('feature')
+
+      await expect(reads.read(HELLO)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+      expect(await reads.readByUrlPath('/posts/hello')).toBeNull()
+      expect(await reads.listEntries()).toEqual([])
+      expect(await reads.buildContentTree()).toEqual([])
+    })
+
+    it('keeps its branch when an untyped caller passes another', async () => {
+      await addBranch('feature', 'on feature')
+      const { ctx } = await contextFor()
+      const reads = ctx.onBranch('feature')
+      const other = { branch: 'main' } as object
+
+      expect((await reads.read({ ...HELLO, ...other })).data).toEqual({ title: 'on feature' })
+      expect((await reads.readByUrlPath('/posts/hello', other))?.data).toEqual({
+        title: 'on feature',
+      })
+      expect((await reads.listEntries(other)).map((e) => e.data)).toEqual([{ title: 'on feature' }])
+      const [posts] = await reads.buildContentTree(other)
+      expect(posts.children?.[0].entry?.data).toEqual({ title: 'on feature' })
+    })
+  })
+
+  it('readByUrlPath returns an entry only when it is of the entryType asked for', async () => {
+    const { ctx } = await contextFor()
+    const byType = (entryType: string | string[]) =>
+      ctx.readByUrlPath<{ title: string }>('/posts/hello', { entryType })
+
+    expect((await byType('post'))?.data.title).toBe('on main')
+    expect((await byType(['page', 'post']))?.data.title).toBe('on main')
+    // A longer name holding the wanted one is another type, as is another case.
+    for (const entryType of ['page', 'postcard', 'pos', 'Post', '', [], ['page', 'doc']]) {
+      expect(await byType(entryType)).toBeNull()
+    }
   })
 
   it('ignores the branch option at build time, reading the checkout', async () => {

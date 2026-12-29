@@ -1,11 +1,4 @@
-import {
-  createNextCanopyContext,
-  previewView,
-  type EntryToMetadataOptions,
-  type GenerateContentSitemapOptions,
-  type GenerateContentStaticParamsOptions,
-  type NextCanopyContextResult,
-} from 'canopycms-next'
+import { createNextCanopy } from 'canopycms-next'
 import { stripTrailingSlashes } from 'canopycms/server'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
@@ -24,64 +17,33 @@ const authPlugin =
     ? createClerkAuthPlugin({ useOrganizationsAsGroups: true })
     : createDevAuthPlugin()
 
-const canopyContextPromise = createNextCanopyContext({
+// The site's CanopyCMS functions. Pages read with `readByUrlPath` / `read` / `listEntries`, which use
+// the working tree at build time and the branch-aware, access-checked context at request time.
+// `onBranch(branch)` is those reads fixed to one branch, so a loader serves a page and its preview.
+//
+// `getCanopyForBuild` is an advanced escape hatch: it bypasses all access checks (synthetic admin)
+// and throws if used at request time on a production server.
+export const {
+  getCanopy,
+  getCanopyForBuild,
+  readByUrlPath,
+  read,
+  listEntries,
+  onBranch,
+  contentStaticParams,
+  contentSitemap,
+  entryToMetadata,
+  createPreviewPage,
+  routeHandlers,
+} = createNextCanopy({
   config: config.server,
   authPlugin,
   entrySchemaRegistry,
 })
 
-// Export for server component pages
-export const getCanopy = async () => {
-  const context = await canopyContextPromise
-  return context.getCanopy()
-}
-
-// Phase-selecting reads: filesystem-direct at build time, branch-aware (ACL-enforced) at request time.
-// Recommended for resolving a page by URL/path in a [...slug] / [slug] route — correct in both phases.
-export const readByUrlPath: NextCanopyContextResult['readByUrlPath'] = async <T = unknown>(
-  urlPath: string,
-  options?: { branch?: string; resolveReferences?: boolean },
-) => {
-  const context = await canopyContextPromise
-  return context.readByUrlPath<T>(urlPath, options)
-}
-
-export const listEntries: NextCanopyContextResult['listEntries'] = async (options) => {
-  const context = await canopyContextPromise
-  return context.listEntries(options)
-}
-
-export const read: NextCanopyContextResult['read'] = async <T = unknown>(input: {
-  entryPath: string
-  slug?: string
-  branch?: string
-  resolveReferences?: boolean
-}) => {
-  const context = await canopyContextPromise
-  return context.read<T>(input)
-}
-
-// Enumeration-only static params — no admin build context exposed to page modules.
-export const contentStaticParams = async (options?: GenerateContentStaticParamsOptions) => {
-  const context = await canopyContextPromise
-  return context.generateContentStaticParams(options)
-}
-
-// Content sitemap — bound to the build context, so app/sitemap.ts never imports the admin context.
-// Enumerates EVERY routable entry type by default; `noindex` entries are dropped through the same
-// predicate entryToMetadata uses for robots.
-export const contentSitemap = async (options: GenerateContentSitemapOptions) => {
-  const context = await canopyContextPromise
-  return context.generateContentSitemap(options)
-}
-
-// SEO mapping for generateMetadata, bound to this context. Like contentSitemap above, it reads the
-// SEO field location from the config's `seo`, so the sitemap's noindex exclusion and this page's
-// robots meta agree without either call site repeating it.
-export const entryToMetadata = async (entryData: unknown, options?: EntryToMetadataOptions) => {
-  const context = await canopyContextPromise
-  return context.entryToMetadata(entryData, options)
-}
+// Pairs a preview view with the server loader that feeds its `extras` prop; see
+// app/preview/[[...path]]/page.server.tsx.
+export { previewView } from 'canopycms-next'
 
 // The site origin every emitted URL (sitemap, canonical, OG) is resolved against. Inlined at build
 // time for a static export, so it must be set in the build environment.
@@ -104,28 +66,3 @@ export const entryToMetadata = async (entryData: unknown, options?: EntryToMetad
 export const SITE_URL = stripTrailingSlashes(
   process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000',
 )
-
-// Advanced escape hatch: the build context bypasses all ACLs (synthetic admin) and throws if used at
-// request time on a production server. Prefer readByUrlPath/read/contentStaticParams above.
-export const getCanopyForBuild = async () => {
-  const context = await canopyContextPromise
-  return context.getCanopyForBuild()
-}
-
-// The page for the editor's preview route, app/preview/[[...path]]/page.server.tsx: it renders an
-// entry from the `?branch=` the editor names, so a site whose public pages are a static export can
-// still preview a branch. See canopycms.config.ts's `editor.previewPrefix`.
-export const createPreviewPage: NextCanopyContextResult['createPreviewPage'] =
-  (options) => async (props) => {
-    const context = await canopyContextPromise
-    return context.createPreviewPage(options)(props)
-  }
-
-// Pairs a preview view with the server loader that feeds its `extras` prop; see page.server.tsx.
-export { previewView }
-
-// Export for API routes
-export const getHandler = async () => {
-  const context = await canopyContextPromise
-  return context.handler
-}

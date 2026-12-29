@@ -84,7 +84,7 @@ export async function stampNewEntries(options: {
       options.branchRoot,
       collection,
       undefined,
-      (id) => !baseIds.has(id),
+      ({ id }) => !baseIds.has(id),
     )
     for (const entry of entries) {
       const schema = collection.entries?.find((e) => e.name === entry.entryType)?.schema ?? []

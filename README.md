@@ -70,7 +70,7 @@ npx canopycms init --non-interactive --auth clerk --dual-build --force
 ### What it creates
 
 - `canopycms.config.ts` — main configuration (mode, editor settings)
-- `{appDir}/lib/canopy.ts` — server-side context; exports `getCanopy`, the phase-selecting `read`/`readByUrlPath`, `contentStaticParams`, `getHandler`, and `getCanopyForBuild`
+- `{appDir}/lib/canopy.ts` — server-side context; exports `getCanopy`, the phase-selecting `read`/`readByUrlPath`/`listEntries`, `contentStaticParams`, `routeHandlers`, and `getCanopyForBuild`
 - `{appDir}/schemas.ts` — entry schema definitions and registry
 - `{appDir}/api/canopycms/[...canopycms]/route.ts` — the single catch-all API route
 - `{appDir}/edit/page.tsx` — editor page component
@@ -301,14 +301,22 @@ A nested collection is the same file one directory down (`content/docs/api/.coll
 
 ### Connecting the Schema Registry
 
-Pass the registry to `createNextCanopyContext` in `app/lib/canopy.ts`. `npx canopycms init` generates this file:
+Pass the registry to `createNextCanopy` in `app/lib/canopy.ts`. `npx canopycms init` generates this file:
 
 ```typescript
-import { createNextCanopyContext, type GenerateContentStaticParamsOptions } from 'canopycms-next'
+import { createNextCanopy } from 'canopycms-next'
 import { entrySchemaRegistry } from '../schemas'
 import config from '../../canopycms.config'
 
-const canopyContextPromise = createNextCanopyContext({
+export const {
+  getCanopy, // request-scoped: the signed-in user, access-checked
+  getCanopyForBuild, // advanced: bypasses all ACLs, throws at request time in production
+  readByUrlPath, // these reads use the working tree at build, the ACL-enforced branch at request
+  read,
+  listEntries,
+  contentStaticParams, // for generateStaticParams
+  routeHandlers, // for the API route
+} = createNextCanopy({
   config: config.server,
   authPlugin:
     process.env.CANOPY_AUTH_MODE === 'clerk'
@@ -317,25 +325,11 @@ const canopyContextPromise = createNextCanopyContext({
   entrySchemaRegistry, // enables .collection.json support
 })
 
-// Server component pages: request-scoped, auth-aware.
-export const getCanopy = async () => (await canopyContextPromise).getCanopy()
-
-// Phase-selecting reads: working tree at build, branch-aware and ACL-enforced at
-// request time. Recommended for resolving a page by URL in a [...slug]/[slug] route.
-export const readByUrlPath = async <T = unknown>(urlPath: string) =>
-  (await canopyContextPromise).readByUrlPath<T>(urlPath)
-
-// Enumeration-only static params (no admin context reaches your page modules).
-export const contentStaticParams = async (options?: GenerateContentStaticParamsOptions) =>
-  (await canopyContextPromise).generateContentStaticParams(options)
-
-// Advanced escape hatch: bypasses all ACLs (synthetic admin) and throws if used at
-// request time on a production server. Prefer the three above.
-export const getCanopyForBuild = async () => (await canopyContextPromise).getCanopyForBuild()
-
-// API routes.
-export const getHandler = async () => (await canopyContextPromise).handler
+// app/api/canopycms/[...canopycms]/route.ts
+export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers
 ```
+
+The result also has `buildContentTree`, `onBranch` ([one loader for a page and its preview](#live-preview)), `contentSitemap`, `entryToMetadata` and `createPreviewPage`. `createNextCanopyContext` returns the same functions unbound, as a promise of the context.
 
 For a production deployment needing networkless JWT verification (AWS Lambda with no internet), replace the auth setup with `CachingAuthPlugin` and `createClerkJwtVerifier` — see [ARCHITECTURE.md](ARCHITECTURE.md#deployment-architecture).
 
@@ -959,6 +953,14 @@ export default async function Page({ params }) {
 
 It returns `null` when nothing matches the path, and also when the current user is not permitted to read what does — a `FORBIDDEN` denial renders as a 404 through your existing `if (!result) return notFound()` rather than throwing. The strict `read()` API still throws on permission errors.
 
+**A route that serves one entry type** passes `entryType`, and an entry of any other type at that URL is `null` too. The functions from `createNextCanopy` then type `data` from that type's schema, when the registry is keyed by entry-type name. A list of types gives a union:
+
+```typescript
+const post = await readByUrlPath(`/blog/${slug}`, { entryType: 'post' })
+if (!post) return notFound()
+post.data.title // typed from postSchema
+```
+
 ### Index Entries and URL Resolution
 
 An index entry (slug `"index"`) is the default content for a collection URL, and all three content APIs treat it consistently: `readByUrlPath('/guides')` resolves the index entry in `guides`, `readByUrlPath('/')` the one at the content root, and `readByUrlPath('/guides/index')` returns `null` in any case variant (`/guides/Index`, `/guides/INDEX`) because `.../index` is not a second URL for the entry. `listEntries()` reports `urlPath: '/guides'` (or `'/'`), and `buildContentTree()` generates `path: '/guides'`, by default.
@@ -997,7 +999,7 @@ The write API refuses (`400`) to create one or rename to one, for any client. Th
 
 ### Static Export with generateStaticParams
 
-A static-export site needs a `generateStaticParams` enumerating every content URL from your CanopyCMS content, rather than a hand-rolled path-segment mapping. It is a **bound helper** on the `createNextCanopyContext` result, which the scaffolded `lib/canopy.ts` exports as `contentStaticParams`: wire it once there and call it from each page. Because it is bound to the build context internally, page modules never import the admin `getCanopyForBuild`.
+A static-export site needs a `generateStaticParams` enumerating every content URL. `contentStaticParams`, from `lib/canopy.ts`, does it, so page modules never import the admin `getCanopyForBuild`.
 
 ```typescript
 // app/[...slug]/page.tsx -- catch-all: emits { slug: segments[] } per entry
@@ -1051,7 +1053,7 @@ For the nested convention, pass `defineSeoFieldGroup({ group: 'seo' })` and set 
 
 #### `sitemap.ts`
 
-`generateContentSitemap` is a bound helper on the `createNextCanopyContext` result, like `contentStaticParams`; export it from `lib/canopy.ts` as `contentSitemap`.
+`contentSitemap` comes from `createNextCanopy`, like `contentStaticParams`; add it to the exports in `lib/canopy.ts`.
 
 ```typescript
 // app/sitemap.ts
@@ -1121,7 +1123,7 @@ It returns `title`, `description`, `openGraph`, `twitter`, `alternates.canonical
 
 ### Reading Content at Build Time
 
-Ordinary page work needs no build-specific context. The recommended page surface is the phase-selecting `readByUrlPath`/`read` helpers for content, and the bound `contentStaticParams` for paths (see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)). Both are exported from your scaffolded `lib/canopy.ts`, so page modules never import an admin context.
+Pages need no build-specific context: use the phase-selecting reads and `contentStaticParams` (see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)) from `lib/canopy.ts`.
 
 ```typescript
 // app/posts/[slug]/page.tsx
@@ -1143,16 +1145,11 @@ export default async function PostPage({ params }) {
 
 `getCanopyForBuild()` is an **advanced escape hatch** returning a context not tied to request headers. Reach for it only when the phase-selecting helpers are not enough — a standalone build script, or scanning the whole content set with `listEntries`/`buildContentTree` outside a page. It also exposes a build-safe `readByUrlPath()` returning `null` for non-entry paths (`/favicon.ico`, `/robots.txt`) instead of throwing, so one `[...slug]` page can resolve real entries and cleanly `notFound()` everything else.
 
-- `read()` / `readByUrlPath()` from `lib/canopy.ts` — phase-selecting (admin at build, current user at request), no request scope needed; for page modules rendering in both phases
-- `contentStaticParams()` — build-only enumeration; for `generateStaticParams`
-- `getCanopy()` — current user, request scope required; for server components and route handlers
-- `getCanopyForBuild()` — full admin, bypassing all auth and permissions; for build scripts and whole-collection scans
-
 > **Security note:** `getCanopyForBuild()` runs as a synthetic admin with unrestricted read access, bypassing all branch and path ACLs. Use it only in build-time code paths not exposed to end users at request time. On a **production `server` deployment** (`mode: 'prod'` **and** `deployedAs: 'server'`), its operations **throw if invoked at request time** — a guard rail so the ACL-bypassing reader cannot accidentally serve live requests. The guard intentionally does **not** fire in dev: Next legitimately invokes `generateStaticParams`/`generateMetadata` through the build context during `next dev`, with the same not-build-phase signature as misuse, so a dev guard would false-positive on idiomatic code. Use `getCanopy()`, or the phase-selecting helpers, for request-time reads.
 
 ### Phase-Selecting `readByUrlPath` / `read`
 
-The phase-selecting `readByUrlPath` and `read` are the top-level helpers `createNextCanopyContext` returns: the admin build context during static generation (reading the working tree) and the branch-aware, ACL-enforced runtime context at request time (a branch-clone preview in dev). Export them from `lib/canopy.ts` (see [Connecting the Schema Registry](#connecting-the-schema-registry)) and call them as in [Load Content by URL Path](#load-content-by-url-path).
+The reads `createNextCanopy` returns (`readByUrlPath`, `read`, `listEntries`, `buildContentTree`) use the admin build context during static generation (reading the working tree) and the branch-aware, ACL-enforced runtime context at request time (a branch-clone preview in dev). Call them as in [Load Content by URL Path](#load-content-by-url-path).
 
 ### Advanced: Using createContentReader Directly
 
@@ -1528,7 +1525,7 @@ Each entry's `urlPath` is URL-ready with index entries collapsed to their parent
 
 ### Extracting, Filtering, Sorting and Scoping
 
-`extract` controls what ends up in `data`, which is useful for dropping large fields like the body when you only need metadata; `filter` and `sort` take the extracted items; and `rootPath` loads only entries under one collection path, skipping everything else:
+`extract` controls what ends up in `data`, which is useful for dropping large fields like the body when you only need metadata; `filter` and `sort` take the extracted items; and `rootPath` and `entryType` load only entries under one collection path or of the types named:
 
 ```typescript
 const entries = await canopy.listEntries<PostMeta>({
@@ -1537,11 +1534,13 @@ const entries = await canopy.listEntries<PostMeta>({
     title: (raw.title as string) ?? '',
     publishDate: (raw.publishDate as string) ?? '',
   }),
-  filter: (entry) => entry.entryType === 'post',
+  entryType: 'post',
   sort: (a, b) => b.data.publishDate.localeCompare(a.data.publishDate),
 })
 // entries[0].data.title is typed as string
 ```
+
+Without `extract`, `listEntries({ entryType: 'post' })` from `lib/canopy.ts` types `data` from the schema, as [`readByUrlPath`](#load-content-by-url-path) does. To leave out entries marked `noindex`, filter with `isNoindexEntry` from `canopycms/server`.
 
 ### Resolving References in a Listing
 
@@ -1574,6 +1573,7 @@ const entries = await canopy.listEntries({ resolveReferences: true })
 - `extract` (`(raw, meta) => T`) — transform raw data; controls what `data` contains
 - `filter` (`(entry: ListEntriesItem<T>) => boolean`) — return false to exclude an entry
 - `rootPath` (`string`, default the content root) — scope to a subtree, e.g. `"content/docs"`
+- `entryType` (`string | string[]`) — only entries of these types; other files are not read
 - `sort` (`(a: ListEntriesItem<T>, b: ListEntriesItem<T>) => number`) — custom sort comparator
 - `resolveReferences` (`boolean`, default `false`) — resolve `reference` fields to the referenced entry's data
 
@@ -1692,10 +1692,7 @@ Pair it with the [`validateEntry` hook](#save-time-validation-validateentry) to 
 **Previewing a static export.** A prerendered page cannot render a content branch, so set `editor.previewPrefix: '/preview'` and serve that route from your CMS build only:
 
 ```tsx
-// lib/canopy.ts
-export const createPreviewPage: NextCanopyContextResult['createPreviewPage'] =
-  (options) => async (props) =>
-    (await canopyContextPromise).createPreviewPage(options)(props)
+// lib/canopy.ts: add `createPreviewPage` and `onBranch` to the createNextCanopy exports
 
 // components/PostView.tsx ('use client'): `data` is the live draft
 export const PostPreview = withCanopyPreview(PostView) // from canopycms-next/preview
@@ -1715,11 +1712,20 @@ A view that needs more than its entry pairs with a server `load` in that page fi
 ```tsx
 post: previewView({
   view: PostPreview, // withCanopyPreview<PostContent, { related: Related[] }>(PostView)
-  load: async ({ entry, canopy, branch }) => ({ related: await findRelated(canopy, entry, branch) }),
+  load: async ({ entry, branch }) => ({ related: await loadRelated(onBranch(branch), entry.slug) }),
 }),
 ```
 
-`load` runs after the entry and view are found, with the same ACL-checked `canopy`. `entry.slug` and `entry.urlPath` follow the rule `listEntries` uses, so a loader can exclude the current entry from a listing. Its result is the view's `extras` prop: a request snapshot (only `data` is live) that must be RSC-serializable. Server-rendered elements are fine, so non-live sections can reuse server components. Have the public page pass the same `extras`, so previews show nothing the site lacks.
+`onBranch(branch)` is the `lib/canopy.ts` reads fixed to that branch, so the public page calls the same loader with `onBranch()`. It checks access like any read: a branch the user may not see reads as missing.
+
+```typescript
+export async function loadRelated(reads: CanopyReads<EntryTypes>, slug: string) {
+  const posts = await reads.listEntries({ entryType: 'post' })
+  return posts.filter((post) => post.slug !== slug).map((post) => post.data.title)
+}
+```
+
+`load` runs after the entry and view are found; it also receives the request's ACL-checked `canopy`, which has its own `onBranch`. `entry.slug` and `entry.urlPath` follow the rule `listEntries` uses, so a loader can exclude the current entry from a listing. Its result is the view's `extras` prop: a request snapshot (only `data` is live) that must be RSC-serializable. Server-rendered elements are fine, so non-live sections can reuse server components. Have the public page pass the same `extras`, so previews show nothing the site lacks.
 
 ## AI-Ready Content
 
@@ -1936,15 +1942,15 @@ CanopyCMS is designed for minimal integration effort. Run `npx canopycms init` t
 - **Config** — `canopycms.config.ts`: settings and operating mode
 - **Next.js wrap** — `next.config.ts`: auto-generated, wrapping your config with `withCanopy()`
 - **Schemas** — `{appDir}/schemas.ts`: field schemas and the registry
-- **Context** — `{appDir}/lib/canopy.ts`: one-time async setup with the auth plugin
+- **Context** — `{appDir}/lib/canopy.ts`: one `createNextCanopy` call with the auth plugin
 - **API route** — `{appDir}/api/canopycms/[...canopycms]/route.ts`: the single catch-all handler
 - **Editor page** — `{appDir}/edit/page.tsx`: embeds the editor component
 
 **Optional touchpoints:**
 
 - **Middleware** — `middleware.ts`: a passthrough for every auth mode; see [Protect editor routes](#5-protect-editor-routes)
-- **Server components** — `await getCanopy()` to read draft content with automatic auth. For pages rendering in both build and request phases, prefer the phase-selecting `readByUrlPath`/`read` from `lib/canopy.ts` (see [Phase-Selecting readByUrlPath / read](#phase-selecting-readbyurlpath--read)); `getCanopyForBuild()` remains an advanced escape hatch
-- **Static export** — the bound `contentStaticParams` helper drives `generateStaticParams`; see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)
+- **Server components** — `await getCanopy()` to read draft content with automatic auth. Pages rendering in both build and request phases use the [phase-selecting reads](#phase-selecting-readbyurlpath--read)
+- **Static export** — `contentStaticParams` drives `generateStaticParams`; see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)
 - **Live preview** — views wrapped with `withCanopyPreview` from `canopycms-next/preview`; see [Live Preview](#live-preview)
 - **AI content route** — `{appDir}/ai/[...path]/route.ts` serves content as AI-readable markdown, generated by default during `init` (see [AI-Ready Content](#ai-ready-content))
 

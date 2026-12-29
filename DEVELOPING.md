@@ -111,6 +111,8 @@ const canopy = await getCanopy()
 const { data } = await canopy.read({ entryPath: 'content/posts', slug: params.slug })
 ```
 
+`createNextCanopy()` (`next-canopy.ts`) is the form adopters export: the same functions, each awaiting the context itself, so a new helper added there needs no wrapper in any site.
+
 ### Static Deployment Detection
 
 CanopyCMS has two deployment shapes: **server** (editor and API answering requests) and **static** (pre-built, no request context, no auth). Detection lives in `packages/canopycms/src/build-mode.ts`:
@@ -133,7 +135,7 @@ if (isDeployedStatic(services.config) || isBuildMode()) {
 
 ### Static-Export Helpers (`generateStaticParams`)
 
-Prefer the framework helper over a hand-rolled `generateStaticParams`. `generateContentStaticParams(opts)` is a bound method on the `createNextCanopyContext()` result: it closes over the guarded build context, so page modules enumerate routable content without importing the admin `getCanopyForBuild`. Wire it through `lib/canopy` and call it from each page — [README.md](README.md#static-export-with-generatestaticparams) has the adopter recipe and the option list.
+Prefer the framework helper over a hand-rolled `generateStaticParams`. `generateContentStaticParams(opts)` is a bound method on the `createNextCanopyContext()` result: it closes over the guarded build context, so page modules enumerate routable content without importing the admin `getCanopyForBuild`. Adopters call it as `contentStaticParams` from `lib/canopy` — [README.md](README.md#static-export-with-generatestaticparams) has the adopter recipe and the option list.
 
 Under the hood the bound method calls the framework-agnostic `collectStaticParams(buildCtx, opts)` (`canopycms-next`), which maps the neutral `StaticPathEntry[]` descriptors returned by core `collectStaticPaths(ctx, opts)` (`canopycms/server`). Reach for those free helpers only when building a non-Next adapter or a sitemap.
 
@@ -578,7 +580,7 @@ const services = await createCanopyServices(config)
 const reader = createContentReader({ services, basePathOverride: root })
 ```
 
-In a Next app, create the context once at module initialization and export thin async accessors from `app/lib/canopy.ts` — [README.md](README.md#connecting-the-schema-registry) has the adopter-facing file.
+In a Next app, call `createNextCanopy()` once in `app/lib/canopy.ts` and export what it returns — [README.md](README.md#connecting-the-schema-registry) has the adopter-facing file.
 
 ### Creating Mock Services for Tests
 

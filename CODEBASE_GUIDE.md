@@ -345,7 +345,8 @@ What each construct creates, the `deploymentName` prop, and the operational deta
 - `with-canopy.ts` — `withCanopy()` Next config wrapper: package detection, transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build page extensions, sharp tracing
 - `sharp-tracing.ts` — locates sharp's libvips directories the way a bundler would, for Next's file tracing
 - `adapter.ts` — `createCanopyCatchAllHandler()` and `wrapNextRequest()` for the catch-all API route
-- `context-wrapper.ts` — `createNextCanopyContext()`: request-scoped `getCanopy`, `getCanopyForBuild`, phase-selecting reads, bound static helpers, `createPreviewPage`, `guardBuildContext`
+- `context-wrapper.ts` — `createNextCanopyContext()`: `getCanopy`, `getCanopyForBuild`, phase-selecting reads, static helpers, `createPreviewPage`, `guardBuildContext`
+- `next-canopy.ts` — `createNextCanopy()`: those pre-bound, `routeHandlers`
 - `static.ts` — `collectStaticParams`, `generateContentSitemap`, `entryToMetadata`
 - `client.tsx` — `NextCanopyEditorPage`, reads URL search params itself
 - `preview.tsx` — `withCanopyPreview(View)` renders `useCanopyPreview`'s live draft plus server `extras`
@@ -987,7 +988,7 @@ Adopter touchpoints, kept minimal:
 1. `canopycms.config.ts` — configuration and content root
 2. `app/api/canopycms/[...canopycms]/route.ts` — the catch-all API handler
 3. `app/edit/page.tsx` — the editor component embedding
-4. `app/lib/canopy.ts` — context setup: `getCanopy`, phase-selecting `readByUrlPath` / `read`, `contentStaticParams`, `getHandler`
+4. `app/lib/canopy.ts` — the site's `createNextCanopy` functions
 5. `app/schemas.ts` — entry schema definitions
 6. `app/ai/config.ts` and `app/ai/[...path]/route.ts` — AI content config and endpoint
 7. `middleware.ts` — a copy of the scaffold's passthrough; `clerkMiddleware` is a commented opt-in

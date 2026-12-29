@@ -24,20 +24,20 @@ npm install canopycms-auth-dev
 
 ### 1. Server-side Setup
 
-Replace your auth plugin in the API route:
+Pass the plugin in `app/lib/canopy.ts`:
 
 ```ts
 // app/lib/canopy.ts
-import { createNextCanopyContext } from 'canopycms-next'
+import { createNextCanopy } from 'canopycms-next'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import configBundle from '../../canopycms.config'
+import { entrySchemaRegistry } from '../schemas'
 
-const { handler } = createNextCanopyContext({
+export const { getCanopy, readByUrlPath, routeHandlers } = createNextCanopy({
   config: configBundle.server,
   authPlugin: createDevAuthPlugin(),
+  entrySchemaRegistry,
 })
-
-export { handler }
 ```
 
 ### 2. Client-side Setup
@@ -226,11 +226,12 @@ You can configure your app to switch between dev auth and production auth (like 
 ### Server-side (app/lib/canopy.ts)
 
 ```ts
-import { createNextCanopyContext } from 'canopycms-next'
+import { createNextCanopy } from 'canopycms-next'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import type { AuthPlugin } from 'canopycms/auth'
 import config from '../../canopycms.config'
+import { entrySchemaRegistry } from '../schemas'
 
 function getAuthPlugin(): AuthPlugin {
   const authMode = process.env.CANOPY_AUTH_MODE || 'dev'
@@ -248,13 +249,11 @@ function getAuthPlugin(): AuthPlugin {
   throw new Error(`Invalid CANOPY_AUTH_MODE: "${authMode}". Must be "dev" or "clerk".`)
 }
 
-const canopyContext = createNextCanopyContext({
+export const { getCanopy, readByUrlPath, routeHandlers } = createNextCanopy({
   config: config.server,
   authPlugin: getAuthPlugin(),
+  entrySchemaRegistry,
 })
-
-export const getCanopy = canopyContext.getCanopy
-export const handler = canopyContext.handler
 ```
 
 ### Client-side (app/edit/page.tsx)

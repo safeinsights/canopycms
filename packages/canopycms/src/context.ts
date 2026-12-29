@@ -26,7 +26,7 @@
  */
 import type { CanopyUser } from './user'
 import type { CanopyServices } from './services'
-import type { ReadContentInput, ContentReadMeta } from './content-reader'
+import type { ReadContentInput, ContentReadMeta, ContentReadResult } from './content-reader'
 import type { BranchContext } from './types'
 import type { FlatSchemaItem } from './config'
 import { isDeployedStatic, isBuildMode, readsFromCheckout, STATIC_DEPLOY_USER } from './build-mode'
@@ -50,6 +50,7 @@ import {
 } from './content-tree'
 import {
   listEntries as listEntriesImpl,
+  matchesEntryType,
   type ContentVisibilityOptions,
   type ListEntriesOptions,
   type ListEntriesItem,
@@ -219,7 +220,7 @@ export interface CanopyBuildContext {
    * `meta.entryType`/`entryId` come free with path resolution, so one catch-all
    * route can dispatch on entry type with no extra lookup; check
    * `ContentReadMeta` first — `entryId === undefined` marks `entryType` a
-   * fallback, not a read.
+   * fallback, not a read. A route serving one type passes it as `entryType`.
    *
    * @example
    * ```ts
@@ -229,15 +230,65 @@ export interface CanopyBuildContext {
    */
   readByUrlPath: <T = unknown>(
     urlPath: string,
-    options?: { branch?: string; resolveReferences?: boolean },
+    options?: ReadByUrlPathOptions & { branch?: string },
   ) => Promise<{
     data: T
     path: string
     meta: ContentReadMeta
   } | null>
 
+  /**
+   * These reads with `branch` already applied, so one loader serves a public
+   * page (no branch) and its preview (the `?branch=` the editor names). Each is
+   * the read above with that `branch` option: the same branch access and path
+   * checks apply, and naming a branch grants nothing.
+   */
+  onBranch: (branch?: string) => BranchReads
+
   /** Underlying services */
   services: CanopyServices
+}
+
+export interface ReadByUrlPathOptions {
+  resolveReferences?: boolean
+  /** Return null unless the entry at the URL is of this type, or of one of these types. */
+  entryType?: string | readonly string[]
+}
+
+/** `CanopyBuildContext`'s reads with the branch already chosen (`onBranch`). */
+export interface BranchReads {
+  read: <T = unknown>(input: {
+    entryPath: string
+    slug?: string
+    resolveReferences?: boolean
+  }) => Promise<ContentReadResult<T>>
+  readByUrlPath: <T = unknown>(
+    urlPath: string,
+    options?: ReadByUrlPathOptions,
+  ) => Promise<ContentReadResult<T> | null>
+  listEntries: <T = Record<string, unknown>>(
+    options?: ListEntriesOptions<T>,
+  ) => Promise<ListEntriesItem<T>[]>
+  buildContentTree: <T = unknown, TEntryTypes = DefaultEntryTypes>(
+    options?: BuildContentTreeOptions<T, TEntryTypes>,
+  ) => Promise<ContentTreeNode<T>[]>
+}
+
+/**
+ * `onBranch` over any context's reads. `branch` is spread last, so an untyped
+ * caller's own `branch` option cannot move a bound read to another branch.
+ * @internal
+ */
+export function bindReadsToBranch(
+  reads: Pick<CanopyBuildContext, keyof BranchReads>,
+  branch?: string,
+): BranchReads {
+  return {
+    read: (input) => reads.read({ ...input, branch }),
+    readByUrlPath: (urlPath, options) => reads.readByUrlPath(urlPath, { ...options, branch }),
+    listEntries: (options) => reads.listEntries({ ...options, branch }),
+    buildContentTree: (options) => reads.buildContentTree({ ...options, branch }),
+  }
 }
 
 export interface CanopyContext extends CanopyBuildContext {
@@ -382,13 +433,13 @@ export function createCanopyContext(options: CanopyContextOptions) {
 
     const readByUrlPath: CanopyContext['readByUrlPath'] = async <T = unknown>(
       urlPath: string,
-      options?: { branch?: string; resolveReferences?: boolean },
+      options?: ReadByUrlPathOptions & { branch?: string },
     ) => {
       const contentRoot = services.config.contentRoot || 'content'
       const candidates = resolveUrlPathCandidates(urlPath, contentRoot)
       if (candidates.length === 0) return null
 
-      const { branch, resolveReferences } = options ?? {}
+      const { branch, resolveReferences, entryType } = options ?? {}
 
       // Swallow a candidate path's "not found", and FORBIDDEN so a denied or
       // anonymous read renders as the adopter's 404 rather than an unhandled
@@ -432,7 +483,9 @@ export function createCanopyContext(options: CanopyContextOptions) {
       }
 
       // One branch and schema resolve for every candidate.
-      return baseReader.readFirst<T>(inputs, isMiss)
+      const result = await baseReader.readFirst<T>(inputs, isMiss)
+      if (!result || entryType === undefined) return result
+      return matchesEntryType(result.meta.entryType, entryType) ? result : null
     }
 
     /**
@@ -535,11 +588,10 @@ export function createCanopyContext(options: CanopyContextOptions) {
       )
     }
 
+    const reads = { read, readByUrlPath, buildContentTree, listEntries }
     return {
-      read,
-      readByUrlPath,
-      buildContentTree,
-      listEntries,
+      ...reads,
+      onBranch: (branch) => bindReadsToBranch(reads, branch),
       services,
       user,
     }
