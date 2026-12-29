@@ -174,6 +174,45 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
     /Animating/,
   ],
   ['a component told to render an animation', '<Card as="animate" />', /as="animate"/],
+  [
+    'a component told to render a script by another prop',
+    '<Card tag="script">x()</Card>',
+    /tag="script"/,
+  ],
+  ['a component told so in another case', '<Card renderAs="Style" />', /renderAs="Style"/],
+  ['a component told to render a link tag', '<Card as="Link" rel="stylesheet" />', /as="Link"/],
+  ['a tag name that is none', '<Card as="a b" />', /name of a tag/],
+  ['a list as a tag name', '<Card as={["script"]} />', /name of a tag/],
+  ['a directive on a component', '<Card x-init="x()" />', /x-init/],
+  ['an htmx handler in a data attribute', '<Card data-hx-on:click="x()" />', /data-hx-on/],
+  ['a handler no list names', '<Card onwebkitmouseforcedown="x()" />', /onwebkitmouseforcedown/],
+  ['a link that leaves the frame', '<a href="/x" target="_top">x</a>', /target="_top"/],
+  ['a link to a window by name', '<a href="/x" target="docs">x</a>', /target="docs"/],
+  ['a link that hands over its window', '<a href="/x" rel="noreferrer Opener">x</a>', /opener/],
+  [
+    'a style that covers the page',
+    '<div style="position:fixed;inset:0">x</div>',
+    /position "fixed"/,
+  ],
+  [
+    'a style that covers it in two values',
+    '<p style={{ color: "red;position:fixed" }}>x</p>',
+    /valid CSS/,
+  ],
+  [
+    'a style that covers it with an escape',
+    '<p style={{ position: "f\\\\69xed" }}>x</p>',
+    /valid CSS/,
+  ],
+  ['a style the browser throws on', '<Card style={{ length: 1 }} />', /valid CSS/],
+  ['an id the page start reads', '<div id="__next_f">x</div>', /reserve/],
+  ['an id a bundler reads', '<div id="webpackChunk_N_E">x</div>', /reserve/],
+  ['an object as text', 'a {{ b: 1 }}', /shown as text/],
+  ['an object as children', '<Card children={[{ a: 1 }]} />', /shown as text/],
+  ['content in a void tag', '<hr>x</hr>', /cannot hold content/],
+  ['an object in a tag attribute', '<p title={{ a: 1 }}>x</p>', /plain value/],
+  ['an id led by underscores, which no slug needs', '<p id="__x">x</p>', /reserve/],
+  ['a style laid over the page', '<p style="position:absolute">x</p>', /position "absolute"/],
 ]
 
 /** Label and body. */
@@ -207,7 +246,7 @@ export const ACCEPTED_MDX: Array<[string, string]> = [
   ['an array of literals', '<Tabs items={["One", "Two", 3, null, true]} />'],
   [
     'an object of literals',
-    '<Box style={{ color: "red", "margin-top": 4, nested: { a: [1] } }} />',
+    '<Box style={{ color: "red", "margin-top": 4, "--gap": 2 }} data={{ nested: { a: [1] } }} />',
   ],
   ['a literal text expression', 'A{" "}B'],
   ['a fragment', '<>Grouped</>'],
@@ -227,7 +266,7 @@ export const ACCEPTED_MDX: Array<[string, string]> = [
   ['a raster data: image', '![dot](data:image/png;base64,iVBORw0KGgo=)'],
   [
     'props that only resemble refused ones',
-    '<Card as="section" component="Link" protocol="https" id="__init__" tag="script" issue="1" />',
+    '<Card as="section" component="Card" protocol="https" id="init__" tag="h2" title="Style" size="base" format="html" issue="1" />',
   ],
   [
     'data keys that only resemble handlers',
@@ -236,6 +275,17 @@ export const ACCEPTED_MDX: Array<[string, string]> = [
   [
     'an animation of its looks',
     '<Card attributeName="opacity" values="0;1" by="Jane; from London" />',
+  ],
+  [
+    'a style and a target within reach',
+    '<a href="/x" target="_blank" rel="noopener" style="position:relative;color:red">x</a>',
+  ],
+  ['a list of words that are also tags', '<Card keywords={["script", "link"]} />'],
+  ['a style that insists', '<p style="position:relative !important">x</p>'],
+  ['a target that is no window', '<Card target="50%" />'],
+  [
+    'a style with a semicolon in a quote',
+    '<p style={{ background: "url(data:image/png;base64,AA)", content: "\'a;b\'" }}>x</p>',
   ],
   ['an entry link, which the site resolves to a path', '[About](entry:abcdefghijkm#team)'],
   ['a path with a colon after the first slash', '[a](/a:b)'],

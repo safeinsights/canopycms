@@ -121,17 +121,26 @@ export const FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set([
   'srcdoc',
 ])
 
-/** Tags that run code, load a document or change the page around them. */
+/** Tags that run code, load a document, take the page's input or change the page around them. */
 export const REFUSED_TAGS: ReadonlySet<string> = new Set([
+  'applet',
   'base',
   'body',
   'embed',
+  'fencedframe',
+  'form',
+  'frame',
+  'frameset',
   'head',
   'html',
+  'iframe',
   'link',
   'meta',
   'object',
+  'plaintext',
+  'portal',
   'script',
+  'style',
 ])
 
 /** SVG animation elements, which change what other elements do. */
@@ -147,37 +156,13 @@ export const ANIMATION_TAGS: ReadonlySet<string> = new Set([
 /** `script` for `svg:script`, which a browser runs as one inside an `<svg>`. */
 export const localTagName = (tag: string) => tag.slice(tag.lastIndexOf(':') + 1)
 
-const EVENTS =
-  'abort afterprint animationcancel animationend animationiteration animationstart auxclick ' +
-  'beforecopy beforecut beforeinput beforematch beforepaste beforeprint beforetoggle beforeunload ' +
-  'begin blur cancel canplay canplaythrough change click close command ' +
-  'contentvisibilityautostatechange contextlost contextmenu contextrestored copy cuechange cut ' +
-  'dblclick doubleclick drag dragend dragenter dragexit dragleave dragover dragstart drop durationchange ' +
-  'emptied end ended error focus focusin focusout formdata fullscreenchange fullscreenerror ' +
-  'gesturechange gestureend gesturestart gotpointercapture hashchange input invalid keydown ' +
-  'keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture ' +
-  'message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup ' +
-  'mousewheel offline online pagehide pagereveal pageshow pageswap paste pause play playing ' +
-  'pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover ' +
-  'pointerrawupdate pointerup popstate progress ratechange rejectionhandled repeat reset resize ' +
-  'scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked ' +
-  'seeking select selectionchange selectstart slotchange stalled storage submit suspend ' +
-  'timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend ' +
-  'transitionrun transitionstart unhandledrejection unload volumechange waiting ' +
-  'webkitanimationend webkitanimationiteration webkitanimationstart webkitfullscreenchange ' +
-  'webkitfullscreenerror webkittransitionend wheel'
+/** Props that begin like a handler and are none. Anything else that does is refused. */
+const NOT_HANDLERS =
+  /^(?:on|once|one|online|ongoing|only|only[A-Z]\w*|onboarding|onset|onsite|onto|onward|onwards)$/
 
-const EVENT_HANDLERS = new Set(EVENTS.split(' ').map((event) => `on${event}`))
-
-/** True for a handler attribute a browser or React knows, in any case: `onclick`, not `online`. */
-export function isEventHandlerAttribute(name: string): boolean {
-  const lower = name.toLowerCase()
-  return EVENT_HANDLERS.has(lower) || EVENT_HANDLERS.has(lower.replace(/capture$/, ''))
-}
-
-/** A component prop that is an event handler: a browser's, or one by React's convention (`onSave`). */
-export function isHandlerProp(name: string): boolean {
-  return /^on[A-Z]/.test(name) || isEventHandlerAttribute(name)
+/** True for a name a browser or React could take for an event handler, in any case. */
+export function isHandlerName(name: string): boolean {
+  return /^on/i.test(name) && !NOT_HANDLERS.test(name)
 }
 
 /**
@@ -186,7 +171,7 @@ export function isHandlerProp(name: string): boolean {
  * onto a tag unchecked.
  */
 export function isRefusedComponentProp(name: string): boolean {
-  return isHandlerProp(name) || name === 'is' || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
+  return isHandlerName(name) || name === 'is' || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
 }
 
 /**

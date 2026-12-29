@@ -1,4 +1,4 @@
-import { isRecord } from '../validation/mdx-node-policy'
+import { isRecord } from '../validation/mdx-values'
 import type { MdxIssue } from '../validation/mdx-node-policy'
 
 /** A markdown or HTML syntax-tree node, as far as this module reads and rewrites one. */

@@ -1,57 +1,28 @@
 /**
- * What one MDX node may hold: the rules `markdown-safety.ts` states and enforces at save, and
- * `mdx/` enforces as it renders. Free of the MDX parser, which each caller brings.
+ * What one MDX node may hold, as `markdown-safety.ts` enforces it at save and `mdx/` as it renders:
+ * the syntax and the allowlist here, which only narrow, and the rules every element answers to in
+ * `mdx-element-rules.ts`. Free of the MDX parser, which each caller brings.
  */
 
 import type { MdxPropAllow } from '../config/types'
-import {
-  ANIMATION_TAGS,
-  FORBIDDEN_ATTRIBUTES,
-  REFUSED_TAGS,
-  SAFE_HTML_TAGS,
-  isComponentName,
-  isEventHandlerAttribute,
-  isHandlerProp,
-  isRefusedComponentProp,
-  localTagName,
-} from './mdx-allowlist'
+import { SAFE_HTML_TAGS, isComponentName } from './mdx-allowlist'
 import type { ResolvedMdxAllowlist } from './mdx-allowlist'
+import { elementProblems, onOneLine, quote } from './mdx-element-rules'
+import {
+  estreeOf,
+  isRecord,
+  isUrlAttribute,
+  literalText,
+  programLiteral,
+  srcsetUrls,
+  unsafeUrlScheme,
+} from './mdx-values'
 
 /** Something in a body its policy refuses. */
 export interface MdxIssue {
   message: string
   /** 1-based line in the checked source, when known. */
   line?: number
-}
-
-/** `entry:` is CanopyCMS's own link to an entry, which the site resolves to a path. */
-const SAFE_URL_SCHEMES = new Set(['http', 'https', 'mailto', 'tel', 'entry'])
-
-/** A `data:` URL is accepted only as a raster image, which no browser runs as a document. */
-const SAFE_DATA_URL = /^data:image\/(?:png|gif|jpe?g|webp|avif)[;,]/i
-
-/**
- * Attribute names, lower-cased with non-letters removed, that `SAFE_HTML_TAGS` load as a URL or
- * that a component commonly passes on to one. `data` is left out: it is a URL only on `<object>`,
- * which is not a safe tag, and a common component prop.
- */
-const URL_ATTRIBUTES = new Set([
-  'action',
-  'cite',
-  'formaction',
-  'href',
-  'ping',
-  'poster',
-  'src',
-  'srcset',
-  'to',
-  'url',
-  'xlinkhref',
-])
-
-/** True for an attribute, in HTML's or React's spelling, that is read as a URL. */
-export function isUrlAttribute(name: string): boolean {
-  return URL_ATTRIBUTES.has(name.toLowerCase().replace(/[^a-z]/g, ''))
 }
 
 /**
@@ -128,282 +99,24 @@ export interface MdNode {
   readonly data?: unknown
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-/** What a literal expression can hold. An array hole reads as `undefined`. */
-export type LiteralValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | LiteralValue[]
-  | { [key: string]: LiteralValue }
-
-/**
- * The data an ESTree expression spells out, or undefined when it is anything but a literal: an
- * identifier, a call, a function, a spread, a template with a hole. Read from the syntax, so no
- * code runs. A `RegExp` or `BigInt` is refused as well: neither is JSON-like data, and React cannot
- * render the first.
- */
-function readLiteral(node: unknown): { value: LiteralValue } | undefined {
-  if (!isRecord(node)) return undefined
-  switch (node.type) {
-    case 'Literal': {
-      const { value } = node
-      // An invalid regex literal has the value null.
-      if (node.regex !== undefined) return undefined
-      return value === null ||
-        typeof value === 'string' ||
-        typeof value === 'number' ||
-        typeof value === 'boolean'
-        ? { value }
-        : undefined
-    }
-    case 'TemplateLiteral': {
-      const [quasi, ...holes]: unknown[] = Array.isArray(node.quasis) ? node.quasis : []
-      const text = isRecord(quasi) && isRecord(quasi.value) ? quasi.value.cooked : undefined
-      return holes.length === 0 && typeof text === 'string' ? { value: text } : undefined
-    }
-    case 'UnaryExpression': {
-      const operand = isRecord(node.argument) && node.argument.type === 'Literal'
-      const value = operand ? readLiteral(node.argument)?.value : undefined
-      if (typeof value !== 'number') return undefined
-      if (node.operator === '-') return { value: -value }
-      return node.operator === '+' ? { value } : undefined
-    }
-    case 'ArrayExpression': {
-      if (!Array.isArray(node.elements)) return undefined
-      const values: LiteralValue[] = []
-      for (const element of node.elements) {
-        const item = element === null ? { value: undefined } : readLiteral(element)
-        if (item === undefined) return undefined
-        values.push(item.value)
-      }
-      return { value: values }
-    }
-    case 'ObjectExpression': {
-      if (!Array.isArray(node.properties)) return undefined
-      const values: { [key: string]: LiteralValue } = {}
-      for (const property of node.properties) {
-        if (!isRecord(property) || property.type !== 'Property' || property.computed !== false) {
-          return undefined
-        }
-        const { key } = property
-        const name = isRecord(key) ? (key.type === 'Identifier' ? key.name : key.value) : undefined
-        // A method or accessor's value is a function, so reading it refuses it too.
-        const item = readLiteral(property.value)
-        // `__proto__` sets an object's prototype, here and wherever a component copies the object.
-        if (item === undefined || name === undefined || name === '__proto__') return undefined
-        // A deep merge would follow `constructor.prototype` to the object every other inherits from.
-        if (name === 'constructor' && isRecord(item.value)) return undefined
-        values[String(name)] = item.value
-      }
-      return { value: values }
-    }
-    default:
-      return undefined
-  }
-}
-
-/** The program MDX parsed an expression node's code into, if it did. */
-export function estreeOf(node: { readonly data?: unknown }): unknown {
-  return isRecord(node.data) ? node.data.estree : undefined
-}
-
-/**
- * The data in an expression's parsed program: its one literal, or `{ value: undefined }` for a
- * comment. Undefined for a program holding code, or a missing one, which was not parsed.
- */
-export function programLiteral(estree: unknown): { value: LiteralValue } | undefined {
-  if (!isRecord(estree) || !Array.isArray(estree.body) || estree.body.length > 1) return undefined
-  if (estree.body.length === 0) return { value: undefined }
-  const [statement] = estree.body
-  return isRecord(statement) && statement.type === 'ExpressionStatement'
-    ? readLiteral(statement.expression)
-    : undefined
-}
-
-/** The scheme a browser would read from `url`, lower-cased, or undefined for a relative URL. */
-function urlScheme(url: string): string | undefined {
-  // Browsers drop ASCII tab and newline anywhere and C0 controls and spaces at the ends;
-  // dropping every one of them anywhere can only find a scheme where a browser finds none.
-  // `\s` adds what a component's own `trim()` drops.
-  return /^([a-z][a-z0-9+.-]*):/i.exec(withoutBlanks(url))?.[1]?.toLowerCase()
-}
-
-// eslint-disable-next-line no-control-regex
-const withoutBlanks = (text: string) => text.replace(/[\u0000-\u0020\u007f\s]/g, '')
-
-function unsafeUrlScheme(url: string): string | undefined {
-  const scheme = urlScheme(url)
-  if (scheme === undefined || SAFE_URL_SCHEMES.has(scheme)) return undefined
-  if (scheme === 'data' && SAFE_DATA_URL.test(url.trim())) return undefined
-  return scheme
-}
-
-/**
- * The scheme of a value that runs script if it reaches an `href` or `src`, which a component may
- * do with any prop. `data:` is left to the URL attributes,
- * since a data document runs in an opaque origin and prose often starts with "Data:".
- */
-function scriptScheme(value: string): string | undefined {
-  const scheme = urlScheme(value)
-  return scheme === 'javascript' || scheme === 'vbscript' ? scheme : undefined
-}
-
-/** Props by which a component commonly picks the tag it renders. */
-const TAG_PROPS = new Set(['as', 'component'])
-
-/** A tag such a prop may not name, in any case. Spelt as here, these are more likely components. */
-function isRefusedTagValue(value: string): boolean {
-  if (['Link', 'Object', 'Style'].includes(value)) return false
-  const tag = localTagName(value).toLowerCase()
-  return REFUSED_TAGS.has(tag) || ANIMATION_TAGS.has(tag) || tag === 'iframe' || tag === 'style'
-}
-
-/** An attribute SVG animation may not change: one that is a URL, a handler, a style or markup. */
-function isRefusedTarget(attribute: string): boolean {
-  const name = withoutBlanks(attribute).toLowerCase()
-  const local = name.slice(name.lastIndexOf(':') + 1)
-  return (
-    isUrlAttribute(local) ||
-    local.startsWith('on') ||
-    local === 'style' ||
-    FORBIDDEN_ATTRIBUTES.has(local)
-  )
-}
-
-/** Why `name` may not be set to `value`, going by the name. */
-function namedValueProblem(name: string, value: unknown): string | undefined {
-  // As the key of an object, `readLiteral` refuses this.
-  if (name === 'constructor' && isRecord(value)) return 'An object in constructor is not allowed'
-  if (typeof value !== 'string') return undefined
-  const lower = name.toLowerCase()
-  if (TAG_PROPS.has(name) && isRefusedTagValue(value.trim())) {
-    return `${name}="${value}" is not allowed`
-  }
-  if (lower === 'attributename' && isRefusedTarget(value)) {
-    return `Animating ${value} is not allowed`
-  }
-  // A URL object names its scheme without the colon.
-  const scheme = name === 'protocol' ? scriptScheme(`${value}:`) : undefined
-  if (scheme !== undefined) return `The URL scheme "${scheme}:" is not allowed in ${name}`
-  // Frameworks read data from the element they find by such an id. A slug is lower case.
-  if (lower === 'id' && /^__[A-Z]/.test(value)) {
-    return `id="${value}" is not allowed: frameworks reserve ids such as __NEXT_DATA__`
-  }
-  return undefined
-}
-
-/** What an SVG animation sets its target to; `values` lists several, between semicolons. */
-const ANIMATED_VALUES = new Set(['by', 'from', 'to', 'values'])
-
-/** The parts of a value a browser may read as a URL of their own. */
-function urlParts(name: string, value: string): string[] {
-  const lower = name.toLowerCase()
-  if (lower === 'srcset') return srcsetUrls(value)
-  return ANIMATED_VALUES.has(lower) ? value.split(';') : [value]
-}
-
-/**
- * Every reason `name` may not be set to `value`, whoever set it: an author on a tag or component, or
- * a plugin on either. Each route to an element calls this, so a rule about values belongs here and
- * nowhere else. It reads objects and lists to any depth, since a component may spread or join one.
- * `mayBeUrl` says which of the element's own attributes to read as a URL; inside an object, all are.
- */
-export function valueProblems(
-  name: string,
-  value: unknown,
-  mayBeUrl: (name: string) => boolean = () => true,
-): string[] {
-  const problems: string[] = []
-  const pending: Array<{ key: string; item: unknown; nested: boolean }> = [
-    { key: name, item: value, nested: false },
-  ]
-  // The list grows as it is read.
-  for (const { key, item, nested } of pending) {
-    // A plugin's own function is the site's code.
-    if (typeof item === 'function') continue
-    const where = nested ? `${key} inside ${name}` : key
-    if (FORBIDDEN_ATTRIBUTES.has(key.toLowerCase()) || isEventHandlerAttribute(key)) {
-      problems.push(`${where} is not allowed`)
-    }
-    const named = namedValueProblem(key, item)
-    if (named !== undefined) problems.push(named)
-    const read = nested || mayBeUrl(key) || ANIMATED_VALUES.has(key.toLowerCase())
-    const texts = [
-      ...(typeof item === 'string' && read ? urlParts(key, item) : []),
-      ...(nested ? [key] : []),
-    ]
-    for (const text of texts) {
-      const scheme = scriptScheme(text)
-      if (scheme !== undefined) {
-        problems.push(`The URL scheme "${scheme}:" is not allowed in ${name}`)
-      }
-    }
-    if (Array.isArray(item)) for (const child of item) pending.push({ key, item: child, nested })
-    else if (isRecord(item)) {
-      for (const [inner, child] of Object.entries(item)) {
-        pending.push({ key: inner, item: child, nested: true })
-      }
-    }
-  }
-  return problems
-}
-
-/** Each URL a `srcset` names: the first token of every comma-separated candidate. */
-function srcsetUrls(value: string): string[] {
-  return value
-    .split(',')
-    .map((candidate) => candidate.trim().split(/\s+/)[0] ?? '')
-    .filter((url) => url !== '')
-}
-
 /** Where an issue sits, as the editor shows it. */
 const at = (node: MdNode) => (node.position ? ` (line ${node.position.start.line})` : '')
 
-function issue(node: MdNode, message: string): MdxIssue {
-  return { message: `${message}${at(node)}`, line: node.position?.start.line }
+/** An issue at `node`. Control characters, which could forge a line in a build log, are dropped. */
+export function issue(node: MdNode, message: string): MdxIssue {
+  return { message: `${onOneLine(message)}${at(node)}`, line: node.position?.start.line }
+}
+
+function urlRefusal(url: string, where: string): string | undefined {
+  const scheme = unsafeUrlScheme(url)
+  return scheme === undefined
+    ? undefined
+    : `The URL scheme "${scheme}:" is not allowed in ${where}; use http(s), mailto, tel, an entry link or a path on the site`
 }
 
 function urlIssue(node: MdNode, url: string, where: string): MdxIssue | undefined {
-  const scheme = unsafeUrlScheme(url)
-  if (scheme === undefined) return undefined
-  return issue(
-    node,
-    `The URL scheme "${scheme}:" is not allowed in ${where}; use http(s), mailto, tel, an entry link or a path on the site`,
-  )
-}
-
-/** The URLs and script schemes in one attribute value, which the base policy refuses. */
-function attributeValueIssues(
-  node: MdNode,
-  tag: string,
-  attributeName: string,
-  value: unknown,
-): MdxIssue[] {
-  const isUrl = isUrlAttribute(attributeName)
-  const literal = isRecord(value) ? programLiteral(estreeOf(value)) : { value: undefined }
-  if (literal === undefined || (isRecord(value) && isUrl)) {
-    return [
-      issue(
-        node,
-        isUrl
-          ? `${attributeName} on ${tag} must be a plain "string"`
-          : `${attributeName} on ${tag} must be a plain value, such as "text" or {300}`,
-      ),
-    ]
-  }
-  if (isUrl && typeof value === 'string') {
-    const urls = attributeName.toLowerCase() === 'srcset' ? srcsetUrls(value) : [value]
-    const found = urls.flatMap((url) => urlIssue(node, url, `${attributeName} on ${tag}`) ?? [])
-    if (found.length > 0) return found
-  }
-  const data = typeof value === 'string' ? value : literal.value
-  return valueProblems(attributeName, data).map((problem) => issue(node, `${problem} on ${tag}`))
+  const refused = urlRefusal(url, where)
+  return refused === undefined ? undefined : issue(node, refused)
 }
 
 /**
@@ -428,7 +141,7 @@ function plainValue(value: unknown): string | number | boolean | undefined {
 /** How a refusal shows an attribute as written. */
 function showAttribute(attributeName: string, value: unknown): string {
   if (value === null || value === undefined) return attributeName
-  if (typeof value === 'string') return `${attributeName}="${value}"`
+  if (typeof value === 'string') return `${attributeName}=${quote(value)}`
   return `${attributeName}={…}`
 }
 
@@ -445,40 +158,99 @@ function stringAllowance(
   return undefined
 }
 
+/** Why the allowlist or the syntax refuses one attribute of an author's element, if it does. */
+function attributeRefusal(
+  tag: string,
+  attribute: { name: string; value: unknown },
+  props: ReadonlyMap<string, MdxPropAllow> | undefined,
+  allow: ResolvedMdxAllowlist,
+): string | undefined {
+  const { name, value } = attribute
+  if (props !== undefined && !props.has(name)) {
+    return props.size === 0
+      ? `Prop ${name} on ${tag} is not allowed: ${tag} takes no props here`
+      : `Prop ${name} on ${tag} is not allowed here; allowed: ${listOf(props.keys())}`
+  }
+  if (isRecord(value)) {
+    if (!allow.expressions) {
+      return `${name} on ${tag} must be a plain "string": {…} values are not allowed here`
+    }
+    if (isUrlAttribute(name)) return `${name} on ${tag} must be a plain "string"`
+    if (programLiteral(estreeOf(value)) === undefined) {
+      return `${name} on ${tag} must be a plain value, such as "text" or {300}`
+    }
+  }
+  if (typeof value === 'string' && isUrlAttribute(name)) {
+    const urls = name.toLowerCase() === 'srcset' ? srcsetUrls(value) : [value]
+    const refused = urls.map((url) => urlRefusal(url, `${name} on ${tag}`)).find(Boolean)
+    if (refused !== undefined) return refused
+  }
+  const values = props?.get(name)
+  const stringOnly = stringAllowance(values)
+  if (stringOnly !== undefined) {
+    if (typeof value !== 'string') {
+      return `Prop ${name} on ${tag} must be a quoted string, e.g. ${name}="…"`
+    }
+    const length = [...value].length
+    return stringOnly.maxLength !== null && length > stringOnly.maxLength
+      ? `Prop ${name} on ${tag} must be at most ${stringOnly.maxLength} characters; it has ${length}`
+      : undefined
+  }
+  if (!Array.isArray(values)) return undefined
+  const plain = plainValue(value)
+  if (plain !== undefined && values.includes(plain)) return undefined
+  const allowed = values.map((v) => JSON.stringify(v)).join(', ')
+  return `${showAttribute(name, value)} on ${tag} is not allowed here; allowed values: ${allowed}`
+}
+
+/** Why the allowlist refuses an element of this name, if it does. */
+function nameRefusal(name: string, allow: ResolvedMdxAllowlist): string | undefined {
+  const tag = `<${name}>`
+  if (isComponentName(name)) {
+    if (allow.components === undefined || allow.components.has(name)) return undefined
+    return allow.components.size === 0
+      ? `Component ${tag} is not allowed: no components are allowed here`
+      : `Component ${tag} is not allowed here; allowed: ${listOf(allow.components.keys())}`
+  }
+  if (!SAFE_HTML_TAGS.has(name)) {
+    return name.includes('.')
+      ? `${tag} is not allowed: use a component by its plain name`
+      : `${tag} is not allowed: it is not one of the HTML tags a body may use, so use one of the site's components instead`
+  }
+  if (allow.htmlTags.has(name)) return undefined
+  const allowed = allow.htmlTags.size === 0 ? 'none' : listOf(allow.htmlTags)
+  return `${tag} is not allowed here; allowed HTML tags: ${allowed}`
+}
+
+/** True for content that shows nothing: blanks, and a comment or an empty value in braces. */
+function isBlankContent(node: MdNode): boolean {
+  if (node.type === 'text') return typeof node.value === 'string' && node.value.trim() === ''
+  if (node.type !== 'mdxFlowExpression' && node.type !== 'mdxTextExpression') return false
+  const literal = programLiteral(estreeOf(node))
+  return literal !== undefined && literalText(literal.value) === ''
+}
+
+/** The values the site's allowlist lists for a component's props. */
+export const listedValues =
+  (name: string, allow: ResolvedMdxAllowlist) =>
+  (prop: string, value: string): boolean => {
+    const values = allow.components?.get(name)?.get(prop)
+    return Array.isArray(values) && values.includes(value)
+  }
+
 function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] {
-  const name = node.name
+  const { name } = node
   // A fragment (`<>…</>`) renders its children and nothing else.
   if (name === null || name === undefined) {
     return allow.fragments ? [] : [issue(node, 'Fragments (<>…</>) are not allowed here')]
   }
+  const refused = nameRefusal(name, allow)
+  if (refused !== undefined) return [issue(node, refused)]
   const tag = `<${name}>`
-  const isComponent = isComponentName(name)
-  if (!isComponent && !SAFE_HTML_TAGS.has(name)) {
-    return [
-      issue(
-        node,
-        name.includes('.')
-          ? `${tag} is not allowed: use a component by its plain name`
-          : `${tag} is not allowed: it is not one of the HTML tags a body may use, so use one of the site's components instead`,
-      ),
-    ]
-  }
-  if (!isComponent && !allow.htmlTags.has(name)) {
-    const allowed = allow.htmlTags.size === 0 ? 'none' : listOf(allow.htmlTags)
-    return [issue(node, `${tag} is not allowed here; allowed HTML tags: ${allowed}`)]
-  }
-  if (isComponent && allow.components !== undefined && !allow.components.has(name)) {
-    return [
-      issue(
-        node,
-        allow.components.size === 0
-          ? `Component ${tag} is not allowed: no components are allowed here`
-          : `Component ${tag} is not allowed here; allowed: ${listOf(allow.components.keys())}`,
-      ),
-    ]
-  }
-  const props = isComponent ? allow.components?.get(name) : undefined
-  const issues: MdxIssue[] = []
+  const component = isComponentName(name)
+  const props = component ? allow.components?.get(name) : undefined
+  const problems: string[] = []
+  const read: Array<[string, unknown]> = []
   const attributes: unknown[] = Array.isArray(node.attributes) ? node.attributes : []
   for (const attribute of attributes) {
     if (
@@ -486,86 +258,77 @@ function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] 
       attribute.type !== 'mdxJsxAttribute' ||
       typeof attribute.name !== 'string'
     ) {
-      issues.push(issue(node, `{…} spread attributes are not allowed on ${tag}`))
+      problems.push(`{…} spread attributes are not allowed on ${tag}`)
       continue
     }
-    const attributeName = attribute.name
-    const value = attribute.value
+    const { name: attributeName, value } = attribute
     const lower = attributeName.toLowerCase()
-    if (props !== undefined && !props.has(attributeName)) {
-      issues.push(
-        issue(
-          node,
-          props.size === 0
-            ? `Prop ${attributeName} on ${tag} is not allowed: ${tag} takes no props here`
-            : `Prop ${attributeName} on ${tag} is not allowed here; allowed: ${listOf(props.keys())}`,
-        ),
-      )
-      continue
-    }
-    // Any `on…` attribute on a tag; on a component, `online` or `onlyMobile` stays a plain prop.
-    if (isComponent ? isHandlerProp(attributeName) : /^on/.test(lower)) {
-      issues.push(issue(node, `${attributeName} on ${tag} is not allowed: event handlers run code`))
-      continue
-    }
-    if (
-      isComponent
-        ? isRefusedComponentProp(attributeName)
-        : !SAFE_HTML_ATTRIBUTES.has(lower) && !lower.startsWith('aria-')
-    ) {
-      issues.push(issue(node, `${attributeName} on ${tag} is not allowed`))
-      continue
-    }
-    if (isRecord(value) && !allow.expressions) {
-      issues.push(
-        issue(
-          node,
-          `${attributeName} on ${tag} must be a plain "string": {…} values are not allowed here`,
-        ),
-      )
-      continue
-    }
-    const found = attributeValueIssues(node, tag, attributeName, value)
-    if (found.length > 0) {
-      issues.push(...found)
-      continue
-    }
-    const values = props?.get(attributeName)
-    const stringOnly = stringAllowance(values)
-    if (stringOnly !== undefined) {
-      if (typeof value !== 'string') {
-        issues.push(
-          issue(
-            node,
-            `Prop ${attributeName} on ${tag} must be a quoted string, e.g. ${attributeName}="…"`,
-          ),
-        )
-      } else {
-        const length = [...value].length
-        if (stringOnly.maxLength !== null && length > stringOnly.maxLength) {
-          issues.push(
-            issue(
-              node,
-              `Prop ${attributeName} on ${tag} must be at most ${stringOnly.maxLength} characters; it has ${length}`,
-            ),
-          )
-        }
-      }
-    } else if (Array.isArray(values)) {
-      const plain = plainValue(value)
-      if (plain === undefined || !values.includes(plain)) {
-        const allowed = values.map((v) => JSON.stringify(v)).join(', ')
-        issues.push(
-          issue(
-            node,
-            `${showAttribute(attributeName, value)} on ${tag} is not allowed here; allowed values: ${allowed}`,
-          ),
-        )
-      }
+    const problem =
+      !component && !SAFE_HTML_ATTRIBUTES.has(lower) && !lower.startsWith('aria-')
+        ? `${attributeName} on ${tag} is not allowed`
+        : attributeRefusal(tag, { name: attributeName, value }, props, allow)
+    if (problem !== undefined) problems.push(problem)
+    else if (value === null || value === undefined) read.push([attributeName, true])
+    else {
+      const literal = isRecord(value) ? programLiteral(estreeOf(value)) : { value }
+      read.push([attributeName, literal?.value])
     }
   }
-  return issues
+  problems.push(
+    ...elementProblems({
+      tag: name,
+      by: component ? 'component' : 'browser',
+      authored: true,
+      attributes: read,
+      filled: (node.children ?? []).some((child) => !isBlankContent(child)),
+      listed: listedValues(name, allow),
+    }),
+  )
+  return problems.map((problem) => issue(node, problem))
 }
+
+/** Markdown nodes that hold no code themselves, whatever their children hold. */
+const PLAIN_NODES: ReadonlySet<string> = new Set([
+  'blockquote',
+  'break',
+  'code',
+  'delete',
+  'emphasis',
+  'footnoteDefinition',
+  'footnoteReference',
+  'heading',
+  // Text in markdown, which no site renders as HTML without saying so; MDX has none.
+  'html',
+  'inlineCode',
+  'list',
+  'listItem',
+  'paragraph',
+  'root',
+  'strong',
+  'table',
+  'tableCell',
+  'tableRow',
+  'text',
+  'thematicBreak',
+])
+
+/** The node types MDX adds and the markdown ones that carry a URL. */
+const CHECKED_NODES: ReadonlySet<string> = new Set([
+  'definition',
+  'image',
+  'imageReference',
+  'link',
+  'linkReference',
+  'mdxFlowExpression',
+  'mdxJsxFlowElement',
+  'mdxJsxTextElement',
+  'mdxTextExpression',
+  'mdxjsEsm',
+])
+
+/** False for a node some other syntax extension made, which `nodeIssues` refuses. */
+export const isMarkdownNode = (node: { type: string }) =>
+  PLAIN_NODES.has(node.type) || CHECKED_NODES.has(node.type)
 
 /** What the policy refuses in `node` itself, its children aside. */
 export function nodeIssues(
@@ -591,6 +354,8 @@ export function nodeIssues(
             '{…} expressions are not allowed: they run as code. A comment {/* … */} or a plain value such as {" "} is fine',
           ),
         )
+      } else if (literalText(programLiteral(estreeOf(node))?.value) === undefined) {
+        issues.push(issue(node, 'An object in {…} cannot be shown as text'))
       }
       break
     case 'mdxJsxFlowElement':
@@ -613,6 +378,10 @@ export function nodeIssues(
       if (found) issues.push(found)
       break
     }
+    default:
+      if (!PLAIN_NODES.has(node.type)) {
+        issues.push(issue(node, `${node.type} content is not allowed`))
+      }
   }
   return issues
 }
