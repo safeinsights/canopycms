@@ -634,7 +634,8 @@ function neverParses(err: unknown, code: string): boolean {
 function boundedMdxjs(budget: CodeBudget): ReturnType<typeof mdxjs> {
   const spend = (code: string) => {
     budget.left -= code.length
-    if (budget.left < 0) throw new TooComplexError('too much {…} or import/export code')
+    if (budget.left < 0)
+      throw new TooComplexError('the entry holds too much {…} or import/export code')
   }
   return mdxjs({
     acorn: {
@@ -670,7 +671,7 @@ const NO_FOOTNOTES = {
  * every body as MDX, trimmed when it mounts and as given after, and draws its HTML tags as
  * elements, so this reads the body with the editor's own syntax. One that does not parse so has
  * none: the editor opens it as source. `checkNode` reads MDX already, so MDX is read again here
- * only where the editor's reading can differ: a trim or a footnote.
+ * only where the editor's reading can differ: a trim, a footnote, or a `{` (`editorTags`).
  */
 function editorHtmlIssues(
   source: string,
@@ -700,7 +701,7 @@ function editorHtmlIssues(
   const trimMatters = /[^\n]/.test(source.slice(0, lead) + source.slice(lead + trimmed.length))
   // `checkNode`'s parse of MDX has read its code already.
   const budget = dialect === 'md' ? entryBudget : { left: Infinity }
-  const readAsGiven = dialect === 'md' || source.includes('[^')
+  const readAsGiven = dialect === 'md' || /\[\^|\{/.test(source)
   for (const text of [...(readAsGiven ? [source] : []), ...(trimMatters ? [trimmed] : [])]) {
     let tree: MdNode
     try {

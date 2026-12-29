@@ -307,7 +307,9 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     ['a tag', '<iframe src="/x" />'],
     ['an event handler', '<a onclick="x"></a>'],
   ])('finds %s in a tag only the brace-counting syntax reads', (_label, inner) => {
-    expect(md(`<b title={"{"} /> \`"}>${inner}</b>\n\``)).not.toEqual([])
+    const body = `<b title={"{"} /> \`"}>${inner}</b>\n\``
+    expect(md(body)).not.toEqual([])
+    expect(mdx(body)).not.toEqual([])
   })
 
   it('reads on past a brace inside a string or comment', () => {
