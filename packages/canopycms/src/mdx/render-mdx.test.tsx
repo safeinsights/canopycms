@@ -1003,6 +1003,7 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a base beside a host name in an object',
     'a base beside an address in parts',
     'a base beside a data: address',
+    'a base beside a scheme that ends a list item',
     'a base beside a blob: address',
     'a base beside the folder above',
     'a refresh with no address',
@@ -1042,7 +1043,7 @@ describe('renderMdx: every rule holds on every route to an element', () => {
   const styleKey = 'a handler in a style object'
   // Under these names a component for a tag reads an ordinary word.
   const tagProps =
-    /any name|another prop|control character|beside a (?:host|data|blob)|in parts|folder above|with no address|content policy/
+    /any name|another prop|control character|beside a (?:host|data|blob|scheme)|in parts|folder above|with no address|content policy/
   const anyWord = anyTag.filter((rule) => !tagProps.test(rule))
   const inertOn: Record<string, string[]> = {
     'a tag written out': [...anyTag, otherStyle, styleKey],

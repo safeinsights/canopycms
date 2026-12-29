@@ -138,6 +138,9 @@ function attributeProblem(
   if (name in Object.prototype || lower in Object.prototype) return [name, NOT_ALLOWED]
   const refused = nameProblem(authored ? name : receivedName(name), value, by)
   if (refused !== undefined) return refused
+  if (name === 'children' && literalText(value) === undefined) {
+    return ['An object in children', 'cannot be shown as text']
+  }
   if (lower === 'style') {
     // A component may spread the object as it would any other.
     const spread = by === 'browser' ? undefined : walk(element, name, value)
@@ -319,7 +322,7 @@ const LOADING_RELS =
 /**
  * A path, a host or file name, or text with a scheme anywhere in it, as a refresh has after its
  * delay. `Note: this` is prose, and one plain word leads nowhere else. A browser drops control
- * characters before it reads an address.
+ * characters before it reads an address, and React joins a list, so a scheme may end an item.
  */
 function isAddress(text: string): boolean {
   // eslint-disable-next-line no-control-regex
@@ -327,6 +330,7 @@ function isAddress(text: string): boolean {
   return (
     /[\\/]|[a-z+.-]:[^ ]/i.test(read) ||
     /^ *[^\s.]+(?:\.[^\s.]+)*\.\p{L}{2,}(?:[:?#]\S*)? *$/u.test(read) ||
+    /(?:^|[^a-z])(?:https?|ftp|data|blob): *$/i.test(read) ||
     /^ *(?:\.|%2e){1,2} *$/i.test(read)
   )
 }
@@ -356,17 +360,6 @@ function textsIn(value: unknown): string[] {
 const someText = ({ attributes }: ElementFacts, fits: (text: string) => boolean) =>
   attributes.some(([, value]) => textsIn(value).some(fits))
 
-/** True when an attribute, or a key at any depth inside one, has this name. */
-function hasName({ attributes }: ElementFacts, name: string): boolean {
-  const pending: Array<readonly [string, unknown]> = [...attributes]
-  for (const [key, value] of pending) {
-    if (key.toLowerCase() === name) return true
-    if (Array.isArray(value)) for (const item of value) pending.push(['', item])
-    else if (isRecord(value)) for (const entry of Object.entries(value)) pending.push(entry)
-  }
-  return false
-}
-
 /** `answer` for an element and a question, worked out once: a long list may ask it for every item. */
 const answers = new WeakMap<ElementFacts, Map<string, boolean>>()
 function once(element: ElementFacts, question: string, answer: () => boolean): boolean {
@@ -375,6 +368,20 @@ function once(element: ElementFacts, question: string, answer: () => boolean): b
   const found = known.get(question) ?? answer()
   known.set(question, found)
   return found
+}
+
+/** True when an attribute, or a key at any depth inside one, has this name. */
+const hasName = (element: ElementFacts, name: string) =>
+  once(element, `the name ${name}`, () => findName(element, name))
+
+function findName({ attributes }: ElementFacts, name: string): boolean {
+  const pending: Array<readonly [string, unknown]> = [...attributes]
+  for (const [key, value] of pending) {
+    if (key.toLowerCase() === name) return true
+    if (Array.isArray(value)) for (const item of value) pending.push(['', item])
+    else if (isRecord(value)) for (const entry of Object.entries(value)) pending.push(entry)
+  }
+  return false
 }
 
 const hasAddress = (element: ElementFacts) =>
@@ -453,9 +460,6 @@ function valueProblem(
     element.isText?.(prop) === true ||
     (!nested && typeof value === 'string' && element.listed?.(key, value) === true)
   if (key === 'constructor' && isRecord(value)) return ['An object in constructor', NOT_ALLOWED]
-  if (key === 'children' && !nested && literalText(value) === undefined) {
-    return ['An object in children', 'cannot be shown as text']
-  }
   if (nested && lower === 'style' && !isInert(value)) {
     // React takes an object there, and text would make it throw.
     const declares = typeof value === 'string' && !/^[\w -]*$/.test(value)
@@ -694,7 +698,8 @@ export function readStyle(
 ): Record<string, unknown> | string | undefined {
   let style: unknown = value
   if (typeof value === 'string') {
-    if (value.length > MAX_STYLE) return undefined
+    // Save reads each line ending as one character, so this counts it as one too.
+    if (value.replace(/\r\n/g, '\n').length > MAX_STYLE) return undefined
     if (authored && by === 'component' && !value.includes(':')) return value
     try {
       style = styleToJs(value, { reactCompat: true }) ?? {}

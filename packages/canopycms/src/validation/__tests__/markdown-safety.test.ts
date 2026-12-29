@@ -182,6 +182,26 @@ describe('elementProblems', () => {
     expect(issues.every(({ message }) => message.length < 200)).toBe(true)
   })
 
+  it('reads each part of deeply nested children a few times at most', () => {
+    let reads = 0
+    const leaf = new Proxy(['x'], {
+      get: (list, key) => {
+        if (key === '0') reads++
+        return Reflect.get(list, key) as unknown
+      },
+    })
+    let children: unknown = leaf
+    for (let depth = 0; depth < 200; depth++) children = [children]
+    const attributes = [['children', children]] as const
+    elementProblems({ tag: 'A', by: 'component', authored: true, filled: false, attributes })
+    expect(reads).toBeLessThan(10)
+  })
+
+  it('counts a line ending in a style as one character, as save does', () => {
+    const style = 'color:red;\r\n'.repeat(430)
+    expect(readStyle(style, { by: 'browser', authored: true })).toEqual({ color: 'red' })
+  })
+
   it('reads a long url(…) in a style in time in proportion to its length', () => {
     const started = performance.now()
     const background = `url(${' '.repeat(50_000)}`
@@ -189,9 +209,13 @@ describe('elementProblems', () => {
     expect(performance.now() - started).toBeLessThan(500)
   })
 
-  it('reads an element once for each question, however many values ask it', () => {
+  it.each([
+    ['words', 'base'],
+    ['name', 'all'],
+    ['target', 'x'],
+  ])('reads an element once for each question, however many %s ask it', (name, word) => {
     let reads = 0
-    const attributes = [['words', Array<string>(1000).fill('base')]] as const
+    const attributes = [[name, Array<string>(1000).fill(word)]] as const
     const problems = elementProblems({
       tag: 'Card',
       by: 'component',

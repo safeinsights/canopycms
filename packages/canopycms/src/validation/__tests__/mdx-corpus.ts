@@ -330,6 +330,11 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
     '<Card tag="base" at={["https", ":", "x.test"]} />',
     /base/,
   ],
+  [
+    'a base beside a scheme that ends a list item',
+    '<Card tag="base" at={["http:", "@192.0.2.1"]} />',
+    /tag="base"/,
+  ],
   ['a base beside a data: address', '<Card tag="base" at="data:x" />', /tag="base"/],
   ['a base beside a blob: address', '<Card tag="base" at="blob:x" />', /tag="base"/],
   ['a base beside the folder above', '<Card tag="base" at="%2E." />', /tag="base"/],
@@ -545,6 +550,7 @@ export const ORDINARY_MDX: string[] = [
   '<Callout variant="link" title="CSV import" href="/x" />',
   '<Callout variant="base" note="e.g. this. And v1.2" />',
   '<td align="center">x</td>',
+  '<Input variant="base" label="Name:" />',
 ]
 
 /** Bodies as ordinary, refused all the same: each could run, load or reach outside the preview. */
