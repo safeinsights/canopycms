@@ -431,6 +431,17 @@ describe('read / readByUrlPath with a branch option', () => {
     }
   })
 
+  it('readByUrlPath does not take a guessed type for a file whose name records none', async () => {
+    await fs.writeFile(
+      path.join(branchRoot('main'), 'content/posts/legacy.json'),
+      '{"title":"old"}',
+    )
+    const { ctx } = await contextFor()
+
+    expect((await ctx.readByUrlPath('/posts/legacy'))?.meta).toMatchObject({ entryType: 'post' })
+    expect(await ctx.readByUrlPath('/posts/legacy', { entryType: 'post' })).toBeNull()
+  })
+
   it('ignores the branch option at build time, reading the checkout', async () => {
     const checkout = path.join(workspaceRoot, 'checkout')
     await fs.mkdir(path.join(checkout, 'content/posts'), { recursive: true })

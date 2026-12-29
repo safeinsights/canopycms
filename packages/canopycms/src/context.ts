@@ -506,7 +506,9 @@ export function createCanopyContext(options: CanopyContextOptions) {
       // One branch and schema resolve for every candidate.
       const result = await baseReader.readFirst<T>(inputs, isMiss)
       if (!result || entryType === undefined) return result
-      return matchesEntryType(result.meta.entryType, entryType) ? result : null
+      // Without an entryId the type is a guess (ContentReadMeta), and listings omit the file.
+      const { meta } = result
+      return meta.entryId && matchesEntryType(meta.entryType, entryType) ? result : null
     }
 
     /**

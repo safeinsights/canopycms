@@ -21,6 +21,7 @@ vi.mock('next/navigation', () => ({
 
 const calls = vi.hoisted(() => [] as unknown[][])
 const handler = vi.hoisted(() => vi.fn())
+const request = vi.hoisted(() => ({ user: { type: 'anonymous' }, entry: null as unknown }))
 vi.mock('./adapter', () => ({ createCanopyCatchAllHandler: () => handler }))
 
 // Two contexts whose reads record which one they came from: the wrapper creates the
@@ -43,11 +44,14 @@ vi.mock('canopycms/server', async (importOriginal) => {
       const context = {
         phase,
         read: record('read', { data: {} }),
-        readByUrlPath: record('readByUrlPath', null),
+        readByUrlPath: async (...args: unknown[]) => {
+          calls.push([phase, 'readByUrlPath', ...args.filter((arg) => arg !== undefined)])
+          return request.entry
+        },
         listEntries: record('listEntries', []),
         buildContentTree: record('buildContentTree', []),
         readSibling: record('readSibling', null),
-        user: { type: 'anonymous' },
+        user: request.user,
         services,
       }
       return { getContext: async () => context, services }
@@ -58,12 +62,39 @@ vi.mock('canopycms/server', async (importOriginal) => {
 const { createNextCanopy } = await import('./next-canopy')
 type Reads<E extends object = object> = import('./next-canopy').CanopyReads<E>
 
+const personSchema = defineEntrySchema([{ name: 'name', type: 'string', required: true }])
 const entrySchemaRegistry = {
   post: defineEntrySchema([
     { name: 'title', type: 'string', required: true },
     { name: 'views', type: 'number', required: true },
   ]),
   doc: defineEntrySchema([{ name: 'heading', type: 'string', required: true }]),
+  essay: defineEntrySchema([
+    {
+      name: 'author',
+      type: 'reference',
+      entryTypes: ['person'],
+      resolvedSchema: personSchema,
+      required: true,
+    },
+    {
+      name: 'blocks',
+      type: 'object',
+      list: true,
+      required: true,
+      fields: [
+        {
+          name: 'people',
+          type: 'reference',
+          entryTypes: ['person'],
+          resolvedSchema: personSchema,
+          list: true,
+          required: true,
+        },
+        { name: 'photo', type: 'image' },
+      ],
+    },
+  ]),
 }
 type EntryTypes = EntryTypesFromRegistry<typeof entrySchemaRegistry>
 
@@ -85,6 +116,8 @@ const create = (config: Partial<CanopyConfig> = {}) =>
 beforeEach(() => {
   calls.length = 0
   handler.mockReset()
+  request.user = { type: 'anonymous' }
+  request.entry = null
 })
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -157,14 +190,19 @@ describe('createNextCanopy', () => {
   })
 
   it('serves a preview page from the request-scoped context', async () => {
-    const page = create().createPreviewPage({ views: {} })
+    const PostView = () => null
     const props = {
       params: Promise.resolve({ path: ['x'] }),
       searchParams: Promise.resolve({ branch: 'feature' }),
     }
-    // The fake request user is anonymous, which the page refuses before reading.
-    await expect(page(props)).rejects.toThrow('NEXT_NOT_FOUND')
+    const page = () => create().createPreviewPage({ views: { post: PostView } })(props)
+    await expect(page()).rejects.toThrow('NEXT_NOT_FOUND')
     expect(calls).toEqual([])
+
+    request.user = { type: 'authenticated' }
+    request.entry = { data: {}, path: '/x', meta: { entryType: 'post' } }
+    expect((await page()).type).toBe(PostView)
+    expect(calls).toStrictEqual([['request', 'readByUrlPath', '/x', { branch: 'feature' }]])
   })
 
   it('routes every method to the one API handler with its request and params', async () => {
@@ -211,6 +249,10 @@ describe('CanopyReads types', () => {
     listSeveral: () => reads.listEntries({ entryType: ['post', 'doc'] }),
     listExtract: () =>
       reads.listEntries({ entryType: 'post', extract: (raw) => String(raw.title) }),
+    essay: () => reads.readByUrlPath('/x', { entryType: 'essay' }),
+    essayIds: () => reads.readByUrlPath('/x', { entryType: 'essay', resolveReferences: false }),
+    essayList: () => reads.listEntries({ entryType: 'essay' }),
+    essayListResolved: () => reads.listEntries({ entryType: 'essay', resolveReferences: true }),
     listUntyped: () => reads.listEntries({ filter: (e) => e.data.title === 'x' }),
   })
   type Of<K extends keyof ReturnType<typeof typesOf>> = Awaited<
@@ -224,6 +266,17 @@ describe('CanopyReads types', () => {
     expectTypeOf<NonNullable<Of<'one'>>['meta']['entryType']>().toEqualTypeOf<'post'>()
     expectTypeOf<Data<Of<'several'>>>().toEqualTypeOf<EntryTypes['post'] | EntryTypes['doc']>()
     expectTypeOf<Of<'list'>[number]['data']>().toEqualTypeOf<EntryTypes['post']>()
+  })
+
+  it('types a reference as its id exactly where the read leaves it one', () => {
+    type Essay = EntryTypes['essay']
+    expectTypeOf<Data<Of<'essay'>>>().toEqualTypeOf<Essay>()
+    expectTypeOf<Of<'essayListResolved'>[number]['data']>().toEqualTypeOf<Essay>()
+    type Ids = Data<Of<'essayIds'>>
+    expectTypeOf<Of<'essayList'>[number]['data']>().toEqualTypeOf<Ids>()
+    expectTypeOf<Ids['author']>().toEqualTypeOf<string | null>()
+    expectTypeOf<Ids['blocks'][number]['people'][number]>().toEqualTypeOf<string | null>()
+    expectTypeOf<Ids['blocks'][number]['photo']>().toEqualTypeOf<Essay['blocks'][number]['photo']>()
   })
 
   it('narrows a listing of several types on entryType', () => {
