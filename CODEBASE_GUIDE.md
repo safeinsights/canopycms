@@ -177,7 +177,8 @@ the dependency-free modules above.
 - `caching-auth-plugin.ts` — `CachingAuthPlugin`, `AuthCacheProvider`, `TokenVerifier`: local token verify plus cached metadata
 - `file-based-auth-cache.ts` — `FileBasedAuthCache` reads the EFS JSON cache; `writeAuthCacheSnapshot` writes it atomically
 - `cache.ts` — server-only re-exports for the `canopycms/auth/cache` import path
-- `index.ts` — public exports; cache implementations come from `canopycms/auth/cache`
+- `editor-user-check.ts` — refuses another user's editor
+- `index.ts` — public exports
 
 A plugin must set `verifiesCredentials: true` to be usable under `mode: 'prod'`, and is asserted
 before any wrapping. See
@@ -509,7 +510,7 @@ Top-level components and helpers:
 
 - `CanopyEditor.tsx` — provider wrapper adopters mount
 - `CanopyEditorPage.tsx` — page-level shell resolving branch and entry from the URL
-- `EditorAuthGate.tsx` — between `ApiClientProvider` and `Editor`; signed-out decided by API 401s, sign-in full-screen before mount, overlay after
+- `EditorAuthGate.tsx` — wraps `Editor`; API 401s mean signed-out (full-screen, then overlay); `recheckIdentity` remounts for a changed user
 - `Editor.tsx` — the composition root
 - `shell/EditorShell.tsx` — the full-window grid of regions over the host page
 - `shell/PaneLayout.tsx` — the resizable preview/form split
@@ -560,7 +561,7 @@ Top-level components and helpers:
 Context providers, in `editor/context/`:
 
 - `SWRProvider.tsx` — `SWRConfig` wrapper for the data hooks, keyed by user id in `EditorAuthGate`
-- `ApiClientProvider` (`ApiClientContext.tsx`) — injects the API client, built with `basePath`-prefixed `baseUrl`; `useOnUnauthorized` subscribes to its 401s
+- `ApiClientProvider` (`ApiClientContext.tsx`) — injects the `basePath`-prefixed client; `EditorUserApiClient` binds one to a user; `useOnUnauthorized`, `useOnEditorUserMismatch` subscribe
 - `EditorIdentityContext.ts` — `EditorIdentityContext` / `useEditorIdentity()`, the gate's resolved identity, null outside it
 - `EditorStateContext.tsx` — loading, modal and preview state
 - `AssetContext.tsx` — editor asset-URL prefix
@@ -575,7 +576,7 @@ Manager hooks, in `editor/hooks/` — see
 - `useBranchActions.tsx` — switch and create behind the unsaved-changes confirm; adopts server-sanitized names
 - `create-branch-request.ts` — `requestBranchCreate`: a 150 s create deadline, settled by the branch list
 - `useEntryManager.ts` — loading/saving, `readEntryValue`, `adoptEntryVersion`, `listAllEntries` cursors, Back/Forward (`editor-history.ts`)
-- `useDraftManager.ts` — `localStorage` draft overlay, discard confirmation, per-entry field errors; `singleSaving`/`lastSaved`; verifies restored drafts; `applySubmitStamps`; `handleSaveAll` (outcomes in `save-all.ts`)
+- `useDraftManager.ts` — per-user-and-branch `localStorage` drafts (`draftStorageKey`), discard confirmation, per-entry field errors; `singleSaving`/`lastSaved`; verifies restored drafts; `applySubmitStamps`; `handleSaveAll` (outcomes in `save-all.ts`)
 - `useSchemaManager.ts` — schema mutations, returning result objects
 - `useCommentSystem.ts` — comment CRUD
 - `useGroupManager.ts` / `usePermissionManager.ts` — group and permission operations
