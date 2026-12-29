@@ -6,7 +6,7 @@ import { getAllRoutes } from './route-builder'
 import './routes'
 
 /** Far below what would trouble a server, and above the largest body a route takes today. */
-const MAX_ISSUES = 30_000
+const MAX_ISSUES = 50_000
 
 type Def = z.core.$ZodTypes['_zod']['def']
 const defOf = (schema: z.core.$ZodType): Def => (schema as z.core.$ZodTypes)._zod.def
@@ -24,9 +24,16 @@ const maxLengthOf = (schema: z.core.$ZodType): number => {
 const isAnything = (schema: z.core.$ZodType): boolean =>
   ['unknown', 'any'].includes(defOf(schema).type)
 
+/** Whether a check may add any number of issues: `superRefine` and `check`, but not `refine`. */
+const addsManyIssues = (check: z.core.$ZodCheck<never>): boolean => {
+  const def = check._zod.def as { check: string; fn?: unknown }
+  return def.check === 'custom' && typeof def.fn !== 'function'
+}
+
 /** The most issues one value of `schema` can produce, or Infinity when the value's size decides. */
 const worstCaseIssues = (schema: z.core.$ZodType): number => {
   const def = defOf(schema)
+  if (def.checks?.some(addsManyIssues)) return Infinity
   switch (def.type) {
     case 'array':
       return maxLengthOf(schema) * worstCaseIssues(def.element)
@@ -50,6 +57,9 @@ const worstCaseIssues = (schema: z.core.$ZodType): number => {
     case 'boolean':
     case 'enum':
     case 'literal':
+    case 'null':
+    case 'date':
+    case 'never':
     case 'unknown':
     case 'custom':
     case 'transform':
@@ -59,7 +69,7 @@ const worstCaseIssues = (schema: z.core.$ZodType): number => {
   }
 }
 
-const MANY = 40_000
+const MANY = MAX_ISSUES + 10_000
 const huge = [
   new Array(MANY).fill(0),
   Object.fromEntries(Array.from({ length: MANY }, (_, i) => [`k${i}`, 0])),
@@ -135,6 +145,16 @@ describe('request bodies', () => {
     [
       'an issue per part of a string',
       z.string().superRefine(issuePer((v: string) => v.split(','))),
+    ],
+    [
+      'an issue per string in an otherwise valid list',
+      z.object({ id: z.string(), ids: stringListSchema.superRefine(issuePer((v: string[]) => v)) }),
+    ],
+    [
+      'an issue per item once the whole body is valid',
+      z.object({ id: z.string(), ids: stringListSchema }).check((ctx) => {
+        for (const id of ctx.value.ids) ctx.issues.push({ code: 'custom', input: id })
+      }),
     ],
     ['an issue per item in a transform', z.unknown().transform(issuePer((v) => Object.keys(v)))],
   ])('would refuse %s', (_label, schema) => {
