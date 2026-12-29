@@ -2,7 +2,7 @@
 
 /**
  * MarkdownField's MDXEditor visitors for markdown its own import and export would change the
- * meaning of: an ordered list's `start`, a bare URL, a link inside a formatted span, an auto-link
+ * meaning of: a list item before a list not starting at 1, a bare URL, a link inside a formatted span, an auto-link
  * inside code, and the code spans either side of one. MDXEditor is passed in (`mdx-jsx-support`).
  */
 
@@ -22,7 +22,6 @@ type ExportParams = Parameters<NonNullable<MdxEditor.LexicalVisitor['visitLexica
 type LexicalNode = ExportParams['lexicalNode']
 type MdastParent = ExportParams['mdastParent']
 type MdastNode = Parameters<MdxEditorModule['isMdastJsxNode']>[0]
-type MdastList = Extract<MdastNode, { type: 'list' }>
 type MdastListItem = Extract<MdastNode, { type: 'listItem' }>
 type MdastLink = Extract<MdastNode, { type: 'link' }>
 type MdastPhrasing = MdastLink['children'][number]
@@ -31,18 +30,10 @@ type MdastPhrasing = MdastLink['children'][number]
 interface ListLike {
   getListType(): string
   getStart(): number
-  setStart(start: number): unknown
 }
 
 function isListLike(node: unknown): node is ListLike {
-  return (
-    typeof node === 'object' &&
-    node !== null &&
-    'getListType' in node &&
-    'getStart' in node &&
-    'setStart' in node &&
-    typeof node.setStart === 'function'
-  )
+  return typeof node === 'object' && node !== null && 'getListType' in node && 'getStart' in node
 }
 
 function isListItem(node: MdastParent): node is MdastParent & MdastListItem {
@@ -166,45 +157,23 @@ export function createMarkdownFidelityPlugin(mdx: MdxEditorModule): () => MdxEdi
     },
   }
 
-  // MDXEditor imports a list without its `start`, and exports one without it.
-  const listStartImportVisitor: MdastImportVisitor<MdastList> = {
-    priority: 100,
-    testNode: (node) =>
-      node.type === 'list' &&
-      'ordered' in node &&
-      node.ordered === true &&
-      typeof node.start === 'number' &&
-      node.start !== 1,
-    visitNode({ mdastNode, lexicalParent, actions }) {
-      actions.nextVisitor()
-      // MDXEditor appends the list, or for a nested one, a list item holding it after the parent.
-      // Under an insert, `lexicalParent` is an import point that is no element node.
-      const holder =
-        lexicalParent.getType() === 'listitem' && $isElementNode(lexicalParent)
-          ? lexicalParent.getNextSibling()
-          : lexicalParent
-      const list = $isElementNode(holder)
-        ? lexicalParent === holder
-          ? holder.getLastChild()
-          : holder.getFirstChild()
-        : null
-      if (isListLike(list) && typeof mdastNode.start === 'number') list.setStart(mdastNode.start)
-    },
-  }
-
+  // Only a list starting at 1 can interrupt a paragraph, so any other right after a paragraph in a
+  // list item needs the blank line a loose item writes, or it reads back as that paragraph.
+  // MDXEditor writes a loose item for every such list, which loosens one after a heading too.
   const listStartExportVisitor: MdxEditor.LexicalVisitor = {
     priority: 100,
     testLexicalNode: (node): node is LexicalNode =>
       isListLike(node) && node.getListType() === 'number' && node.getStart() !== 1,
-    visitLexicalNode({ lexicalNode, mdastParent, actions }) {
+    visitLexicalNode({ mdastParent, actions }) {
       actions.nextVisitor()
-      const list = mdastParent.children.at(-1)
-      if (list?.type === 'list' && isListLike(lexicalNode)) list.start = lexicalNode.getStart()
-      // Only a list starting at 1 can interrupt a paragraph, so one right after a paragraph in a
-      // list item needs the blank line a loose item writes, or it reads back as that paragraph.
-      if (isListItem(mdastParent) && mdastParent.children.at(-2)?.type === 'paragraph') {
-        mdastParent.spread = true
-      }
+      if (!isListItem(mdastParent)) return
+      mdastParent.spread = mdastParent.children.some(
+        (child, i, siblings) =>
+          child.type === 'list' &&
+          child.ordered === true &&
+          child.start !== 1 &&
+          siblings[i - 1]?.type === 'paragraph',
+      )
     },
   }
 
@@ -300,7 +269,7 @@ export function createMarkdownFidelityPlugin(mdx: MdxEditorModule): () => MdxEdi
       // Without autolink literals a bare URL imports as text, for lexical's matcher to re-link.
       realm.pub(addSyntaxExtension$, gfmAutolinkLiteral())
       realm.pub(addMdastExtension$, gfmAutolinkLiteralFromMarkdown())
-      realm.pub(addImportVisitor$, [listStartImportVisitor, bareUrlImportVisitor])
+      realm.pub(addImportVisitor$, bareUrlImportVisitor)
       realm.pub(addExportVisitor$, [
         listStartExportVisitor,
         linkExportVisitor,

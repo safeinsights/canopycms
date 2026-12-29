@@ -319,6 +319,7 @@ const editorWrapperStyle: React.CSSProperties = {
  * dark mode its drop shadow vanishes over a subtle panel, so popups take a dropdown's border.
  * Its popups portal into `<body>` at z-index 2, under the editor shell; they take the layer between
  * the shell and Mantine's drawers and modals, so a drawer or modal still covers them.
+ * An image keeps the `class` its markdown gives it, which must not lay it over the page.
  */
 const EditorContentStyles: React.FC = () => (
   <style>{`
@@ -351,7 +352,7 @@ const EditorContentStyles: React.FC = () => (
     .canopy-mdx-content hr { border: none; border-top: 1px solid var(--mantine-color-default-border); margin: 1em 0; }
     .canopy-mdx-content p { margin: 0.75em 0; }
     .canopy-mdx-content a { color: var(--mantine-color-anchor); text-decoration: underline; }
-    .canopy-mdx-content img { max-width: 100%; height: auto; }
+    .canopy-mdx-content img { max-width: 100%; height: auto; position: static !important; }
     .canopy-mdx-content .canopy-mdx-jsx {
       border: 1px dashed var(--mantine-color-default-border);
       border-radius: 4px;
