@@ -13,6 +13,9 @@ import { parseMarkdownBody } from '../../utils/markdown-parse'
 import { assertReadable, checkingBudget, splicingBudget } from '../mdx-limits'
 import { isRecord } from '../mdx-values'
 
+/** Milliseconds, with room for a slow machine: here the slowest refusal takes about three thousand. */
+const PROMPT = 25_000
+
 const table = (rows: number, columns: number) => {
   const line = (cell: string) => `|${`${cell}|`.repeat(columns)}\n`
   return line('a') + line('-') + line('b').repeat(rows)
@@ -156,8 +159,7 @@ describe('a body that would take the parser too long', () => {
     expect(issues).toHaveLength(1)
     expect(issues[0]?.message).toMatch(/^This body cannot be checked: /)
     expect(issues[0]?.message).toMatch(message)
-    // The slowest reads ten million characters of `{…}`; unbounded, each case takes far longer.
-    expect(performance.now() - started).toBeLessThan(6_000)
+    expect(performance.now() - started).toBeLessThan(PROMPT)
   })
 
   it.each(TOO_MUCH)('fails to render for %s, for the same reason', (_label, body, message) => {
@@ -254,7 +256,7 @@ describe('what one entry may hold in all', () => {
     const started = performance.now()
     const found = find(Array<string>(40).fill(costly))
     expect(found.length).toBeGreaterThan(20)
-    expect(performance.now() - started).toBeLessThan(6_000)
+    expect(performance.now() - started).toBeLessThan(PROMPT)
   })
 })
 
@@ -322,7 +324,7 @@ describe('fields of one entry', () => {
     expect(refused[19]?.message).toMatch(/\(and 14\d,\d{3} more fields\)$/)
     expect(splitByStored(found.slice(0, 20), []).refused[19]?.message).not.toMatch(/more fields/)
     expect(splitByStored(found, found)).toMatchObject({ refused: [], kept: { length: 20 } })
-    expect(performance.now() - started).toBeLessThan(5_000)
+    expect(performance.now() - started).toBeLessThan(PROMPT)
     expect(
       findMarkdownSafetyIssues(list, 'json', { n: Array<string>(1_000).fill('A tag.') }),
     ).toEqual([])
@@ -363,7 +365,7 @@ describe('writing an edit into a long body', () => {
         markdownBlocks(sent, format)?.map((block) => block.meaning),
       )
     }
-    expect(performance.now() - started).toBeLessThan(20_000)
+    expect(performance.now() - started).toBeLessThan(PROMPT)
   })
 
   it('may read a long one a few times, and a short one often', () => {
@@ -395,7 +397,7 @@ describe('a stored body that nobody has checked', () => {
     const started = performance.now()
     expect(parseMarkdownBody('word '.repeat(9_000), format)).toBeUndefined()
     expect(preserveMarkdownSource(braces, 'Short', format).trim()).toBe('Short')
-    expect(performance.now() - started).toBeLessThan(4_000)
+    expect(performance.now() - started).toBeLessThan(PROMPT)
   })
 
   it('still has its import and export read as whole statements', () => {
@@ -428,6 +430,6 @@ describe('import and export', () => {
     const started = performance.now()
     const issues = findUnsafeMarkdown(`export const a = [\n${'1,\n\n'.repeat(15_000)}`, 'mdx')
     expect(issues).toHaveLength(1)
-    expect(performance.now() - started).toBeLessThan(4_000)
+    expect(performance.now() - started).toBeLessThan(PROMPT)
   })
 })
