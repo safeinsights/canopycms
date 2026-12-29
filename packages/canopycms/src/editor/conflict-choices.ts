@@ -98,27 +98,26 @@ export function holdsChoice(
   saved: FormValue,
   field: FieldConflict,
   choice: FieldChoice | undefined,
-  bodyField: string | undefined,
 ): boolean {
   const expected = expectedUnder(field, choice, saved)
   // A place with no path, such as where the entry is, holds nothing the form could edit.
   if (!expected || field.dataPath.length === 0) return true
-  if ('text' in expected) return valueAtChange(current, field, bodyField) === expected.text
+  if ('text' in expected) return valueAtChange(current, field) === expected.text
   // An item on the way that the form no longer has holds nothing, though an empty value would
   // compare equal to the nothing found there.
   const from = expected.from
   const itemGone = field.dataPath.some(
     (segment, i) =>
       'item' in segment &&
-      valueAtChange(from, { dataPath: field.dataPath.slice(0, i + 1) }, bodyField) !== undefined &&
-      valueAtChange(current, { dataPath: field.dataPath.slice(0, i + 1) }, bodyField) === undefined,
+      valueAtChange(from, { dataPath: field.dataPath.slice(0, i + 1) }) !== undefined &&
+      valueAtChange(current, { dataPath: field.dataPath.slice(0, i + 1) }) === undefined,
   )
   if (itemGone) return false
   // Long text checks the merged text, which your saved value holds until a region is chosen.
   if (field.text && (!choice || choice.how === 'yours')) {
-    return valueAtChange(current, field, bodyField) === valueAtChange(saved, field, bodyField)
+    return valueAtChange(current, field) === valueAtChange(saved, field)
   }
-  return holdsAs(current, expected.from, placeOf(field), bodyField)
+  return holdsAs(current, expected.from, placeOf(field))
 }
 
 /**
@@ -130,16 +129,12 @@ const placeFrom = (
   current: FormValue,
   source: FormValue,
   field: FieldConflict,
-  bodyField: string | undefined,
 ): FormValue | undefined => {
   const place = placeOf(field)
-  const wanted = valueAtChange(source, place, bodyField)
-  if (
-    wanted === undefined ||
-    (field.item && valueAtChange(current, place, bodyField) === undefined)
-  )
-    return setChangeBack(current, source, place, bodyField)
-  return withValueAt(current, place, structuredClone(wanted), bodyField)
+  const wanted = valueAtChange(source, place)
+  if (wanted === undefined || (field.item && valueAtChange(current, place) === undefined))
+    return setChangeBack(current, source, place)
+  return withValueAt(current, place, structuredClone(wanted))
 }
 
 /**
@@ -147,30 +142,20 @@ const placeFrom = (
  * where the latest version couldn't be read or doesn't hold the items on the place's path
  * ({@link FieldConflict.latestPlaceable}).
  */
-export const withLatest = (
-  current: FormValue,
-  field: FieldConflict,
-  bodyField: string | undefined,
-): FormValue | undefined =>
-  field.latest && field.latestPlaceable
-    ? placeFrom(current, field.latest, field, bodyField)
-    : undefined
+export const withLatest = (current: FormValue, field: FieldConflict): FormValue | undefined =>
+  field.latest && field.latestPlaceable ? placeFrom(current, field.latest, field) : undefined
 
 /** `current` with your saved value back at the conflict's place, as before any choice. */
 export const withYours = (
   current: FormValue,
   saved: FormValue,
   field: FieldConflict,
-  bodyField: string | undefined,
-): FormValue | undefined => placeFrom(current, saved, field, bodyField)
+): FormValue | undefined => placeFrom(current, saved, field)
 
 /** `current` with long text as `regions` chooses it. */
 export const withRegions = (
   current: FormValue,
   field: FieldConflict,
   regions: Readonly<Record<number, RegionChoice>>,
-  bodyField: string | undefined,
 ): FormValue | undefined =>
-  field.text
-    ? withValueAt(current, field, textWithChoices(field.text, regions), bodyField)
-    : undefined
+  field.text ? withValueAt(current, field, textWithChoices(field.text, regions)) : undefined

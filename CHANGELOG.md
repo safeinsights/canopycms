@@ -54,6 +54,90 @@ entries under **Released**.
 
 ## Released
 
+### 0.14.3
+
+<!-- changeset: catch-up-with-0-14-2 -->
+
+#### A request with an oversized list can no longer exhaust the CMS server's memory — **security fix**
+
+<!-- changeset: request-lists-bounded-zod-4 -->
+
+_First in 0.14.3._
+
+**What changed.** A signed-in user could send a few megabytes of wrong list items and make the CMS server use gigabytes of memory while it refused them. The cost of checking a request's lists is now bounded, on `zod` 4 (4.6.6 or later) in place of `zod` 3. One request may hold at most 2,000 path-permission rules, 2,000 groups and 2,000 entry types; a save above that is refused. Apart from [`defaultBaseBranch`](#simple-git-4-and-git-that-is-killed-counts-as-failed--security-fix), the same configs pass validation. Some generic messages for a wrong config or request read differently: a missing key says `Invalid input: expected string, received undefined` where it said `Required`. A page that bundles your CanopyCMS config grows by about 14 KB compressed.
+
+**To adopt.** Nothing, unless you use the config schemas `canopycms` exports, such as `CanopyConfigSchema`, with your own `zod`. They are `zod` 4 schemas now: move that code to `zod` 4, and read `error.issues` in place of `error.errors`.
+
+#### simple-git 4, and git that is killed counts as failed — **security fix**
+
+<!-- changeset: simple-git-4 -->
+
+_First in 0.14.3._
+
+**What changed.** `canopycms` now depends on simple-git 4, which clears four published advisories (GHSA-x6jw-m9v5-85vh, GHSA-g4wm-2vf7-vfgr, GHSA-858h-whjf-mvg5, GHSA-v5rq-49vh-5v5c). Nothing an editor can send was found to reach any of them. A merge, push or other git command that the system kills, for example when memory runs out, now fails and is retried or reported instead of being recorded as done. A settings workspace that git cannot open, because its `.git` is damaged or another user owns it, now keeps its `.git` and any unpushed commits. A CMS process that has to open it answers 503, except `/admin` for bootstrap admins, until you repair it, or move the whole workspace aside to have it cloned again. A `defaultBaseBranch` that is not a valid branch name is refused when the config loads.
+
+**To adopt.** Nothing, unless your `defaultBaseBranch` is not a valid branch name. The `canopycms` commands and the dev server no longer pass on `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_SSH_COMMAND` or an editor or pager variable to git; your identity, trace variables and `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_COUNT` still apply to git run in your project.
+
+#### The rich-text editor is updated for upstream security fixes — **security fix, behaviour change**
+
+<!-- changeset: markdown-editor-security-update -->
+
+_First in 0.14.3._
+
+**What changed.** `@mdxeditor/editor` is raised to 4.6.8, which has the upstream fixes for GHSA-jwgv-rqr8-p4q2 and GHSA-hrjm-r92m-hrg3. HTML tags the rich-text editor reads in a plain markdown field or body follow [the tag and attribute rules MDX already has](README.md#mdx-content-cannot-run-code): a save adding a tag or attribute outside the safe set is refused, naming the tag and its line. Tags in backticks or a fenced code block are text, and a field saved unchanged keeps what it holds. A production build warns about such HTML already stored.
+
+**To adopt.** Nothing, unless editors need other HTML, such as an `<iframe>`, in a plain markdown field: `executable: true` on the field turns the check off and makes its editors code authors.
+
+#### Patched `sharp`, `sanitize-html`, `image-size` and AWS SDK — **security fix**
+
+<!-- changeset: dependency-security-floors -->
+
+_First in 0.14.3._
+
+**What changed.** `canopycms` now requires `sharp` 0.35.5, `sanitize-html` 2.18.2 and `image-size` 2.2.0 or later, which fix their published advisories. The `canopycms-cdk` worker bundle carries `@smithy/core` 3.44.0 in place of 3.29.7 and 3.35.2, which npm deprecates because they can pass credentials unredacted to a custom SDK logger. CanopyCMS sets no custom logger. A newly uploaded PNG that carries an EXIF rotation records its width and height as displayed, as a rotated JPEG already does.
+
+**To adopt.** Upgrade, and deploy the worker as usual. These fixes depend on your own lockfile: `js-yaml` 3.15.2 or later (`gray-matter` brings it in and already allows it); `@smithy/core` outside 3.24.0 to 3.38.0 (the S3 asset store's AWS SDK brings it in); and `next` 15.5.29 or later on Next 15, or 16.4.5 or later on Next 16. Next 13 and 14 have no release with every fix.
+
+### 0.14.2
+
+#### An md/mdx body field need not be named `body` — **behaviour change**
+
+<!-- changeset: body-field-any-name -->
+
+_First in 0.14.2._
+
+**What changed.** The editor shows and saves the file's body through the field marked
+`isBody: true`, whatever its name. Before, a field not named `body` opened empty, the live
+preview got the body as `body`, and a save dropped what was typed there without an error. A
+content write whose `data` holds the body field with another value than `body` is now refused with
+a 422 instead of dropping it, unless it is the file's own key sent back unchanged.
+
+**To adopt.** Nothing. When you rename a body field, ask editors to save first: unsaved text typed
+under the old name can't be shown in the form. A save that could lose it is refused, and hands the
+text back to copy.
+
+#### Unsaved drafts stay with the person who made them — **security fix**
+
+<!-- changeset: drafts-belong-to-their-user -->
+
+_First in 0.14.2._
+
+**What changed.** Unsaved edits are kept in the browser, and were kept per branch only: the next person to sign in on the same browser saw the previous person's edits as their own unsaved changes, and could save them under their own name. They are now kept per user and branch, so each person sees only their own and finds them again on signing back in. Signing in as someone else in another tab no longer lets an editor already open send the first person's edits under the new sign-in: the editor names its user on each request, the CMS API refuses a request from another user's editor (412, code `EDITOR_USER_MISMATCH`), and the open tab switches to the new user's own editor and says so.
+
+**To adopt.** Nothing in code; requests that don't come from the editor are not checked. Edits left unsaved before the upgrade stay in browser storage but no longer appear, so ask editors to save first. Drafts remain in the browser's own storage after sign-out, as before: on a shared machine, separate browser profiles are still the way to keep them from someone who inspects that storage.
+
+#### Deleting or restoring an entry keeps another editor's reorder
+
+<!-- changeset: order-keeps-other-editors-changes -->
+
+_First in 0.14.2._
+
+**What changed.** Deleting an entry, or restoring a deleted one, now changes only that entry's place
+in its collection's manual order. Before, either wrote back the whole order as it stood when the
+request began, undoing a reorder, delete or restore another editor made meanwhile. A delete
+or restore the server could not confirm, because it lost the branch's lock once the file had
+changed, now tries to update the order too.
+
 ### 0.14.1
 
 #### The EC2 worker and GitHub gateway start again — **fix**

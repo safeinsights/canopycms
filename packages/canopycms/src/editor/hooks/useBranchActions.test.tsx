@@ -4,7 +4,7 @@ import { notifications } from '@mantine/notifications'
 import { isValidElement, type ReactNode } from 'react'
 import { useBranchActions } from './useBranchActions'
 import { accessRefusalMessage } from '../copy'
-import { useDraftManager, type UnsavedSummary } from './useDraftManager'
+import { draftStorageKey, useDraftManager, type UnsavedSummary } from './useDraftManager'
 import type { EditorEntry } from '../Editor'
 import { unsafeAsContentId, unsafeAsLogicalPath } from '../../paths/test-utils'
 import type { MockApiClient } from '../../api/__test__/mock-client'
@@ -566,7 +566,7 @@ describe('useBranchActions', () => {
       schema: [],
     }
     window.localStorage.setItem(
-      'canopycms:drafts:main',
+      draftStorageKey('user-1', 'main'),
       JSON.stringify({ v: 2, drafts: { abc123def456: { title: 'Server' } }, baseVersions: {} }),
     )
     const readEntryValue = vi.fn(async () => ({ title: 'Server' }))
@@ -575,6 +575,7 @@ describe('useBranchActions', () => {
       () => {
         // The real draft manager over a restored draft whose server value is identical.
         const manager = useDraftManager({
+          userId: 'user-1',
           branchName: 'main',
           selectedPath: '',
           currentEntry: undefined,

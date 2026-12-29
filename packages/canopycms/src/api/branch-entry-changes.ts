@@ -13,6 +13,7 @@ import {
   type CollectionSchemaItem,
 } from '../content-listing'
 import {
+  RESTORE_ID_TAKEN_MESSAGE,
   BranchSyncingError,
   ContentConflictError,
   ContentStore,
@@ -405,6 +406,7 @@ export type RestoreEntryResponse = ApiResponse<RestoreEntryData>
 const NOT_RESTORABLE_ERROR = "This entry isn't on the base branch, so it can't be restored."
 const TYPE_CHANGED_ERROR =
   "This entry's type or format has changed since it was deleted, so it can't be restored."
+const NOT_ORDERED = 'its place in the collection order couldn’t be put back, so it is listed last.'
 const TOO_LARGE_TO_RESTORE_ERROR = 'This entry is too large to restore here.'
 const UNREADABLE_TO_RESTORE_ERROR = "This entry's saved file doesn't read, so it can't be restored."
 
@@ -535,6 +537,18 @@ const restoreEntryHandler = async (
   } catch {
     return { ok: false, status: 422, error: UNREADABLE_TO_RESTORE_ERROR }
   }
+  // Already back where it was: an earlier restore can have been cut off between the file and the
+  // order, so this one puts the order right.
+  if ((await store.getIdForEntry(collectionPath, slug)) === body.id) {
+    const ordered = await restoreOrder(ctx, branchContext, collectionPath, body.id, entry.baseOrder)
+    return {
+      ok: false,
+      status: 409,
+      error: ordered
+        ? RESTORE_ID_TAKEN_MESSAGE
+        : `This entry is already on the branch, but ${NOT_ORDERED} Refresh the page to see it.`,
+    }
+  }
   // As a create checks it (SCH-H3, api/content.ts), best-effort: count-then-write isn't atomic.
   const { maxItems } = entryType
   if (
@@ -572,6 +586,10 @@ const restoreEntryHandler = async (
       return branchReadFailedResponse(branchContext.branch.name, base, err.failure)
     }
     if (err instanceof BranchSyncingError) {
+      // The file landed, and the editor that finds it back does not ask for the restore again.
+      if (err.outcome === 'unknown') {
+        await restoreOrder(ctx, branchContext, collectionPath, body.id, entry.baseOrder)
+      }
       return {
         ok: false,
         status: 409,
@@ -587,18 +605,22 @@ const restoreEntryHandler = async (
     throw err
   }
 
-  const warning = await restoreOrder(ctx, branchContext, collectionPath, body.id, entry.baseOrder)
+  const ordered = await restoreOrder(ctx, branchContext, collectionPath, body.id, entry.baseOrder)
   return {
     ok: true,
     status: 200,
-    data: { logicalPath: target.logicalPath, contentId: body.id, ...(warning && { warning }) },
+    data: {
+      logicalPath: target.logicalPath,
+      contentId: body.id,
+      ...(!ordered && { warning: `Entry restored, but ${NOT_ORDERED}` }),
+    },
   }
 }
 
 /**
  * Puts a restored entry's id back in its collection's manual order, after its nearest neighbour
  * at the base, undoing what a delete took out (api/entries.ts). Best-effort: the entry is back
- * either way, so a failure is a warning. Runs after the restore, whose content-write lock a
+ * either way, so a failure answers false. Runs after the restore, whose content-write lock a
  * schema write also takes.
  */
 const restoreOrder = async (
@@ -607,13 +629,8 @@ const restoreOrder = async (
   collectionPath: LogicalPath,
   id: string,
   baseOrder: readonly string[] | undefined,
-): Promise<string | undefined> => {
-  const collection = branchContext.flatSchema.find(
-    (item): item is CollectionSchemaItem =>
-      item.type === 'collection' && item.logicalPath === collectionPath,
-  )
-  const order = collection?.order
-  if (!order || !baseOrder?.includes(id) || order.includes(id)) return undefined
+): Promise<boolean> => {
+  if (!baseOrder?.includes(id)) return true
   const schemaStore = new SchemaOps(
     path.join(branchContext.branchRoot, ctx.services.config.contentRoot || 'content'),
     ctx.services.entrySchemaRegistry,
@@ -621,16 +638,18 @@ const restoreOrder = async (
     branchContext.branchRoot,
   )
   try {
-    await schemaStore.updateOrder(collectionPath, orderWith(order, id, baseOrder))
-    return undefined
+    await schemaStore.changeOrder(collectionPath, (order, entryIds) =>
+      order.includes(id) || !entryIds.has(id) ? undefined : orderWith(order, id, baseOrder),
+    )
+    return true
   } catch (err) {
     // An `'unknown'` outcome means the update ran to completion.
-    if (err instanceof SchemaStoreBusyError && err.outcome === 'unknown') return undefined
+    if (err instanceof SchemaStoreBusyError && err.outcome === 'unknown') return true
     canopyLogWarn(
       `CanopyCMS: restored ${collectionPath}/${id} but not its place in the order:`,
       err,
     )
-    return 'Entry restored, but its place in the collection order couldn’t be put back, so it is listed last.'
+    return false
   }
 }
 

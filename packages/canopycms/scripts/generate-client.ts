@@ -278,6 +278,7 @@ import type { ApiResponse } from './types'
 import { readTrailingSlashEnv, withTrailingSlash } from '../utils/url-prefix'
 import { EDITOR_MODE_HEADER, EDITOR_MODE_MISMATCH_STATUS } from '../operating-mode/editor-mode-check'
 import type { OperatingMode } from '../operating-mode/types'
+import { EDITOR_USER_HEADER, editorUserHeaderValue } from '../auth/editor-user-check'
 
 ${responseTypeImports}
 
@@ -313,6 +314,15 @@ export interface ApiClientOptions {
   onEditorModeMismatch?: () => void
 
   /**
+   * The user whose editor this client serves, sent on every request so the server refuses one the
+   * browser's session would send as someone else (auth/editor-user-check.ts). @internal
+   */
+  editorUserId?: string
+
+  /** Called whenever the server refuses \`editorUserId\` (code \`EDITOR_USER_MISMATCH\`). @internal */
+  onEditorUserMismatch?: () => void
+
+  /**
    * Maps a branch name to the \`/:branch\` segment its requests carry. The editor maps each
    * listed branch to its exact form (\`~canopycms~prod~spring\`, \`exactBranchSegment\`), which the
    * server resolves to that branch alone, whatever the base or active branch is. @internal
@@ -338,6 +348,8 @@ export class CanopyApiClient {
   private onUnauthorized: (() => void) | undefined
   private editorMode: OperatingMode | undefined
   private onEditorModeMismatch: (() => void) | undefined
+  private editorUserId: string | undefined
+  private onEditorUserMismatch: (() => void) | undefined
   private branchSegment: ((branch: string) => string) | undefined
 
 ${namespacesCode}
@@ -350,6 +362,8 @@ ${namespacesCode}
     this.onUnauthorized = options.onUnauthorized
     this.editorMode = options.editorMode
     this.onEditorModeMismatch = options.onEditorModeMismatch
+    this.editorUserId = options.editorUserId
+    this.onEditorUserMismatch = options.onEditorUserMismatch
     this.branchSegment = options.branchSegment
   }
 
@@ -409,6 +423,9 @@ ${namespacesCode}
 
     const requestHeaders: Record<string, string> = {}
     if (this.editorMode) requestHeaders[EDITOR_MODE_HEADER] = this.editorMode
+    if (this.editorUserId) {
+      requestHeaders[EDITOR_USER_HEADER] = editorUserHeaderValue(this.editorUserId)
+    }
 
     let requestBody: BodyInit | undefined
 
@@ -471,6 +488,9 @@ ${namespacesCode}
       parsed.code === 'EDITOR_MODE_MISMATCH'
     ) {
       this.onEditorModeMismatch?.()
+    }
+    if (isApiResponseBody(parsed) && parsed.code === 'EDITOR_USER_MISMATCH') {
+      this.onEditorUserMismatch?.()
     }
     if (isApiResponseBody(parsed)) return parsed as T
     const converted = {
