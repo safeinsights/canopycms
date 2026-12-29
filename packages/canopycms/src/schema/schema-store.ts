@@ -1052,8 +1052,9 @@ export class SchemaOps {
 
   /**
    * Applies `change` to the collection's `order` as it stands under the schema lock, so a change
-   * to one id keeps what other editors did to the rest. Anything that edits an order goes through
-   * here; {@link updateOrder} is for a caller whose list is itself the edit. `entryIds` are the
+   * to one id keeps what other editors did to the rest. A caller outside this
+   * class that changes part of an order uses this; {@link updateOrder} is for one whose list is
+   * itself the edit. `entryIds` are the
    * entries in the collection's directory now, so a change can tell that another editor put back
    * or deleted the entry it is for. `change` answers undefined to leave the order alone, and is
    * not called for a collection that has none.
