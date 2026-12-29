@@ -1,7 +1,7 @@
 import React, { memo } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 
 import {
@@ -1195,6 +1195,65 @@ describe('preview error channel', () => {
       },
       window.location.origin,
     )
+  })
+
+  describe('with several fields in error', () => {
+    const setup = () => {
+      const parentWin = simulateFramed()
+      const { result } = renderHook(() => useCanopyPreview({ initialData: {}, path: '/posts/err' }))
+      const post = vi.mocked(parentWin.postMessage)
+      post.mockClear()
+      return {
+        report: result.current.reportError,
+        posted: () => {
+          const messages = post.mock.calls.map(([sent]) => {
+            const { message, fieldPath } = sent as { message: string | null; fieldPath?: string }
+            return [message, fieldPath]
+          })
+          post.mockClear()
+          return messages
+        },
+      }
+    }
+
+    it('brings back the error before the one cleared', () => {
+      const { report, posted } = setup()
+      report('no page')
+      report('bad intro', 'intro')
+      report('bad body', 'body')
+      posted()
+      report(null, 'body')
+      expect(posted()).toEqual([['bad intro', 'intro']])
+      report(null, 'intro')
+      expect(posted()).toEqual([['no page', undefined]])
+      report(null)
+      expect(posted()).toEqual([[null, undefined]])
+    })
+
+    it('posts nothing for clearing an error the editor is not showing', () => {
+      const { report, posted } = setup()
+      report('bad intro', 'intro')
+      report('bad body', 'body')
+      posted()
+      report(null, 'intro')
+      report(null, 'summary')
+      expect(posted()).toEqual([])
+      report(null, 'body')
+      expect(posted()).toEqual([[null, 'body']])
+    })
+
+    it('clears every error when given no field', () => {
+      const { report, posted } = setup()
+      report('bad intro', 'intro')
+      report('bad body', 'body')
+      posted()
+      report(null)
+      report(null, 'body')
+      expect(posted()).toEqual([
+        [null, undefined],
+        [null, 'body'],
+      ])
+    })
   })
 
   it('reportError is a no-op when not framed', () => {
