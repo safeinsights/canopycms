@@ -1188,14 +1188,18 @@ release commit and publishes the rest, under the `superseded` dist-tag if a
 newer release is already out. If the push itself is refused because `main` moved, nothing was
 published, and the next push to `main` releases.
 
-## Dependency Overrides (`pnpm.overrides`)
+## Dependency Overrides (`overrides`)
 
-Root `package.json` pins several transitive dependencies to force in a security fix ahead of whatever the dependency tree would otherwise resolve. JSON carries no comments, so the rationale for each pin lives here — check this list before removing or loosening one, and re-check that `pnpm why <pkg>` still resolves to a non-vulnerable version if you do.
+`overrides` in `pnpm-workspace.yaml` (its comment says why there) pins transitive dependencies to security fixes. Before loosening one, check that `pnpm why <pkg>` still shows a fixed version.
+
+Add an override only when a parent's range excludes the fix. Otherwise re-resolve: `pnpm update -r --depth Infinity --no-save --lockfile-only <pkg>`. If old copies remain, add a temporary override, run `pnpm install --lockfile-only`, remove the override and run it again; the new version stays.
+
+Overrides affect only this workspace. For adopters to get a direct dependency's fix, raise its range in the published package's `package.json`.
 
 - `ws@^8.20.1` — GHSA-58qx-3vcg-4xpx (CVE-2026-45736): uninitialized memory disclosure before 8.20.1.
 - `uuid@^11.1.1` — GHSA-w5hq-g745-h8pq (CVE-2026-41907): missing buffer bounds check in v3/v5/v6 when a `buf` is supplied; fixed in 11.1.1.
 - `js-cookie@^3.0.7` — GHSA-qjx8-664m-686j (CVE-2026-46625): per-instance prototype hijack in `assign()` enables cookie-attribute injection in <= 3.0.5.
-- `fast-xml-parser@^5.7.0` — GHSA-gh4j-gqv2-49f6 (CVE-2026-41650): XMLBuilder comment/CDATA injection via unescaped delimiters; fixed in 5.7.0.
+- `fast-xml-parser@^5.7.0` — GHSA-gh4j-gqv2-49f6 (CVE-2026-41650): XMLBuilder comment/CDATA injection via unescaped delimiters; fixed in 5.7.0. Nothing depends on it; this guards its return.
 - `brace-expansion@^2.0.3` — GHSA-v6h2-p8h4-qcjw (CVE-2025-5889): ReDoS in `expand()`; keeps the 2.x line above the vulnerable <= 2.0.1 range.
 - `picomatch@^4.0.4` — GHSA-c2c7-rcm5-vvqj (CVE-2026-33671) and GHSA-3v7f-55p6-f55p (CVE-2026-33672): extglob ReDoS and a POSIX-class method-injection bug, both fixed in 4.0.4.
 - `postcss@^8.5.10` — GHSA-qx2v-qp2m-jg93 (CVE-2026-41305): XSS via unescaped `</style>` in stringify output; fixed in 8.5.10.

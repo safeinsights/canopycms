@@ -6,7 +6,7 @@
  * timeout options this function sets, which is the entire point of these
  * tests: prove the bounds are real, not merely present in a config object.
  *
- * Two branches of `@smithy/node-http-handler@4.5.0`'s `setSocketTimeout`
+ * Two branches of `@smithy/node-http-handler`'s `setSocketTimeout`
  * (dist-cjs/index.js) are exercised deliberately, by different tests:
  *   - The first two tests below (unchanged from before the body-stall
  *     defect) use `requestTimeout` 1000 and 500 (both < 6000), which makes
@@ -15,10 +15,9 @@
  *     arrive at all, so `requestTimeout`/`socketTimeout` alone bound them.
  *   - Every test after that uses the PRODUCTION `requestTimeout`/
  *     `socketTimeout` of 15000ms (>= 6000), which makes `setSocketTimeout`
- *     DEFER arming the socket idle timer by 3000ms behind a timer that gets
- *     cleared the instant response headers arrive. That deferred-arm branch
- *     is the one a stalled response BODY slipped through — see the
- *     comment above `secretsManagerClientConfig` in
+ *     DEFER arming the socket idle timer by 3000ms. On that branch a silent
+ *     response BODY is rejected at ~18s and a trickling one never is — see
+ *     the comment above `secretsManagerClientConfig` in
  *     `secrets.ts`. Those tests inject a SHORT deadline (well under the
  *     20000ms production attempt deadline) so the suite stays fast while still
  *     exercising the real, slow branch:
@@ -81,9 +80,8 @@ function startBlackholeServer(): Promise<{
  *   'headers-then-silence' — 10 body bytes, then nothing, ever
  *   'headers-only'         — no body bytes at all, ever (headers flushed)
  *   'headers-then-trickle' — one body byte every 2s, forever
- * These are the three shapes measured in the comment above
- * `secretsManagerClientConfig`, all found to hang indefinitely under the
- * production requestHandler options alone.
+ * Under the production requestHandler options alone, the first two reject at
+ * ~18s and the trickle never does (the comment above `secretsManagerClientConfig`).
  */
 type BodyStallBehavior = 'headers-then-silence' | 'headers-only' | 'headers-then-trickle'
 
@@ -247,13 +245,10 @@ describe('getSecret() wiring', () => {
     const prevSecretAccessKey = process.env.AWS_SECRET_ACCESS_KEY
     const prevProfile = process.env.AWS_PROFILE
 
-    // `AWS_ENDPOINT_URL_<SERVICE>` is honoured by the installed
-    // `@aws-sdk/client-secrets-manager@3.1018.0` with no explicit `endpoint`
-    // option — verified directly against this SDK version before relying on
-    // it here (constructing a bare `new SecretsManagerClient({})` with only
-    // env vars set reached a local server). `getSecret` takes no endpoint
-    // option itself, so this is the only way to point its internally
-    // constructed client at the local server.
+    // The SDK honours `AWS_ENDPOINT_URL_<SERVICE>` with no explicit `endpoint`
+    // option; the `requestCount` assertion below fails if it stops doing so.
+    // `getSecret` takes no endpoint option itself, so this is the only way to
+    // point its internally constructed client at the local server.
     process.env.AWS_ENDPOINT_URL_SECRETS_MANAGER = `http://127.0.0.1:${server.port}`
     process.env.AWS_REGION = 'us-east-1'
     process.env.AWS_ACCESS_KEY_ID = 'x'
@@ -272,8 +267,7 @@ describe('getSecret() wiring', () => {
         }),
       ).rejects.toThrow(/aborted/)
       // Without the deadline wired into `fetchSecretString`'s `client.send`,
-      // this headers-only response hangs forever: once headers have arrived,
-      // neither the request timeout nor the socket timeout fires.
+      // only `socketTimeout` ends this headers-only response, at ~18s.
       expect(Date.now() - start).toBeLessThan(3000)
       // The request really reached the stalled server. Any failure BEFORE a
       // request is sent -- credentials, endpoint resolution -- is also fast and

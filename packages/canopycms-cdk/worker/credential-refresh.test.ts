@@ -8,9 +8,7 @@
  * stayed green with the code under test removed. The clock is injected so the
  * interval is observed directly rather than waited out.
  *
- * `vi.mock` + `importOriginal` rather than `mockClient(SecretsManagerClient)`,
- * which does not typecheck in this package — see the long note at the top of
- * `secrets.test.ts` for the two-copies-of-`@smithy/types` reason.
+ * The SDK module is mocked as in `secrets.test.ts`; its header says how.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
