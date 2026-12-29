@@ -230,8 +230,54 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     expect(md('<javascript:alert(1)>')).toHaveLength(1)
   })
 
-  it('treats braces, imports and tags as text, which markdown renders as text', () => {
+  it('treats braces, imports and components as text, which markdown renders as text', () => {
     expect(md('import x from "y"\n\n{fetch()} <Callout>x</Callout>')).toEqual([])
+  })
+
+  it.each([
+    ['a tag', '<script>x</script>'],
+    ['an attribute', '<div onclick="x">y</div>'],
+    ['a tag that parses once trimmed', '\u00a0<div>\n\n<iframe src="/x" />\n\n</div>'],
+    ['a tag in a table cell', '| a |\n| - |\n| x <iframe src="/x" /> |'],
+    ['a tag with CRLF line endings', 'One\r\n\r\n<iframe\r\nsrc="/x"\r\n/>'],
+  ])('refuses %s that the base policy refuses', (_label, source) => {
+    expect(md(source)).not.toEqual([])
+  })
+
+  it.each([
+    ['tags the base policy accepts', 'H<sub>2</sub>O <a href="/x" class="y">z</a>'],
+    ['a tag in code', 'Use `<iframe src="x">`.\n\n```html\n<script>x</script>\n```'],
+    ['an escaped tag', 'Use \\<iframe src="x" /> here.'],
+    ['a tag in a comment', 'Text\n\n<!-- <iframe src="x" /> -->\n\nMore'],
+    ['a void tag that MDX cannot parse', 'One<br>two'],
+    ['a stray brace or bracket', 'if (a < b) { return }'],
+    ['an autolink', 'See <https://example.com/x>.'],
+    ['a placeholder in angle brackets', 'Set <name> to a value.'],
+    ['a component with any prop', '<Chart onSelect="x" data-x="y" />'],
+  ])('accepts %s', (_label, source) => {
+    expect(md(source)).toEqual([])
+  })
+
+  it.each([
+    ['tags', '<b>'.repeat(20_000) + 'x' + '</b>'.repeat(20_000)],
+    ['an expression', `{${'['.repeat(20_000)}${']'.repeat(20_000)}}`],
+  ])('refuses a body with %s nested too deeply to check', (_label, source) => {
+    expect(md(source)[0]?.message).toMatch(/too deeply nested/)
+  })
+
+  it('refuses in MDX too a tag that parses once trimmed', () => {
+    // As given, the tag sits in code; trimmed, it does not.
+    const body = '\ufeff\u000b1. \n\t```\n<iframe />```>'
+    expect(mdx(body)).not.toEqual([])
+  })
+
+  it('names the tag, its line and what to do', () => {
+    expect(md('One\n\n<iframe src="/x" />')).toEqual([
+      expect.objectContaining({
+        line: 3,
+        message: expect.stringMatching(/^<iframe> is not allowed.*backticks.*\(line 3\)$/),
+      }),
+    ])
   })
 })
 
@@ -274,7 +320,7 @@ describe('findMarkdownSafetyIssues', () => {
     ).toEqual([])
   })
 
-  it('checks a markdown field as markdown: links only', () => {
+  it('checks a markdown field as markdown: braces are text, links are checked', () => {
     expect(findMarkdownSafetyIssues(schema, 'json', { notes: '{x()}' })).toEqual([])
     expect(
       findMarkdownSafetyIssues(schema, 'json', { notes: '[x](javascript:alert(1))' }).map(
@@ -496,7 +542,6 @@ describe('a markdown field with renderAs: mdx', () => {
   it.each([
     ['an expression', 'Total: {count}'],
     ['an import', "import X from './x'"],
-    ['a script tag', '<script>alert(1)</script>'],
     ['a member-expression component', '<motion.div />'],
   ])('refuses %s, as an mdx field does', (_label, source) => {
     expect(paths({ summary: source })).toEqual(['summary'])

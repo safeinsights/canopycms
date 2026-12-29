@@ -18,9 +18,10 @@
  *   prop. React 18 renders a `javascript:` href as given.
  *
  * An `mdxAllow` allowlist (`mdx-allowlist.ts`) narrows this further. Other markdown renders braces
- * and imports as text and runs no tag without raw HTML, so only its URLs are checked; a field with
- * `executable: true` is not checked. A body is parsed with and without GFM, so `remark-gfm` cannot
- * hide a construct; an MDX body that does not parse cannot be checked, so is refused.
+ * and imports as text, so its URLs are checked, and its HTML tags by the rules above, read as the
+ * rich-text editor reads them (`editorHtmlIssues`); a field with `executable: true` is not
+ * checked. A body is parsed with and without GFM, so `remark-gfm` cannot hide a construct; an MDX
+ * body that does not parse cannot be checked, so is refused.
  *
  * A save keeps code the stored entry already holds (from outside the CMS, or from before this
  * policy) only in a field saved unchanged: code reads what surrounds it (the props beside it, its
@@ -580,6 +581,61 @@ function parse(source: string, dialect: MarkdownDialect, withGfm: boolean): MdNo
   return fromMarkdown(source, { extensions, mdastExtensions })
 }
 
+/** A name the editor may draw as an element; it shows any other as a labelled box. */
+const HTML_NAME = /^[a-z][a-z0-9]*$/
+
+/** The base policy, which HTML in the editor follows: `mdxAllow` applies to MDX only. */
+const BASE_ALLOW = resolveMdxAllowlist(undefined, undefined)
+
+/**
+ * The HTML tags the editor would draw that the base policy refuses. The rich-text editor parses
+ * every body as MDX, trimmed when it mounts and as given after, and draws its HTML tags as
+ * elements, so this reads the body the same way. One that does not parse so has none: the editor
+ * opens it as source. MDX as given is `checkNode`'s, so only its trimmed form is read here.
+ */
+function editorHtmlIssues(
+  source: string,
+  dialect: MarkdownDialect,
+  withGfm: boolean,
+): MarkdownSafetyIssue[] {
+  const visit = (node: MdNode): MarkdownSafetyIssue[] => {
+    const isTag = node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement'
+    const own: MarkdownSafetyIssue[] = []
+    if (isTag && typeof node.name === 'string' && HTML_NAME.test(node.name)) {
+      if (SAFE_HTML_TAGS.has(node.name)) own.push(...checkJsxElement(node, BASE_ALLOW))
+      else {
+        own.push(
+          issue(
+            node,
+            `<${node.name}> is not allowed: it is not one of the HTML tags markdown may use, so remove it, or put it in backticks to show it as text`,
+          ),
+        )
+      }
+    }
+    return [...own, ...(node.children ?? []).flatMap(visit)]
+  }
+  const trimmed = source.trim()
+  const lead = source.length - source.trimStart().length
+  // Line endings around a body do not change how it parses.
+  const trimMatters = /[^\n]/.test(source.slice(0, lead) + source.slice(lead + trimmed.length))
+  for (const text of [...(dialect === 'md' ? [source] : []), ...(trimMatters ? [trimmed] : [])]) {
+    let tree: MdNode
+    try {
+      tree = parse(text, 'mdx', withGfm)
+    } catch (err: unknown) {
+      // Exhausting the stack says nothing about what the editor's own parse would do.
+      // The expression parser's own RangeError arrives as the parse error's cause.
+      if (err instanceof RangeError || (isRecord(err) && err.cause instanceof RangeError)) {
+        throw err
+      }
+      continue
+    }
+    const issues = visit(tree)
+    if (issues.length > 0) return issues
+  }
+  return []
+}
+
 /**
  * Every construct in `source` that runs code, or loads a URL that does, when it renders.
  * @internal Exported for tests.
@@ -604,6 +660,9 @@ export function findUnsafeMarkdown(
     let found: MarkdownSafetyIssue[]
     try {
       found = checkNode(tree, collectDefinitions(tree), allow)
+      if (dialect === 'md' || found.length === 0) {
+        found.push(...editorHtmlIssues(field, dialect, withGfm))
+      }
     } catch (err: unknown) {
       // Nesting deep enough to exhaust the stack.
       return [{ message: `This body is too deeply nested to check: ${getErrorMessage(err)}` }]
