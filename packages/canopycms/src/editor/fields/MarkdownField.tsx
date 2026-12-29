@@ -321,8 +321,9 @@ const editorWrapperStyle: React.CSSProperties = {
  * the shell and Mantine's drawers and modals, so a drawer or modal still covers them.
  * An element keeps the `class` its markdown gives it; in a read-only field, where a click follows a
  * link, `contain` and the wrapper's `overflow` hold what that class positions inside the content
- * area. An editable one is not contained: that would clip a code block's completion popup. MDXEditor draws a tag it will not render as
- * an empty placeholder, which is labelled here so that its reader can find it and remove it.
+ * area. An editable one is not contained: that would clip a code block's completion popup.
+ * MDXEditor draws a tag it will not render as a bare placeholder, which is labelled here so that its
+ * reader can find it and remove it.
  */
 const EditorContentStyles: React.FC = () => (
   <style>{`

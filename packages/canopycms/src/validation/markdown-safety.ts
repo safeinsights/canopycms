@@ -598,13 +598,33 @@ const MAX_CODE_READ = 10_000_000
 const JsxParser = Parser.extend(acornJsx())
 
 /** Ends the parse from inside: the MDX syntax catches what acorn throws, then reads its `pos`. */
-class TooComplexError extends Error {
+class StopParseError extends Error {
   get pos(): never {
     throw this
   }
 }
 
-/** `mdxjs()` that gives up, with a `TooComplexError`, once acorn has read `limit` characters. */
+class TooComplexError extends StopParseError {}
+
+/**
+ * True when `code` holds a token no expression can have there, whatever follows, as `{% note %}`
+ * and `{{ a.b }}` do. An error at the end may be code cut short at a `}` inside it; the MDX syntax
+ * may have added two characters there. Only this message is about a whole token already read.
+ */
+function neverParses(err: unknown, code: string): boolean {
+  return (
+    err instanceof SyntaxError &&
+    err.message.startsWith('Unexpected token') &&
+    'raisedAt' in err &&
+    typeof err.raisedAt === 'number' &&
+    err.raisedAt < code.length - 2
+  )
+}
+
+/**
+ * `mdxjs()` that gives up, with a `TooComplexError`, once acorn has read `limit` characters, and
+ * fails at the first `}` of an expression that never parses rather than at each later one.
+ */
 function boundedMdxjs(limit: number): ReturnType<typeof mdxjs> {
   let read = 0
   const spend = (code: string) => {
@@ -619,7 +639,11 @@ function boundedMdxjs(limit: number): ReturnType<typeof mdxjs> {
       },
       parseExpressionAt(code, at, options) {
         spend(code)
-        return JsxParser.parseExpressionAt(code, at, options)
+        try {
+          return JsxParser.parseExpressionAt(code, at, options)
+        } catch (err: unknown) {
+          throw neverParses(err, code) ? new StopParseError(getErrorMessage(err)) : err
+        }
       },
     },
   })

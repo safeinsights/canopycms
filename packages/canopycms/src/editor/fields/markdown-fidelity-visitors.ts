@@ -2,7 +2,7 @@
 
 /**
  * MarkdownField's MDXEditor visitors for markdown its own import and export would change the
- * meaning of: a list item before a list not starting at 1, a bare URL, a link inside a formatted span, an auto-link
+ * meaning of: a list item holding a list not starting at 1, a bare URL, a link inside a formatted span, an auto-link
  * inside code, and the code spans either side of one. MDXEditor is passed in (`mdx-jsx-support`).
  */
 

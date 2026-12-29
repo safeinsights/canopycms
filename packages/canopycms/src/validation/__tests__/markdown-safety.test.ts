@@ -288,6 +288,17 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     expect(md(`<b>x</b>\n\n{[\n${rows.join('\n')}\n]}`)).toEqual([])
   })
 
+  it('accepts template syntax that is no expression, beside a tag', () => {
+    const prose = 'Prose with {braces} and {{ site.url }} in it.\n\n'.repeat(2_000)
+    expect(md(`{% include note.html %}\n\n<b>x</b>\n\n${prose}`)).toEqual([])
+  })
+
+  it('reads on past a brace inside a string or comment', () => {
+    for (const code of ['"\\u{1F600}"', '"}"', '/* } */ 1', '`}`', '[{ a: "}" }]']) {
+      expect(md(`{${code}} <iframe src="/x" />`)).toHaveLength(1)
+    }
+  })
+
   it('keeps a stored field too complex to check, saved unchanged', () => {
     const fields: EntrySchema = [{ name: 'notes', type: 'markdown' }]
     const find = (notes: string) => findMarkdownSafetyIssues(fields, 'json', { notes })
