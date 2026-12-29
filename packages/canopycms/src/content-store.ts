@@ -2220,12 +2220,6 @@ export class ContentStore {
    * elements of `[id, id]` would be the same instance. The copy is what keeps the cache a pure
    * performance optimization instead of a semantic change.
    *
-   * The uncached path is NOT the clean baseline it looks like: for md/mdx, gray-matter serves
-   * `data` from a process-global content-keyed cache, so `resolveSingleReferenceOnce`'s
-   * top-level spread severs exactly one level and NESTED frontmatter objects alias across
-   * occurrences, calls and requests. Pre-existing `read()` behavior, deliberately out of scope
-   * here; see safeinsights/canopycms#708.
-   *
    * Measured (2000 occurrences of one target, local disk, the friendliest case for NOT
    * caching): cloning a snippet-sized target is ~63x cheaper than re-reading and parsing it, a
    * 265KB JSON target ~0.8x -- a wash at the pathological end, never a blow-up, and on the
