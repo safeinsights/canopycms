@@ -60,6 +60,8 @@ export class SaveApiError extends Error {
     public readonly serverMessage?: string,
     public readonly fieldErrors?: EntryFieldError[],
     public readonly code?: ApiErrorCode,
+    /** Text of the refused value that no field shows, for the refusal to hand back. */
+    public readonly unshownText?: string,
   ) {
     super(serverMessage || `Save failed: ${status}`)
     this.name = 'SaveApiError'
@@ -68,6 +70,15 @@ export class SaveApiError extends Error {
 
 /** @internal Exported for tests. */
 export const BODY_NOT_LOADED_MESSAGE = `These unsaved changes were made without this entry's body, so saving them would overwrite it. Copy what you want to keep, then choose "${EDITOR_ACTIONS.refreshFromServer}" in the entry's menu, on its name (your unsaved edits will be lost).`
+
+/** @internal Exported for tests. */
+export const BODY_UNSHOWN_MESSAGE = `These unsaved changes hold text the form can't show, as when its field was renamed or removed. Copy the text here, then choose "${EDITOR_ACTIONS.refreshFromServer}" in the entry's menu, on its name (your unsaved edits will be lost), and paste it back.`
+/** @internal Exported for tests. */
+export const BODY_UNSHOWN_CREATING_MESSAGE =
+  "These unsaved changes hold text the form can't show, as when its field was renamed or removed. Copy the text here, paste it into the form, then save it as a new entry."
+/** Beside the field, where the text isn't: the toast has it. @internal Exported for tests. */
+export const BODY_UNSHOWN_FIELD_MESSAGE =
+  'Unsaved text for this field can\'t be shown here. Choose "Save" to see and copy it.'
 
 interface StoredEntry {
   dataKeys: ReadonlySet<string>
@@ -86,11 +97,17 @@ const isStoredBody = (text: unknown, stored: string): boolean =>
 /**
  * What a save of `value` sends. A value made while the body field had another name, such as an old
  * draft, holds the body under a key neither the schema nor the file has. Without the body field,
- * that text is sent as the body if the key is `body` or the text is the stored body, and any other
- * value is refused. Beside a body field that differs from the stored body, a key holding the
- * stored body means the field was typed into while it showed none, and the save is refused.
+ * that text is sent as the body if it is the only such text and its key is `body` or it is the
+ * stored body; any other value is refused. Beside a body field that is blank or edited since the
+ * read, any text under such a key can be a body the form doesn't show, so the save is refused,
+ * unless the entry was never read or is being created: a new file has no body to lose.
  */
-const writePayloadOf = (entry: EditorEntry, value: FormValue, stored: StoredEntry | undefined) => {
+const writePayloadOf = (
+  entry: EditorEntry,
+  value: FormValue,
+  stored: StoredEntry | undefined,
+  { creating = false } = {},
+) => {
   if (!entry.format || isDataOnlyFormat(entry.format)) return buildWritePayload(entry, value)
   const bodyField = findBodyFieldName(entry.schema)
   const storedBody = stored?.body ?? ''
@@ -99,28 +116,41 @@ const writePayloadOf = (entry: EditorEntry, value: FormValue, stored: StoredEntr
     ...flattenGroupFields(entry.schema).map((field) => field.name),
     ...(stored?.dataKeys ?? []),
   ])
-  const strays = Object.keys(value).filter((key) => !known.has(key))
-  const misnamed =
-    storedBody.trim() === ''
-      ? undefined
-      : strays.find((key) => isStoredBody(value[key], storedBody))
-  const from = misnamed ?? strays.find((key) => key === 'body')
+  const strays = Object.entries(value).flatMap(([key, text]) =>
+    typeof text === 'string' && !known.has(key) ? [{ key, text }] : [],
+  )
+  const texts = strays.filter(({ text }) => text.trim() !== '')
 
-  if (!(bodyField in value)) {
-    if (from !== undefined) {
-      const { [from]: body, ...rest } = value
-      return buildWritePayload(entry, { ...rest, [bodyField]: body })
+  if (bodyField in value) {
+    const shownStored = storedBody.trim() !== '' && isStoredBody(value[bodyField], storedBody)
+    if (creating || !stored || texts.length === 0 || shownStored) {
+      const { body, ...rest } = value
+      const blankStray = strays.some(({ key }) => key === 'body') && isStoredBody(body, '')
+      return buildWritePayload(entry, blankStray ? rest : value)
     }
-  } else if (misnamed === undefined) {
-    if (from === undefined || !isStoredBody(value[from], '')) return buildWritePayload(entry, value)
-    const { [from]: _blank, ...rest } = value
-    return buildWritePayload(entry, rest)
-  } else if (isStoredBody(value[bodyField], storedBody)) {
-    return buildWritePayload(entry, value)
+  } else {
+    // Two texts can each be the body, so neither is guessed at.
+    const [from, another] = texts.length > 0 ? texts : strays.filter(({ key }) => key === 'body')
+    if (from && !another && (from.key === 'body' || isStoredBody(from.text, storedBody))) {
+      const { [from.key]: _, ...rest } = value
+      return buildWritePayload(entry, { ...rest, [bodyField]: from.text })
+    }
   }
-  throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, [
-    { fieldPath: bodyField, message: BODY_NOT_LOADED_MESSAGE },
-  ])
+  // The stored body can be read again, unless its entry is gone.
+  const unshown = texts
+    .map(({ text }) => text)
+    .filter((text) => creating || !isStoredBody(text, storedBody))
+  const fieldError = (message: string) => [{ fieldPath: bodyField, message }]
+  if (unshown.length === 0) {
+    throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, fieldError(BODY_NOT_LOADED_MESSAGE))
+  }
+  throw new SaveApiError(
+    422,
+    creating ? BODY_UNSHOWN_CREATING_MESSAGE : BODY_UNSHOWN_MESSAGE,
+    fieldError(BODY_UNSHOWN_FIELD_MESSAGE),
+    undefined,
+    unshown.join('\n\n'),
+  )
 }
 
 /**
@@ -380,6 +410,14 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
   const [navigatorOpen, setNavigatorOpen] = useState(() => readUrlEntry() === '')
   const isInitialMount = useRef(true)
   const hasSyncedFromUrl = useRef(false)
+  // The warnings can quote the entry, so a save that outlives its editor shows them to no one.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   // OCC version tokens — captured on load, sent on save. Keyed by
   // `${branch}:${contentId}`, NOT contentId alone: the token is a file mtime,
   // which is inherently per-branch (each branch clone has its own file). With
@@ -390,14 +428,6 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
   // The contentId half matches how useDraftManager keys drafts and loaded
   // values, so a form value and its token always belong to the same file even
   // when a path is deleted and recreated; it also survives a rename.
-  // The warnings can quote the entry, so a save that outlives its editor shows them to no one.
-  const mountedRef = useRef(true)
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
   const entryVersionsRef = useRef<Map<string, number>>(new Map())
   // Keyed as `entryVersionsRef`.
   const storedEntriesRef = useRef<Map<string, StoredEntry>>(new Map())
@@ -718,7 +748,9 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     let result: Awaited<ReturnType<typeof apiClient.content.write>>
     try {
       result = await apiClient.content.write(writeParams, {
-        ...(writePayloadOf(entry, value, stored) as unknown as WriteContentBody),
+        ...(writePayloadOf(entry, value, stored, {
+          creating: true,
+        }) as unknown as WriteContentBody),
         expectedVersion: null,
       })
       if (isGatewayFailure(result)) throw new UnansweredError()

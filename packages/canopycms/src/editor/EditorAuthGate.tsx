@@ -89,7 +89,7 @@ const SESSION_RENEWAL_MS = 1000
 const USER_SWITCHED_TOAST = {
   title: 'Signed in as a different user',
   message:
-    'This browser is now signed in to another account, so the editor switched to it. Unsaved changes to entries made under the previous account are kept on this device and come back when that account signs in again.',
+    'The editor switched to the account now signed in to this browser. Unsaved changes to entries are kept on this device for each account, and show when that account is signed in.',
   color: 'blue',
   autoClose: false,
   withCloseButton: true,
@@ -210,7 +210,7 @@ export function EditorAuthGate({
     void check(false)
   }, [check])
 
-  // The one way a mounted editor learns that its user changed: every trigger calls this. An
+  // The one way a signed-in editor learns that its user changed: every trigger calls this. An
   // unanswered check changes nothing, as the server refuses the editor's requests meanwhile.
   const recheckIdentity = useCallback(async () => {
     const seq = ++latestCheck.current
@@ -385,8 +385,8 @@ export function EditorAuthGate({
           >
             <Stack gap="md" data-testid="canopy-sign-in-overlay">
               <Text size="sm">
-                Your session has ended. Unsaved edits stay in place if you sign back in as the same
-                user.
+                Your session has ended. Unsaved changes to entries are kept on this device for when
+                you sign back in.
               </Text>
               {signIn}
             </Stack>

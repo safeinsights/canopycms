@@ -7,6 +7,7 @@ import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { MantineProvider } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { SWRConfig } from 'swr'
 import type { EntrySchema } from '../config'
@@ -14,7 +15,11 @@ import type { EditorEntry } from './Editor'
 import { Editor } from './Editor'
 import { ApiClientProvider } from './context'
 import { draftStorageKey } from './hooks/useDraftManager'
-import { BODY_NOT_LOADED_MESSAGE } from './hooks/useEntryManager'
+import {
+  BODY_NOT_LOADED_MESSAGE,
+  BODY_UNSHOWN_FIELD_MESSAGE,
+  BODY_UNSHOWN_MESSAGE,
+} from './hooks/useEntryManager'
 import { mockConsole } from '../test-utils/console-spy'
 import { plainBranchPath } from '../test-utils/branch-wire'
 import { unsafeAsLogicalPath, unsafeAsContentId } from '../paths/test-utils'
@@ -258,10 +263,8 @@ describe('Editor: a body field not named body', () => {
     expect(saves[0].data).not.toHaveProperty('prose')
   })
 
-  it.each([
-    ['the stored body', 'Loaded body'],
-    ['an edited body', 'Undone and edited'],
-  ])('keeps a frontmatter key put back beside %s', async (_, content) => {
+  it('keeps a frontmatter key put back beside the stored body', async () => {
+    const content = 'Loaded body'
     restoreDraft({ title: 'Drafted', content, body: 'Stray' })
     renderEditor()
     await screen.findByDisplayValue('Drafted')
@@ -315,6 +318,8 @@ describe('Editor: a body field not named body', () => {
 
   it.each([
     ['holds no body', { title: 'Drafted' }],
+    ['holds a list under body', { title: 'Drafted', body: ['x'] }],
+    ['holds null under body', { title: 'Drafted', body: null }],
     [
       'typed over the body of a renamed field',
       { title: 'Drafted', content: 'Typed', prose: 'Loaded body' },
@@ -333,6 +338,68 @@ describe('Editor: a body field not named body', () => {
     await waitFor(() =>
       expect(vi.mocked(notifications.show)).toHaveBeenCalledWith(
         expect.objectContaining({ title: 'Save rejected', message: BODY_NOT_LOADED_MESSAGE }),
+      ),
+    )
+    expect(saves).toEqual([])
+  })
+
+  it.each([
+    ['without the body field', { title: 'Drafted', prose: 'Typed there' }, 'Typed there'],
+    [
+      'typed into while it showed no body',
+      { title: 'Drafted', content: 'Typed', prose: 'My long edited body' },
+      'My long edited body',
+    ],
+    [
+      'typed into beside a body edited under body',
+      { title: 'Drafted', content: 'Typed', body: 'Edited there' },
+      'Edited there',
+    ],
+    [
+      'typed over the stored body, which needs no copy',
+      { title: 'Drafted', content: 'Typed', prose: 'Loaded body', aside: 'Two', n: 3, gone: ' ' },
+      'Two',
+    ],
+    [
+      'with text of several gone fields',
+      { title: 'Drafted', prose: 'One', aside: 'Two' },
+      'One\n\nTwo',
+    ],
+  ])('hands back text no field shows, from a draft %s', async (_, draft, text) => {
+    mockConsole()
+    restoreDraft(draft)
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+
+    const refusal = await waitFor(() => {
+      const shown = vi
+        .mocked(notifications.show)
+        .mock.calls.find(([toast]) => toast.title === '"hello" not saved')
+      expect(shown).toBeDefined()
+      return shown![0]
+    })
+    expect(refusal.autoClose).toBe(false)
+    const toast = render(<MantineProvider>{refusal.message}</MantineProvider>)
+    expect(toast.getByText(BODY_UNSHOWN_MESSAGE)).toBeTruthy()
+    expect(toast.getByTestId('note-not-saved-text').textContent).toBe(text)
+    expect(toast.getByRole('button', { name: 'Copy text' })).toBeTruthy()
+    expect((await screen.findAllByText(BODY_UNSHOWN_FIELD_MESSAGE)).length).toBeGreaterThan(0)
+    expect(saves).toEqual([])
+  })
+
+  it.each([
+    ['two texts that can each be the body', { prose: 'Loaded body', body: 'Two' }],
+    ['a blank body beside the text', { body: '', prose: 'Two' }],
+  ])('guesses at no body, from a draft with %s', async (_, draft) => {
+    mockConsole()
+    restoreDraft({ title: 'Drafted', ...draft })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() =>
+      expect(vi.mocked(notifications.show)).toHaveBeenCalledWith(
+        expect.objectContaining({ title: '"hello" not saved', autoClose: false }),
       ),
     )
     expect(saves).toEqual([])

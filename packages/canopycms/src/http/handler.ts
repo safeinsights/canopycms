@@ -250,9 +250,9 @@ export function createCanopyRequestHandler(options: CanopyHandlerOptions): Canop
       return unauthenticatedResponse(apiCtx.services.config, authResult.error)
     }
 
-    // whoami is exempt: see editor-user-check.ts.
+    // whoami is exempt: see editor-user-check.ts. By its route, as a branch may bear that name.
     if (
-      pathSegments[0] !== 'whoami' &&
+      match.pattern.join('/') !== 'whoami' &&
       isEditorUserMismatch(req.header(EDITOR_USER_HEADER), authResult.user.userId)
     ) {
       return jsonResponse<ApiResponse>(

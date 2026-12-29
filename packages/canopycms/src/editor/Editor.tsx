@@ -349,6 +349,13 @@ const EditorContent: React.FC<EditorProps> = ({
   // Read as a create finishes: the drawer, while open, says so itself.
   const branchManagerOpenRef = useRef(branchManagerOpen)
   branchManagerOpenRef.current = branchManagerOpen
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   // The Share dialog opened from the top bar or a create's toast, kept after closing so it can exit.
   const [barShare, setBarShare] = useState<{
     /** The branch as it was when opened; the listing's copy stands in once it has one. */
@@ -2412,7 +2419,10 @@ const EditorContent: React.FC<EditorProps> = ({
               message: answer.error ?? 'Couldn’t restore this entry. Try again.',
             }
           }
+          // Unmounted, as when the user changes, it must raise no toast naming this entry.
+          if (!mountedRef.current) return undefined
           const entries = await refreshEntries(branch).catch(() => undefined)
+          if (!mountedRef.current) return undefined
           void branchChanges.reload()
           if (answer?.ok && answer.data?.warning) {
             notifications.show({ message: answer.data.warning, color: 'yellow' })

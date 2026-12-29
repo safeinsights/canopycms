@@ -484,6 +484,35 @@ describe('useDraftManager - Save all', () => {
     },
   )
 
+  it("says a save refused as another user's needs a reload, not another try", async () => {
+    draftAll()
+    server.failures.set(idOf(b), async () => {
+      throw new SaveApiError(412, 'Refused', undefined, 'EDITOR_USER_MISMATCH')
+    })
+    const { result } = setup()
+    await waitFor(() => expect(result.current.modifiedCount).toBe(3))
+    const outcome = await run(result)
+    expect(outcome?.failed).toEqual([
+      expect.objectContaining({ kind: 'error', reason: SAVE_ALL_REASONS.otherUser }),
+    ])
+    expect(result.current.drafts[idOf(b)]).toEqual({ title: 'B2' })
+  })
+
+  it('sends a user to the entry for text its form does not show', async () => {
+    draftAll()
+    server.failures.set(idOf(b), async () => {
+      const fieldErrors = [{ fieldPath: 'body', message: 'Unshown' }]
+      throw new SaveApiError(422, 'Copy the text here', fieldErrors, undefined, 'Hidden')
+    })
+    const { result } = setup()
+    await waitFor(() => expect(result.current.modifiedCount).toBe(3))
+    const outcome = await run(result)
+    expect(consoleSpy).toHaveErrored('Copy the text here')
+    expect(outcome?.failed).toEqual([
+      expect.objectContaining({ kind: 'blocked', reason: SAVE_ALL_REASONS.unshownText }),
+    ])
+  })
+
   it('keeps the entries that saved when others fail, and names each failure and its reason', async () => {
     draftAll()
     server.failures.set(idOf(b), async () => {

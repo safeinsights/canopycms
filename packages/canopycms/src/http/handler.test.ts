@@ -890,6 +890,12 @@ describe('createCanopyRequestHandler', () => {
       expect(response.body).toMatchObject({ ok: true, data: { userId: 'bob' } })
     })
 
+    it('refuses a request on a branch named whoami', async () => {
+      const path = ['whoami', 'content', 'a']
+      const response = await handlerFor('bob')(from('alice', 'PUT'), path)
+      expect(response.status).toBe(412)
+    })
+
     it.each([
       ['the same user', 'bob', 'bob'],
       ['the same user, encoded', 'auth0|zoë b', editorUserHeaderValue('auth0|zoë b')],

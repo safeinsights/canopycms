@@ -119,7 +119,7 @@ Content is modelled as **collections** and **entry types**. Collections are decl
 
 **Field flags and structured values.** `isTitle` marks the field the editor, listings and tree builders display instead of a raw slug. Only one field per entry type may carry it, and it must be a scalar the system can resolve at runtime — so it is rejected on fields nested inside a `list: true` object field, where there is no single element to read. Beyond scalars, a field's value can be an object: the `image` field carries a content-addressed asset reference plus alt text, dimensions and an optional crop rectangle. Structured values are enforced at the server write boundary by the shared isomorphic entry validator (see [Asset & Media System](#asset--media-system)).
 
-**Body fields and formats.** An md/mdx entry's markdown below the frontmatter is one of its fields: the one marked `isBody: true`, whatever its name, else `body` (`findBodyFieldName`). The form, preview, diff, merge and reads all key it by that name. It is the one place the format categories differ structurally: **document formats** (md, mdx) separate frontmatter from a body, while **data-only formats** (json, yaml) store every field as structured data.
+**Body fields and formats.** An md/mdx entry's markdown below the frontmatter is one of its fields: the one marked `isBody: true`, under any unreserved name, else `body` (`findBodyFieldName`). The form, preview, diff, merge and reads all key it by that name. It is the one place the format categories differ structurally: **document formats** (md, mdx) separate frontmatter from a body, while **data-only formats** (json, yaml) store every field as structured data.
 
 ### Index Entries and the One-URL Invariant
 

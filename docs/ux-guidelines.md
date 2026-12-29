@@ -92,7 +92,7 @@ Never open a modal from a modal, though one may open over a drawer. A popover an
 (`packages/canopycms/src/editor/comments/popover-placement.ts`). Don't toast what is already visible, such as an inline "Saved". Toasts sit opposite the rail (`Notifications` in
 `packages/canopycms/src/editor/theme.tsx`); one with an action pauses while hovered or focused
 (`UndoToastMessage`). An error that needs action stays until dismissed. When the
-user changes, clear the last one's toasts and say so, naming no one.
+user changes, clear their toasts; announce a change made elsewhere, naming no one.
 
 ## Destructive actions
 

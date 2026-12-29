@@ -544,7 +544,9 @@ const restoreEntryHandler = async (
     return {
       ok: false,
       status: 409,
-      error: ordered ? RESTORE_ID_TAKEN_MESSAGE : `${RESTORE_ID_TAKEN_MESSAGE} But ${NOT_ORDERED}`,
+      error: ordered
+        ? RESTORE_ID_TAKEN_MESSAGE
+        : `This entry is already on the branch, but ${NOT_ORDERED} Refresh the page to see it.`,
     }
   }
   // As a create checks it (SCH-H3, api/content.ts), best-effort: count-then-write isn't atomic.
