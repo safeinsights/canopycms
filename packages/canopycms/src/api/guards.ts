@@ -10,6 +10,7 @@ import {
   BRANCH_METADATA_CORRUPT_MESSAGE,
   BranchMetadataCorruptError,
 } from '../branch-metadata-error'
+import { UnfinishedRebaseError } from '../utils/content-write-lock'
 import { canopyLogError } from '../utils/logger'
 import { isAdmin, isReviewer, isPrivileged, isLockedOutOfBranch } from '../authorization/helpers'
 import type { CanopyUser } from '../user'
@@ -200,6 +201,30 @@ const runBranchAccessWithSchemaGuard: GuardRunner = async (ctx, req, params, acc
 }
 
 /**
+ * Admit a write to `context`'s branch, after `undoInterruptedRebase`. That moves the tree, so a
+ * context it was needed for is read again.
+ */
+async function readyToWrite(
+  ctx: ApiContext,
+  context: BranchContext | BranchContextWithSchema,
+): Promise<GuardRunnerResult> {
+  try {
+    if (!(await ctx.services.undoInterruptedRebase?.(context))) {
+      return { ok: true, context: { branchContext: context } }
+    }
+  } catch (err: unknown) {
+    if (!(err instanceof UnfinishedRebaseError)) throw err
+    return {
+      ok: false,
+      response: { ok: false, status: 409, code: 'BRANCH_SYNCING', error: err.message },
+    }
+  }
+  const loadSchema = context.flatSchema !== undefined
+  const moved = await ctx.getBranchContext(context.branch.name, { loadSchema })
+  return { ok: true, context: { branchContext: moved ?? context } }
+}
+
+/**
  * A success records the user as an editor the next submit credits (route-builder.ts), so give
  * this guard only to endpoints that change the branch's working tree.
  */
@@ -247,7 +272,7 @@ const runWritableBranchGuard: GuardRunner = async (ctx, _req, params, accumulate
     }
   }
 
-  return { ok: true, context: { branchContext: context } }
+  return readyToWrite(ctx, context)
 }
 
 const runSubmittableBranchGuard: GuardRunner = async (ctx, _req, params, accumulated) => {
@@ -276,7 +301,7 @@ const runSubmittableBranchGuard: GuardRunner = async (ctx, _req, params, accumul
     }
   }
 
-  return { ok: true, context: { branchContext: context } }
+  return readyToWrite(ctx, context)
 }
 
 const runAdminGuard: GuardRunner = async (_ctx, req) => {

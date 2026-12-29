@@ -52,7 +52,7 @@ vi.mock('./github-sync', async (importOriginal) => {
 })
 
 import { WORKFLOW_ROUTES } from './branch-status'
-import { ContentWriteLockBusyError } from '../utils/content-write-lock'
+import { ContentWriteLockBusyError, UnfinishedRebaseError } from '../utils/content-write-lock'
 import { NothingToSubmitError, type CanopyServices } from '../services'
 import { createCheckBranchAccess } from '../authorization/branch'
 import {
@@ -502,6 +502,25 @@ describe('branch status api', () => {
     expect(res.error).toContain('feature/x')
     expect(res.error).toMatch(/nothing was submitted/i)
     expect(mockMetadataUpdate).not.toHaveBeenCalled()
+    consoleSpy.restore()
+  })
+
+  it('does not promise a retry in a moment while a rebase is unfinished', async () => {
+    const consoleSpy = mockConsole()
+    const ctx = makeCtx(true)
+    ctx.services.submitBranch = vi.fn().mockRejectedValue(new UnfinishedRebaseError())
+
+    const res = await submitBranchForMerge(
+      ctx,
+      { user: { type: 'authenticated', userId: 'u1', groups: [] } },
+      { branch: 'feature/x' as BranchName },
+      undefined,
+    )
+
+    expect(res.status).toBe(409)
+    expect(res.error).toBe(
+      'This branch is still being updated, so "feature/x" was not submitted. This can take a few minutes; then try again.',
+    )
     consoleSpy.restore()
   })
 

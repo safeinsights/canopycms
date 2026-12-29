@@ -42,7 +42,7 @@ import { getTaskQueueDir } from './task-queue/task-queue-config'
 import { baseBranchOf } from './utils/base-branch'
 import type { BaseUpdateRun } from './base-update'
 import { shortNameOf } from './branch-param'
-import { detectHeadBranch, isCanopyInternalPath } from './utils/git'
+import { detectHeadBranch, isCanopyInternalPath, isRebaseInProgress } from './utils/git'
 import { readsFromCheckout } from './build-mode'
 import { timeRequestPhase } from './utils/request-timing'
 import {
@@ -56,7 +56,11 @@ import {
 import { getBranchMetadataFileManager, recordBranchEditor } from './branch-metadata'
 import { readBranchMetadataFile } from './branch-metadata-file'
 import { getErrorMessage, redactCredentials } from './utils/error'
-import { withContentWriteLock } from './utils/content-write-lock'
+import {
+  personsRebase,
+  withContentWriteLock,
+  type ContentWriteLease,
+} from './utils/content-write-lock'
 import { assertNoOpenConflicts } from './merge-conflicts'
 import { ContentStore } from './content-store'
 import { entryLogicalPathOfFile } from './content-id-index'
@@ -253,6 +257,13 @@ export interface CanopyServices {
    * remote than the workspace's `remote.git`.
    */
   runBaseUpdateNow: (context: BranchContext) => Promise<BaseUpdateRun>
+  /**
+   * Undo a rebase that a killed process left in the branch, where no worker loop will: every write
+   * is refused until then. Does nothing in a mode whose worker does it, nor while another process
+   * holds the branch. Resolves whether it undid one. Rejects with `UnfinishedRebaseError` for a
+   * rebase a person runs in the clone. Absent only from services a test builds by hand.
+   */
+  undoInterruptedRebase?: (context: BranchContext) => Promise<boolean>
   /** Commit to the settings branch (for permissions/groups) and push it; never opens a PR */
   commitToSettingsBranch: (options: {
     branchRoot: string
@@ -449,6 +460,7 @@ async function _createCanopyServicesInternal(
     await withContentWriteLock(options.context.branchRoot, async (lease) => {
       await lease.assertHeld()
       await git.add(options.files)
+      await lease.assertHeld()
       await git.commit(options.message)
     })
   }
@@ -460,6 +472,7 @@ async function _createCanopyServicesInternal(
    */
   const commitSavedChanges = async (
     git: GitManager,
+    lease: ContentWriteLease,
     status: Awaited<ReturnType<GitManager['status']>>,
     commit: {
       message: string
@@ -469,6 +482,7 @@ async function _createCanopyServicesInternal(
     },
   ): Promise<boolean> => {
     if (!status.files.some((f) => !isCanopyInternalPath(f.path))) return false
+    await lease.assertHeld()
     await git.addAllExceptCanopyState()
     const committers = commit.uncommitted.map((userId) => commit.named.get(userId) ?? { userId })
     const trailers = buildEditorTrailers(
@@ -478,6 +492,7 @@ async function _createCanopyServicesInternal(
         coAuthoredBy: config.gitCoAuthoredByTrailers ?? false,
       },
     )
+    await lease.assertHeld()
     await git.commit(appendTrailers(commit.message, trailers))
     return true
   }
@@ -532,7 +547,7 @@ async function _createCanopyServicesInternal(
       await git.checkoutBranch(options.context.branch.name)
       const status = await git.status()
       const uncommitted = (await readRecordedEditors(options.context))?.uncommittedEditors ?? []
-      const done = await commitSavedChanges(git, status, {
+      const done = await commitSavedChanges(git, lease, status, {
         message: options.message,
         uncommitted,
         named,
@@ -659,8 +674,7 @@ async function _createCanopyServicesInternal(
       // canopycms's own state under .canopy-meta/ is never content, so it neither
       // makes a commit worth creating nor gets staged into one.
       const preCommitSha = await git.headSha()
-      await lease.assertHeld()
-      const committed = await commitSavedChanges(git, status, {
+      const committed = await commitSavedChanges(git, lease, status, {
         message: options.message ?? `Submit ${options.context.branch.name}`,
         credited: options.submitter,
         uncommitted,
@@ -818,30 +832,45 @@ async function _createCanopyServicesInternal(
     }
   }
 
-  const runBaseUpdateNow = async (context: BranchContext): Promise<BaseUpdateRun> => {
-    const mode = services.config.mode
-    const strategy = operatingStrategy(mode)
-    if (!strategy.baseUpdateRunsInRequest()) {
-      throw new Error(
-        `CanopyCMS: in ${mode} mode the worker answers requests for the latest changes, never a request.`,
-      )
-    }
+  /** A worker for one run in this request, or null for a clone of another remote than its own. */
+  const localWorkerFor = async (context: BranchContext) => {
     // baseRoot is the workspace's content-branches directory, where the worker looks.
     const workspacePath = path.dirname(context.baseRoot)
     const origin = await createGitManagerFor(context.branchRoot).getRemoteUrl()
     const originPath = origin && (await localPathOf(origin, context.branchRoot))
     if (!originPath || !(await samePath(originPath, path.join(workspacePath, 'remote.git')))) {
-      return 'other-remote'
+      return null
     }
     // Loaded only when a run is asked for: a server that never runs one never loads the worker.
     const { createLocalWorker } = await import('./worker/cms-worker')
-    const worker = createLocalWorker({
+    return createLocalWorker({
       workspacePath,
       baseBranch: context.branch.baseBranch ?? baseBranchOf(services.config),
       contentRoot: services.config.contentRoot || 'content',
-      settingsBranch: strategy.getSettingsBranchName(services.config),
+      settingsBranch: operatingStrategy(services.config.mode).getSettingsBranchName(
+        services.config,
+      ),
     })
-    return worker.syncBranchNow(context.branch.name)
+  }
+
+  const runBaseUpdateNow = async (context: BranchContext): Promise<BaseUpdateRun> => {
+    const mode = services.config.mode
+    if (!operatingStrategy(mode).baseUpdateRunsInRequest()) {
+      throw new Error(
+        `CanopyCMS: in ${mode} mode the worker answers requests for the latest changes, never a request.`,
+      )
+    }
+    const worker = await localWorkerFor(context)
+    return worker ? worker.syncBranchNow(context.branch.name) : 'other-remote'
+  }
+
+  const undoInterruptedRebase = async (context: BranchContext): Promise<boolean> => {
+    if (!operatingStrategy(services.config.mode).baseUpdateRunsInRequest()) return false
+    if (!(await isRebaseInProgress(context.branchRoot))) return false
+    // This never rebases a clone of another remote, so such a rebase is a person's too.
+    const worker = await localWorkerFor(context)
+    if (worker === null) throw personsRebase(context.branchRoot)
+    return worker.recoverBranchNow(context.branch.name)
   }
 
   const operatingMode = config.mode
@@ -866,6 +895,7 @@ async function _createCanopyServicesInternal(
     commitSavedWork,
     submitBranch,
     runBaseUpdateNow,
+    undoInterruptedRebase,
     commitToSettingsBranch,
     getSettingsBranchRoot,
     recordBranchEditor,

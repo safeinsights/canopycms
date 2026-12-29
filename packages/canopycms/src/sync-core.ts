@@ -207,6 +207,7 @@ async function replaceWorkspaceContent(
     if (editorChanges.length > 0) {
       await lease.assertHeld()
       await stageAllExceptCanopyState(wsGit)
+      await lease.assertHeld()
       await wsGit.commit(saveEditorStateMessage)
       savedEditorState = true
     }

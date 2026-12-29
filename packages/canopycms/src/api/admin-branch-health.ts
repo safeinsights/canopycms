@@ -882,6 +882,10 @@ const repairContentDuplicatesHandler = async (
   const resolved: RepairedContentDuplicate[] = []
 
   try {
+    const branch = (await BranchMetadataFileManager.loadOnly(dirPath).catch(() => null))?.branch
+    if (branch) {
+      await ctx.services.undoInterruptedRebase?.({ branch, branchRoot: dirPath, baseRoot })
+    }
     return await withContentWriteLock(
       dirPath,
       async (lease): Promise<RepairContentDuplicatesResponse> => {

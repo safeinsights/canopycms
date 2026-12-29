@@ -11,7 +11,7 @@ import {
   SYNC_BRANCH_ACTION,
 } from '../base-update'
 import { enqueueTask, listTasks } from '../task-queue/cms-task-queue'
-import { ContentWriteLockBusyError } from '../utils/content-write-lock'
+import { ContentWriteLockBusyError, personsRebase } from '../utils/content-write-lock'
 import { createCheckBranchAccess } from '../authorization/branch'
 import type { BranchName } from '../paths/types'
 import type { BranchContext, BranchStatus } from '../types'
@@ -79,6 +79,7 @@ describe('POST /:branch/update-from-base', () => {
       commitSavedWork?: CanopyServices['commitSavedWork']
       runBaseUpdateNow?: CanopyServices['runBaseUpdateNow']
       checkBranchAccess?: CanopyServices['checkBranchAccess']
+      undoInterruptedRebase?: CanopyServices['undoInterruptedRebase']
     } = {},
   ) => {
     const commitSavedWork = vi.fn(options.commitSavedWork ?? (async () => true))
@@ -88,6 +89,7 @@ describe('POST /:branch/update-from-base', () => {
       config: { mode: options.mode ?? 'prod', defaultBaseBranch: 'main' },
       commitSavedWork,
       runBaseUpdateNow,
+      undoInterruptedRebase: options.undoInterruptedRebase,
       ...(options.checkBranchAccess && { checkBranchAccess: options.checkBranchAccess }),
     })
     const res = await updateFromBase.handler(ctx, options.req ?? owner, {
@@ -258,17 +260,28 @@ describe('POST /:branch/update-from-base', () => {
       expect(await devTasks()).toHaveLength(0)
     })
 
-    it('goes straight to the run that recovers it when a rebase was left unfinished', async () => {
-      await fs.mkdir(path.join(branchRoot, '.git', 'rebase-merge'), { recursive: true })
-      const { res, commitSavedWork, runBaseUpdateNow } = await request(await branchWith(), {
+    it('undoes an unfinished rebase before it commits the saved work', async () => {
+      const calls: string[] = []
+      const { res } = await request(await branchWith(), {
         mode: 'dev',
-        commitSavedWork: async () => {
-          throw new ContentWriteLockBusyError()
-        },
+        undoInterruptedRebase: async () => calls.push('undo') > 0,
+        commitSavedWork: async () => calls.push('commit') > 0,
       })
       expect(res.status).toBe(202)
+      expect(calls).toEqual(['undo', 'commit'])
+    })
+
+    it("changes nothing during a developer's own rebase, and says how to end it", async () => {
+      const { res, commitSavedWork, runBaseUpdateNow } = await request(await branchWith(), {
+        mode: 'dev',
+        undoInterruptedRebase: async () => {
+          throw personsRebase(branchRoot)
+        },
+      })
+      expect(res).toMatchObject({ ok: false, status: 409 })
+      expect(res.error).toContain(`A git rebase is in progress in ${branchRoot}`)
       expect(commitSavedWork).not.toHaveBeenCalled()
-      expect(runBaseUpdateNow).toHaveBeenCalledOnce()
+      expect(runBaseUpdateNow).not.toHaveBeenCalled()
     })
 
     it('runs nothing for a request it joins: the run that made it answers', async () => {

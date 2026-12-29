@@ -55,7 +55,13 @@ import {
 } from './task-runner'
 import type { BranchPolicyDescription } from './branch-policy'
 import type { GitHubSnapshot } from './github-commits'
-import { pollMergeState, runRebaseCycle, syncBranchNow, type RebaseSummary } from './rebase'
+import {
+  pollMergeState,
+  recoverBranchNow,
+  runRebaseCycle,
+  syncBranchNow,
+  type RebaseSummary,
+} from './rebase'
 import {
   cleanupTrashedBranchDirs,
   pushSettingsBranches,
@@ -1737,6 +1743,11 @@ export class CmsWorker {
    */
   async syncBranchNow(branchName: string): Promise<'answered' | 'busy'> {
     return syncBranchNow(this.ctx(), branchName)
+  }
+
+  /** Undo a rebase of ours left unfinished in one branch now (rebase.ts `recoverBranchNow`). */
+  async recoverBranchNow(branchName: string): Promise<boolean> {
+    return recoverBranchNow(this.ctx(), sanitizeBranchName(branchName), true)
   }
 
   /** Bring the base into every branch now, answering their requests from this run's start. */

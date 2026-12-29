@@ -737,16 +737,7 @@ const runRebase = (worker: CmsWorker): Promise<void> =>
 
 Tests also _assign_ through the same cast, over an instance member, which constrains any later refactor of the class — see [Extracting from a Class Whose Tests Reach Through the Instance](#extracting-from-a-class-whose-tests-reach-through-the-instance).
 
-**Assert working-tree state by porcelain status column.** `git status --porcelain` (what simple-git's `status()` parses) reports **two independent columns per file** — index and working tree — and conflating them produces a false data-loss report. `cms-worker-rebase-wedge.test.ts` classifies files around a `rebase --abort` keyed on the working-tree column only:
-
-| Status | Columns               | What it means here                                                         |
-| ------ | --------------------- | -------------------------------------------------------------------------- |
-| `UU`   | both conflicted       | A file the rebase stopped on; a known gap, not silently handled            |
-| `M `   | index `M`, tree `' '` | The rebase's own cleanly-replayed change; committed history, survives      |
-| ` M`   | index `' '`, tree `M` | An unstaged modification, e.g. an editor save; this is what abort discards |
-| `??`   | untracked             | A file created during the wedge; the abort leaves it alone                 |
-
-Filter on `file.working_dir` (simple-git's name for the working-tree column), **never on `file.index` or on the pair together** — keying on the wrong column reports committed, safe history as data loss. Read both columns' meanings before writing a filter that asserts "what changed and how" rather than just "is the tree clean".
+**Assert working-tree state by porcelain status column.** `git status --porcelain` (what simple-git's `status()` parses) reports **two independent columns per file**, the index and the working tree. Mid-rebase, `M ` (index only) is the rebase's own replayed change and ` M` (tree only) is a modification since, such as an editor save, so filter on `file.working_dir`, simple-git's name for the second, never on `file.index` or the pair together.
 
 ### Testing Crash Safety with a Real SIGKILL
 
@@ -1081,20 +1072,9 @@ pnpm exec canopycms worker run-once  # refresh cache, process tasks, exit
 
 `src/worker/integration.test.ts` covers the full task lifecycle: the submit handler enqueues, the worker dequeues, the task completes.
 
-Rebase logic is tested against real git in `src/worker/cms-worker-rebase.test.ts` — local "remote" repos in temp directories exercising branch skipping (submitted/approved/dirty), a clean rebase, and conflict detection with ContentId extraction. See [Testing with Real Git Operations](#testing-with-real-git-operations) for the pattern, including how the wedge test classifies which files a `rebase --abort` discards.
+Rebase logic is tested against real git in `src/worker/cms-worker-rebase.test.ts` — local "remote" repos in temp directories exercising branch skipping (submitted/approved/dirty), a clean rebase, and conflict detection with ContentId extraction. See [Testing with Real Git Operations](#testing-with-real-git-operations) for the pattern.
 
-`src/worker/cms-worker-rebase-wedge.test.ts` covers the two ways a branch clone gets stuck mid-rebase (a modify/delete conflict, and a rebase interrupted by worker termination) plus recovery. To assert on the `workerLogWarn` output the recovery path emits, it spies on `console.warn` directly rather than using `mockConsole()` — the worker log helpers route through `console` — and restores the spy in a `finally` so a failed assertion cannot leave `console.warn` mocked for later tests:
-
-```typescript
-const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
-  warnings.push(args.map(String).join(' '))
-})
-try {
-  await runRebase(makeWorker(tmpDir))
-} finally {
-  spy.mockRestore()
-}
-```
+`src/worker/rebase-recovery.test.ts` covers undoing a rebase that a killed worker left. One case kills a real `git rebase` with SIGKILL while it holds `index.lock`, made deterministic by a smudge filter that stalls, which git runs under that lock; the others build the leftovers by hand.
 
 ### Building the Transform Lambda (No Docker)
 

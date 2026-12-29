@@ -41,6 +41,7 @@ import {
 import { invalidateBranchContentCaches } from '../content-index-generation'
 import {
   ContentWriteLockBusyError,
+  UnfinishedRebaseError,
   withContentWriteLock,
   type ContentWriteLease,
 } from '../utils/content-write-lock'
@@ -77,6 +78,12 @@ class SyncError extends Error {
  */
 function lockBusyAsSyncError(err: unknown, branchName: string): unknown {
   if (!(err instanceof ContentWriteLockBusyError)) return err
+  if (err instanceof UnfinishedRebaseError) {
+    return new SyncError(
+      `Branch workspace "${branchName}" has an unfinished git rebase; nothing was changed. ` +
+        `If you started it, finish or undo it there with git. If an interrupted sync left it, "Get latest changes" for that branch in the editor undoes it.`,
+    )
+  }
   return new SyncError(
     err.outcome === 'not-run'
       ? `Branch workspace "${branchName}" is busy (the worker is syncing it, or an editor save is in flight); nothing was changed. Try again in a moment.`
@@ -635,6 +642,7 @@ async function mergeIntoWorkspace(
   if (status.files.some((f) => !isCanopyInternalPath(f.path))) {
     await lease.assertHeld()
     await stageAllExceptCanopyState(wsGit)
+    await lease.assertHeld()
     await wsGit.commit('sync: save editor state before merge')
     p.log.info('Committed editor changes before merge')
   }
@@ -668,16 +676,21 @@ async function mergeIntoWorkspace(
       await safeReplaceDir(wsContentDir, tmpDir)
     } catch (err) {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
-      // Switch back to workspace branch before re-throwing
-      await wsGit.checkout(currentBranch)
-      await wsGit.raw(['branch', '-D', incomingBranch]).catch(() => {})
+      // Switch back to workspace branch before re-throwing, unless the workspace may be another
+      // writer's by now; a later run names the branch left checked out and how to leave it.
+      if (await lease.isHeld().catch(() => false)) {
+        await wsGit.checkout(currentBranch)
+        await wsGit.raw(['branch', '-D', incomingBranch]).catch(() => {})
+      }
       throw err
     }
 
+    await lease.assertHeld()
     await stageAllExceptCanopyState(wsGit)
     const incomingFiles = (await wsGit.status()).files.filter((f) => !isCanopyInternalPath(f.path))
 
     if (incomingFiles.length === 0) {
+      await lease.assertHeld()
       await wsGit.checkout(currentBranch)
       await wsGit.raw(['branch', '-D', incomingBranch])
       p.log.info('No working-tree changes to merge — pulling editor changes only')
@@ -685,8 +698,10 @@ async function mergeIntoWorkspace(
       return { pushed: 0, pulled: pullResult.fileCount }
     }
 
+    await lease.assertHeld()
     await wsGit.commit('sync: incoming working-tree changes')
 
+    await lease.assertHeld()
     await wsGit.checkout(currentBranch)
 
     p.log.step('Merging working-tree changes with editor changes...')

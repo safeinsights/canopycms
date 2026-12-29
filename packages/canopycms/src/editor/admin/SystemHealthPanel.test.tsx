@@ -1731,6 +1731,18 @@ describe('SystemHealthPanel', () => {
       expect(screen.queryByTestId('rebase-failure-feature-c')).toBeNull() // archived: never looked at
     })
 
+    it('shows an archived branch whose unfinished rebase cannot be undone', async () => {
+      mockClient.admin.branchHealth.mockResolvedValue(
+        mockSuccess({
+          entries: [{ ...archivedWithStaleRebaseFailure, rebaseInProgress: true }],
+          generatedAt: '2026-01-01T00:00:00.000Z',
+        }),
+      )
+      renderPanel()
+      await userEvent.click(screen.getByText('Branches'))
+      expect(await screen.findByTestId('rebase-failure-feature-c')).toBeTruthy()
+    })
+
     it('marks a branch in review whose pull request is held, and not one back in editing', async () => {
       const held = (dirName: string, status: 'submitted' | 'editing'): BranchHealthEntry => ({
         dirName,

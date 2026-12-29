@@ -40,7 +40,7 @@ import { serializeEntry, type SerializableEntry } from '../utils/content-seriali
 import { getErrorMessage, isNodeError } from '../utils/error'
 import { filePathExists } from '../utils/fs'
 import { LEASES_DIR } from '../utils/content-write-lock'
-import { CANOPY_META_DIR } from '../utils/git'
+import { CANOPY_META_DIR, isRebaseInProgress } from '../utils/git'
 import { isPlainRecord } from '../validation/field-traversal'
 import { importSiteEntrySchemaRegistry, importSiteServerConfig } from './site-config'
 
@@ -226,7 +226,7 @@ export interface BackfillItemKeysCLIOptions {
 
 /**
  * Exit codes. `--check`: 0 when no file needs keys, 1 when some would change. A run: 0 when done,
- * 1 when it would not write: uncommitted content changes, or no git to ask. Both: 2 when the
+ * 1 when it would not write: uncommitted content changes, no git to ask, or a rebase in progress. Both: 2 when the
  * site's config or schema could not be loaded, a collection listed, or an entry read or written.
  * @internal Exported for tests.
  */
@@ -274,6 +274,15 @@ export async function backfillItemKeysCLI(options: BackfillItemKeysCLIOptions): 
       console.error(refusal)
       return BACKFILL_EXIT_CODES.changesOrRefused
     }
+  }
+
+  // Every write would be refused, naming a sync that a developer's checkout never has.
+  if (!check && (await isRebaseInProgress(projectDir))) {
+    console.error(
+      'A git rebase is in progress in this checkout. Finish or abort it (git rebase --continue ' +
+        'or --abort), then run this again.',
+    )
+    return BACKFILL_EXIT_CODES.changesOrRefused
   }
 
   const metaDir = path.join(projectDir, CANOPY_META_DIR)

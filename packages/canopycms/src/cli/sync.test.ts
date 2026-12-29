@@ -1037,6 +1037,32 @@ describe('canopycms sync', () => {
       },
     )
 
+    it('both leaves the workspace as it is once another writer takes the lock over', async () => {
+      const branchPath = await setupDivergedEdits()
+      const leases = path.join(branchPath, '.canopy-meta', 'content-write.leases')
+      await fs.writeFile(
+        path.join(branchPath, '.git', 'hooks', 'post-checkout'),
+        `#!/bin/sh\nrmdir '${leases}'/* 2>/dev/null\nexit 0\n`,
+        { mode: 0o755 },
+      )
+
+      await expect(
+        sync({ projectDir, direction: 'both', branch: 'test-branch', force: true }),
+      ).rejects.toThrow(/may be partly updated/)
+
+      const { branch, index } = await workspaceState(branchPath)
+      expect(branch).toMatch(/^sync-incoming-/)
+      expect(index).not.toContain('Developer')
+    })
+
+    it('says an unfinished rebase is why nothing was changed', async () => {
+      const branchPath = await setupDivergedEdits()
+      await fs.mkdir(path.join(branchPath, '.git', 'rebase-merge'))
+      await expect(
+        sync({ projectDir, direction: 'both', branch: 'test-branch', force: true }),
+      ).rejects.toThrow(/has an unfinished git rebase/)
+    })
+
     it('abort leaves the merge in place while the lock is held, then aborts once it is free', async () => {
       const workspace = await setupTestWorkspace()
       projectDir = workspace.projectDir

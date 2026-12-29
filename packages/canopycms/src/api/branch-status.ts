@@ -16,7 +16,11 @@ import { canPerformWorkflowAction, getBranchProtection, isAdmin } from '../autho
 import { syncSubmitPr } from './github-sync'
 import { getErrorMessage, redactCredentials, sanitizeErrorMessage } from '../utils/error'
 import { isNonFastForwardRejection } from '../utils/git'
-import { ContentWriteLockBusyError } from '../utils/content-write-lock'
+import {
+  ContentWriteLockBusyError,
+  stillBeingUpdated,
+  UnfinishedRebaseError,
+} from '../utils/content-write-lock'
 import { submissionEditorFromUser, type SubmissionEditor } from '../submission-attribution'
 import { NothingToSubmitError } from '../services'
 import { OpenMergeConflictsError } from '../merge-conflicts'
@@ -188,9 +192,11 @@ const submitBranchForMergeHandler = async (
         ok: false,
         status: 409,
         error:
-          err.outcome === 'not-run'
-            ? `Could not submit "${shortName}" right now: it is being synced with its base branch, or a save is in flight. Nothing was submitted; try again in a moment.`
-            : `"${shortName}" was being synced while it was submitted, so the submit may not have completed. Try submitting again.`,
+          err instanceof UnfinishedRebaseError
+            ? stillBeingUpdated(`"${shortName}" was not submitted`, err)
+            : err.outcome === 'not-run'
+              ? `Could not submit "${shortName}" right now: it is being synced with its base branch, or a save is in flight. Nothing was submitted; try again in a moment.`
+              : `"${shortName}" was being synced while it was submitted, so the submit may not have completed. Try submitting again.`,
       }
     }
     const message = getErrorMessage(err)

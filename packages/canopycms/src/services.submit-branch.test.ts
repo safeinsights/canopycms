@@ -690,6 +690,30 @@ describe('services submitBranch', () => {
       await commit()
       expect(await localSha()).not.toBe(shaBefore)
     })
+
+    it.each([
+      ['submitBranch', () => services.submitBranch({ context })],
+      ['commitSavedWork', () => services.commitSavedWork({ context, message: 'save' })],
+      ['commitFiles', () => services.commitFiles({ context, files: 'a.txt', message: 'a' })],
+    ])('%s commits nothing when the lock is taken over after it stages', async (_, commit) => {
+      await fs.writeFile(path.join(localPath, 'a.txt'), 'editor save', 'utf8')
+      const shaBefore = await localSha()
+      const leases = path.join(localPath, '.canopy-meta', 'content-write.leases')
+      for (const stage of ['add', 'addAllExceptCanopyState'] as const) {
+        const real = GitManager.prototype[stage] as (...args: unknown[]) => Promise<void>
+        vi.spyOn(GitManager.prototype, stage).mockImplementation(async function (
+          this: GitManager,
+          ...args: unknown[]
+        ) {
+          await real.apply(this, args)
+          for (const name of await fs.readdir(leases)) await fs.rmdir(path.join(leases, name))
+        })
+      }
+
+      await expect(commit()).rejects.toMatchObject({ outcome: 'unknown' })
+
+      expect(await localSha()).toBe(shaBefore)
+    })
   })
 
   describe('stampOnPublish', () => {

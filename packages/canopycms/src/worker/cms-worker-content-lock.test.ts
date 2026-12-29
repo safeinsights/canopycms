@@ -32,6 +32,7 @@ import { unsafeAsLogicalPath, unsafeAsSlug } from '../paths/test-utils'
 import { initTestRepo, mockConsole } from '../test-utils'
 import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
 import { CmsWorker } from './cms-worker'
+import { recoverBranchNow, type RebaseContext } from './rebase'
 
 /**
  * Captures the `onCompromised` callback the worker installs on its
@@ -321,6 +322,59 @@ describe('rebase vs. content write exclusion', () => {
     // why the next cycle would never revisit it.
     await setup.branchGit.fetch('origin', 'main')
     expect((await setup.branchGit.status()).behind).toBe(0)
+  })
+
+  it('publishes nothing for a rebase another worker undid while it had lost its locks', async () => {
+    const setup = await createConflictSetup(tmpDir, 'my-feature', 'clean')
+    await setup.branchGit.push(['origin', 'my-feature'])
+    const tip = (await setup.branchGit.revparse(['HEAD'])).trim()
+    const consoleSpy = mockConsole()
+    const worker = makeWorker(tmpDir)
+    worker.onRebaseCompleted = async () => {
+      // A stall past both locks' stale times, in which another worker takes them.
+      const long = new Date(Date.now() - 60 * 60_000)
+      for (const lock of ['my-feature/.canopy-meta/content-write.lock', '.my-feature.init.lock']) {
+        await fs.utimes(path.join(tmpDir, 'content-branches', lock), long, long)
+      }
+      const other = makeWorker(tmpDir) as unknown as { ctx(): RebaseContext }
+      expect(await recoverBranchNow(other.ctx(), 'my-feature', false)).toBe(true)
+    }
+
+    const summary = await runRebase(worker)
+
+    expect(summary).toMatchObject({ rebased: [], skippedLocked: ['my-feature'], failed: [] })
+    expect((await setup.branchGit.revparse(['HEAD'])).trim()).toBe(tip)
+    const remote = simpleGit(path.join(tmpDir, 'remote.git'))
+    expect((await remote.revparse(['my-feature'])).trim()).toBe(tip)
+    const meta = await BranchMetadataFileManager.loadOnly(setup.branchPath)
+    expect(meta?.branch.historyRewrittenTo).toBeUndefined()
+    consoleSpy.restore()
+  })
+
+  it('keeps a rewrite it recorded, though the save then failed', async () => {
+    const setup = await createConflictSetup(tmpDir, 'my-feature', 'clean')
+    await setup.branchGit.push(['origin', 'my-feature'])
+    const consoleSpy = mockConsole()
+    const update = BranchMetadataFileManager.prototype.update
+    let failed = false
+    const spy = vi
+      .spyOn(BranchMetadataFileManager.prototype, 'update')
+      .mockImplementation(async function (this: BranchMetadataFileManager, ...args) {
+        const saved = await update.apply(this, args)
+        if (!failed && saved?.branch.historyRewrittenTo !== undefined) {
+          failed = true
+          throw new Error('the registry could not be told')
+        }
+        return saved
+      })
+    try {
+      expect((await runRebase(makeWorker(tmpDir))).failed).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+    }
+    const meta = await BranchMetadataFileManager.loadOnly(setup.branchPath)
+    expect(meta?.branch.historyRewrittenTo).toBe((await setup.branchGit.revparse(['HEAD'])).trim())
+    consoleSpy.restore()
   })
 
   it('skips a branch whose content-write lock is held, and reports the skip', async () => {
