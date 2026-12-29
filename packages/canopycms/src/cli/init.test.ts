@@ -463,6 +463,47 @@ describe('canopycms init', () => {
     })
   }
 
+  /** Every note `p.note` has shown, since each manual step is only ever printed. */
+  const notes = () =>
+    vi
+      .mocked(p.note)
+      .mock.calls.map(([text]) => String(text))
+      .join('\n')
+
+  it('tells a dual-build site with its own next.config to pass `build`, or neither half switches', async () => {
+    await fs.writeFile(path.join(tmpDir, 'next.config.mjs'), 'export default {}\n', 'utf-8')
+    vi.mocked(p.note).mockClear()
+    await init(defaultOpts(tmpDir, { staticBuild: true }))
+    expect(notes()).toContain('withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })')
+
+    vi.mocked(p.note).mockClear()
+    await init(defaultOpts(tmpDir, { staticBuild: false }))
+    expect(notes()).toContain('withCanopy(yourConfig)')
+  })
+
+  it('init-deploy suggests the `build` option to a config that never reads CANOPY_BUILD', async () => {
+    await init(defaultOpts(tmpDir))
+    vi.mocked(p.note).mockClear()
+    await initDeployAws({ cloud: 'aws', projectDir: tmpDir, force: false, nonInteractive: true })
+    expect(notes()).toContain('withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })')
+    expect(notes()).not.toContain("'export'")
+  })
+
+  it('says where ClerkProvider goes for each Clerk shape, and nothing for dev auth', async () => {
+    const nextSteps = async (choice: Parameters<typeof defaultOpts>[1]) => {
+      vi.mocked(p.note).mockClear()
+      await init(defaultOpts(tmpDir, { ...choice, force: true }))
+      return notes()
+    }
+    expect(await nextSteps({ authProvider: 'clerk', staticBuild: false })).toContain(
+      'root layout in <ClerkProvider afterSignOutUrl="/edit">',
+    )
+    expect(await nextSteps({ authProvider: 'clerk', staticBuild: true })).toContain(
+      'app/edit/layout.server.tsx',
+    )
+    expect(await nextSteps({ authProvider: 'dev' })).not.toContain('Clerk')
+  })
+
   it('creates files in custom app-dir', async () => {
     await init(defaultOpts(tmpDir, { appDir: 'src/app' }))
 

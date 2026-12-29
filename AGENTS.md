@@ -51,6 +51,7 @@ is the map of maps.
 | ----------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `api/`            | API handlers, incl. `guards.ts`'s declarative guard system                                            | [api/AGENTS.md](packages/canopycms/src/api/AGENTS.md)                       |
 | `assets/`         | Asset store v2, finalize pipeline, on-demand transform engine                                         | [assets/AGENTS.md](packages/canopycms/src/assets/AGENTS.md)                 |
+| `auth/`           | Auth plugin contract, auth cache, `editorAuthMode`                                                    | —                                                                           |
 | `authorization/`  | Branch + path access control, groups, protected-base-branch policy                                    | [authorization/AGENTS.md](packages/canopycms/src/authorization/AGENTS.md)   |
 | `ai/`             | AI-ready content generation, transforms, route handler                                                | [ai/AGENTS.md](packages/canopycms/src/ai/AGENTS.md)                         |
 | `build/`          | Static build output, pruning what prior runs produced, collecting a build's asset URLs                | [build/AGENTS.md](packages/canopycms/src/build/AGENTS.md)                   |

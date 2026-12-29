@@ -55,8 +55,7 @@ npx canopycms init
 
 The CLI asks for:
 
-- **Auth provider** — `dev` (local development, no real auth) or `clerk`. `canopy.ts` and the edit page handle both at runtime via `CANOPY_AUTH_MODE`.
-- **Operating mode** — `dev` or `prod`, written into `canopycms.config.ts` as the required `mode` field. CanopyCMS has no default and refuses to start without it.
+- **Auth provider** — `dev` (local development, no real auth) or `clerk`. Clerk's `canopy.ts` and edit page [also run dev auth](#adopter-touchpoints-summary).
 - **Dual-build** — whether you build a static public site and a separate server CMS build from one repo (default: no). When enabled, CMS-only files use `.server.tsx`/`.server.ts` extensions so a static export build does not pick them up.
 - **App directory** — where your Next.js app directory lives (default `app`; use `src/app` for src-layout projects).
 - **Include AI content endpoint?** — route files serving your content as AI-readable markdown (default: yes). See [AI-Ready Content](#ai-ready-content).
@@ -84,12 +83,10 @@ It also creates `.gitignore`, or appends to yours, to exclude `.canopy-dev/` —
 ### 2. Install dependencies
 
 ```bash
-npm install canopycms canopycms-next canopycms-auth-dev canopycms-auth-clerk
+npm install canopycms canopycms-next canopycms-auth-dev
 ```
 
-The generated `canopy.ts` imports both auth packages and selects one at runtime from `CANOPY_AUTH_MODE` (default `dev`), so both must be installed.
-
-**Clerk peer dependencies:** `canopycms-auth-clerk` declares `@clerk/nextjs` and `@clerk/backend` as peers, so you control the Clerk SDK versions — `npm install @clerk/nextjs @clerk/backend` if you use Clerk. With dev auth you can skip that; the peer-dependency warnings are harmless when `CANOPY_AUTH_MODE=dev`.
+With Clerk, add `canopycms-auth-clerk @clerk/nextjs @clerk/backend`. The Clerk SDKs are peer dependencies, so you control their versions.
 
 ### 3. Next.js configuration (auto-generated)
 
@@ -177,7 +174,7 @@ Edit `{appDir}/schemas.ts` with your content types. See [Schema Registry and Ref
 
 ### 5. Protect editor routes
 
-The CMS protects itself, with or without middleware. The API authenticates every request, and the editor handles signed-out users: when the API answers 401 it shows your auth provider's sign-in screen instead of loading, and when a session ends mid-edit it overlays sign-in on the open editor, so unsaved edits survive signing back in as the same user. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own as `editor.SignInComponent` (it receives `EditorSignInProps`).
+The CMS protects itself, with or without middleware. The API authenticates every request, and signed-out users get your auth provider's sign-in screen instead of the editor. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own as `editor.SignInComponent` (it receives `EditorSignInProps`).
 
 `init` generates the same passthrough `middleware.ts` for every auth mode, matching `/edit` and `/api/canopycms`. It carries `clerkMiddleware` (the snippet below) as a comment, to swap in if you want the edge check.
 
@@ -185,11 +182,9 @@ The Clerk middleware is **optional**; all it adds is turning signed-out requests
 
 To customize Clerk's sign-in, override it at module scope: `SignInComponent: (p) => <ClerkSignIn {...p} signInProps={{ appearance }} />` (`ClerkSignIn` is exported from `canopycms-auth-clerk/client`).
 
-After sign-out Clerk goes to `/` by default. Set `afterSignOutUrl="/edit"` on your `<ClerkProvider>` to return to the editor's sign-in instead: that is what the editor's account button (Clerk's `<UserButton>`) follows. If you replace `editor.AccountComponent`, the editor's own `onLogoutClick` already returns to the editor; `useClerkAuthConfig({ afterSignOutUrl })` changes where.
+Clerk's account button (`<UserButton>`) goes to `/` after sign-out unless your `<ClerkProvider>` sets `afterSignOutUrl="/edit"`, as the dual-build layout from `init` does. With no `editor.AccountComponent`, the editor's own Sign out button calls `onLogoutClick`, which returns to the editor; `useClerkAuthConfig({ afterSignOutUrl })` changes where.
 
-When the signed-in user changes or signs out, by the account button, in another tab or because the session ended, the editor leaves the page at once, before any request; then the server decides whether to show sign-in or reopen it. Unsaved field edits stay in the browser. `useClerkAuthConfig()` and `useDevAuthConfig()` supply this. Another provider does so with `editor.SessionObserver`, a component that renders nothing and calls `onUserChange(userId)`, or `onUserChange(null)` when nobody is signed in, once it knows and on every change. Without one, the editor learns of a sign-out from the first request the API refuses, and until then the last person's work stays on screen.
-
-To keep site code out of the editor, such as a header in the shared root layout, analytics or a consent banner, test the path with `isEditorPath(usePathname())` from `canopycms`. It matches `/edit` and everything below it. The editor's chunks count as the site's unless you pass `{ assetPrefix: '/edit-assets' }`, which only code that sees asset requests needs.
+When the signed-in user changes or signs out (the account button, another tab, an ended session), the editor is removed from the page at once, before any request. It reopens only for someone the server accepts. Unsaved field edits stay in the browser. `useClerkAuthConfig()` and `useDevAuthConfig()` supply this. Another provider does so with `editor.SessionObserver`, a component that renders nothing and calls its `onUserChange` prop on every change: with the user id, `null` when nobody is signed in, or `undefined` while it is loading or signing someone out. Without one, a sign-out shows only when the API next refuses a request, and sign-in then overlays the open editor.
 
 `middleware.ts` is written into the **parent of your app directory**, not always the project root, because Next.js only loads middleware from there: with `--app-dir src/app` it is `src/middleware.ts`. Move it alongside the app directory if you move that later. If you change auth providers, see the note under [Adopter Touchpoints](#adopter-touchpoints-summary).
 
@@ -299,18 +294,21 @@ A nested collection is the same file one directory down (`content/docs/api/.coll
 
 ### Connecting the Schema Registry
 
-Pass the registry to `createNextCanopyContext` in `app/lib/canopy.ts`. `npx canopycms init` generates this file:
+Pass the registry to `createNextCanopyContext` in `app/lib/canopy.ts`. `npx canopycms init --auth clerk` generates this file:
 
 ```typescript
+import { editorAuthMode } from 'canopycms'
 import { createNextCanopyContext, type GenerateContentStaticParamsOptions } from 'canopycms-next'
+import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
+import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import { entrySchemaRegistry } from '../schemas'
 import config from '../../canopycms.config'
 
 const canopyContextPromise = createNextCanopyContext({
   config: config.server,
   authPlugin:
-    process.env.CANOPY_AUTH_MODE === 'clerk'
-      ? createClerkAuthPlugin({ useOrganizationsAsGroups: true })
+    editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
+      ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
       : createDevAuthPlugin(),
   entrySchemaRegistry, // enables .collection.json support
 })
@@ -574,7 +572,7 @@ MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which 
 - HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
 
-Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`.
+Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data` under its field name.
 
 ```typescript
 { name: 'body', type: 'mdx', isBody: true, executable: true } // editors of this field are code authors
@@ -1259,7 +1257,7 @@ import { assetUrl, assetSrcSet } from 'canopycms'
 />
 ```
 
-**`image` fields** hold `{ src, alt, width, height, crop? }`: alt text is enforced, and a crop is a directive, not a derived file. Passing the value to `assetUrl`/`assetSrcSet` applies its crop (`opts.crop` overrides). `width`/`height` are the uncropped original's; scale them by `crop.w`/`crop.h`. `assetSrcSet` returns `undefined`, which React omits, for a src with no widths to offer: your own `/images/…` file, an SVG or an off-site URL. `parseTransformSrc(image.src)` reads a stored src's width, format and crop, or returns `undefined` for those. An `aspect` (`'16:9'`) locks crops to that shape; without one, Crop is free-form. `altOptional: true` for decorative images.
+**`image` fields** hold `{ src, alt, width, height, crop? }`: alt text is enforced, and a crop is a directive, not a derived file. Passing the value to `assetUrl`/`assetSrcSet` applies its crop (`opts.crop` overrides). `width`/`height` are the uncropped original's; scale them by `crop.w`/`crop.h`. `assetSrcSet` returns `undefined`, which React omits, for a src with no widths to offer: your own `/images/…` file, an SVG or an off-site URL. `parseTransformSrc(image.src)` reads a stored src's `directives` (width, format, crop), hash and slug, or returns `undefined` for those. An `aspect` (`'16:9'`) locks crops to that shape; without one, Crop is free-form. `altOptional: true` for decorative images.
 
 **Permissions** — any authenticated editor can upload and list assets. Removing one from the library requires being an admin **or** the uploader and only hides it, so content keeps resolving.
 
@@ -1353,7 +1351,7 @@ editor: {
 
 **Preview URLs.** The pane loads each entry's `urlPath` with `?branch=`. `previewBase` overrides it by a root entry's path (the whole route), else collection path or name (plus the slug); `false` means no page, and the pane says so. `previewPrefix` precedes every route. Both get `basePath` and `trailingSlash`. An absolute `previewBase` skips the prefix, `basePath` and `trailingSlash`; an absolute prefix skips `basePath`.
 
-**Your root layout.** The editor route renders inside your root layout but takes the whole window: it draws over your layout's header and footer, hides them, takes them out of the Tab order and stops the page scrolling. Their scripts still run, so keep analytics, consent banners and global fetches out of the editor route with a route group for the public site, or a pathname check. Only what your root layout's React tree has rendered at mount is hidden: chrome from another React root, a non-React widget or chrome streamed in later stays visible.
+**Your root layout.** The editor route renders inside your root layout but takes the whole window: it draws over your layout's header and footer, hides them, takes them out of the Tab order and stops the page scrolling. Their scripts still run, so keep analytics, consent banners and global fetches out of the editor route with a route group for the public site, or `isEditorPath(usePathname())` from `canopycms` (`/edit` and below). Code that sees asset requests passes `{ assetPrefix: '/edit-assets' }` to count the editor's chunks too. Only what your root layout's React tree has rendered at mount is hidden: chrome from another React root, a non-React widget or chrome streamed in later stays visible.
 
 ### Custom Field Renderers
 
@@ -1955,13 +1953,14 @@ CanopyCMS is designed for minimal integration effort. Run `npx canopycms init` t
 
 **Optional touchpoints:**
 
+- **Editor layout** — `{appDir}/edit/layout.server.tsx`: the Clerk provider, for Clerk with dual-build
 - **Middleware** — `middleware.ts`: a passthrough for every auth mode; see [Protect editor routes](#5-protect-editor-routes)
 - **Server components** — `await getCanopy()` to read draft content with automatic auth. For pages rendering in both build and request phases, prefer the phase-selecting `readByUrlPath`/`read` from `lib/canopy.ts` (see [Phase-Selecting readByUrlPath / read](#phase-selecting-readbyurlpath--read)); `getCanopyForBuild()` remains an advanced escape hatch
 - **Static export** — the bound `contentStaticParams` helper drives `generateStaticParams`; see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)
 - **Live preview** — views wrapped with `withCanopyPreview` from `canopycms-next/preview`; see [Live Preview](#live-preview)
 - **AI content route** — `{appDir}/ai/[...path]/route.ts` serves content as AI-readable markdown, generated by default during `init` (see [AI-Ready Content](#ai-ready-content))
 
-`CANOPY_AUTH_MODE` (`dev` or `clerk`) switches auth providers for `canopy.ts` and the edit page at runtime, with no regeneration. Both ask `editorAuthMode(mode, override)` from `canopycms`, which answers `clerk` in prod whatever the variable says. The generated `middleware.ts` is the same passthrough in both modes, so it needs no change either; a `clerkMiddleware` you swap in is the one piece to revisit when switching away from Clerk.
+In a Clerk scaffold, `CANOPY_AUTH_MODE` (`dev` or `clerk`) picks the provider in `canopy.ts` and `NEXT_PUBLIC_CANOPY_AUTH_MODE` (inlined at build) in the edit page, with no regeneration. Both ask `editorAuthMode(mode, override)` from `canopycms`, which answers `clerk` in prod whatever the variable says. The generated `middleware.ts` is the same passthrough in both modes, so it needs no change either; a `clerkMiddleware` you swap in is the one piece to revisit when switching away from Clerk.
 
 Everything else — branch management, content storage, permissions, comments, bootstrap admin groups, meta file loading — CanopyCMS handles automatically.
 
@@ -1995,6 +1994,7 @@ For CanopyCMS:
 
 ```env
 CANOPY_AUTH_MODE=dev                           # Auth provider: "dev" (default) or "clerk"
+NEXT_PUBLIC_CANOPY_AUTH_MODE=dev               # The edit page's copy; keep equal
 CANOPY_BOOTSTRAP_ADMIN_IDS=user_123,user_456   # Comma-separated user IDs that get auto-admin access
 CANOPY_AUTH_CACHE_PATH=/mnt/efs/.cache            # Override auth cache location (prod mode only)
 CANOPY_BUILD_ID=fd91b36c                       # Identifies the build artifact (see below)

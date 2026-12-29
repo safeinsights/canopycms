@@ -213,7 +213,9 @@ export async function init(options: InitOptions): Promise<void> {
         'Wrap your existing config by hand:',
         '',
         "  import { withCanopy } from 'canopycms-next/config'",
-        '  export default withCanopy(yourConfig)',
+        staticBuild
+          ? '  export default withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })'
+          : '  export default withCanopy(yourConfig)',
       ].join('\n'),
       'Manual step',
     )
@@ -271,6 +273,14 @@ export async function init(options: InitOptions): Promise<void> {
       '',
       '2. Customize ' + appDir + '/schemas.ts with your content schema',
       '',
+      ...(authProvider === 'clerk'
+        ? [
+            staticBuild
+              ? `   Clerk: set CLERK_PUBLISHABLE_KEY; ${appDir}/edit/layout.server.tsx reads it`
+              : '   Clerk: wrap your root layout in <ClerkProvider afterSignOutUrl="/edit">',
+            '',
+          ]
+        : []),
       '3. Run: npm run dev',
       '4. Visit: http://localhost:3000/edit',
       ...(staticBuild
@@ -434,7 +444,7 @@ export async function initDeployAws(options: InitDeployOptions): Promise<void> {
         [
           `Add dual build support to ${path.basename(configPath)}:`,
           '',
-          "  output: process.env.CANOPY_BUILD === 'cms' ? 'standalone' : 'export',",
+          '  export default withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })',
         ].join('\n'),
         'Manual step',
       )

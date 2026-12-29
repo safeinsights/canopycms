@@ -47,13 +47,7 @@ Run the bootstrapping script in your Next.js app:
 npx canopycms init
 ```
 
-This creates:
-
-- `canopycms.config.ts` — CanopyCMS configuration
-- `app/lib/canopy.ts` — Server-side context (auth plugin selection)
-- `app/schemas.ts` — Entry schema definitions (customize for your content)
-- `app/api/canopycms/[...canopycms]/route.ts` — Catch-all API handler
-- `app/edit/page.tsx` — Editor page
+The [README](../README.md#what-it-creates) lists what this creates. Choose Clerk and dual-build for the deployment below.
 
 **Customize `app/schemas.ts`** to match your content structure. Each collection's `.collection.json` file references an entry schema by name.
 

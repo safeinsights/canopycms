@@ -73,7 +73,7 @@ Content, git and branch files have their own sections below; the rest:
 - `index.ts` — package main entry, client-safe exports only
 - `client.ts` — `use client` editor exports for `canopycms/client`, including `EditorSignInProps`
 - `preview.ts` — `use client` host-page exports for `canopycms/preview`
-- `server.ts` — server entry exports, e.g. `collectAssetRefs`, `readAssetRefsFile`, `materializeAssets`
+- `server.ts` — server entry exports, e.g. `collectAssetRefs`, `findMarkdownSafetyIssues`, `materializeAssets`
 - `config.ts` — re-export shim over the `config/` module
 - `types.ts` — core types: `BranchContext`, `BranchMetadata`, `SyncStatus`, `PullRequestState`, `WorkerStatusReport`, `BaseRefreshReport`
 - `services.ts` — `CanopyServices` factory; resolves and bakes both branch-identity fields (`resolvePendingBaseBranch()` per request in prod), see [ARCHITECTURE.md](ARCHITECTURE.md#branch-identity-defaultbasebranch-vs-defaultactivebranch)
@@ -100,11 +100,11 @@ Content, git and branch files have their own sections below; the rest:
 ### Static-Export Helpers
 
 **Location**: `packages/canopycms/src/static/` —
-[AGENTS.md](packages/canopycms/src/static/AGENTS.md), which holds all four build guards and the
+[AGENTS.md](packages/canopycms/src/static/AGENTS.md), which holds all five build guards and the
 one-URL invariant.
 
-- `index.ts` — `collectStaticPaths`, `collectRoutableEntries`, and the four build-time guards over a raw listing
-- `seo.ts` — `extractSeoFields`, `isNoindexEntry`, `resolveSeoUrl`, `withTrailingSlash` (re-exported from `utils/url-prefix.ts`), `DEFAULT_SEO_FIELD_NAMES`
+- `index.ts` — `collectStaticPaths`, `collectRoutableEntries`, and the five build-time guards over a raw listing
+- `seo.ts` — `extractSeoFields` (`fallbackOgImage`, crops), `isNoindexEntry`, `resolveSeoUrl`, `withTrailingSlash`, `DEFAULT_SEO_FIELD_NAMES`
 
 Which guards run, in what order, and what each one catches are in
 [ARCHITECTURE.md](ARCHITECTURE.md#build-time-content-validity-guard); the Next adapter over them is
@@ -212,7 +212,8 @@ The three access layers, reserved groups, and bootstrap admins are described in
 **Location**: `packages/canopycms-auth-dev/src/`
 
 - `dev-plugin.ts` — `DevAuthPlugin` with mock users and groups; never sets `verifiesCredentials`
-- `dev-defaults.ts` — client-safe dev user and group defaults, no server-only imports
+- `dev-defaults.ts` — client-safe dev user and group defaults
+- `DevSessionObserver.tsx` — session observer
 - `cookie-utils.ts` — dev user cookie helpers; `DEV_SIGNED_OUT` marks sign-out, set by `setDevSignedOutCookie`
 - `resolve-user.ts` — `resolveDevUserId`, the single dev-auth request resolver; null means signed out
 - `jwt-verifier.ts` — `createDevTokenVerifier`, reads a user id via `resolveDevUserId`
@@ -230,7 +231,7 @@ The three access layers, reserved groups, and bootstrap admins are described in
 - `jwt-verifier.ts` — `createClerkJwtVerifier`, deprecated for `verifyTokenOnly()`
 - `clerk-user.ts` — `toUserSearchResult`, shared with the cache writer
 - `cache-writer.ts` — `refreshClerkCache` populates the auth cache from Clerk
-- `ClerkSignIn.tsx` — `ClerkSignIn`, the editor's sign-in screen
+- `ClerkSignIn.tsx` / `ClerkSessionObserver.tsx` — the editor's sign-in screen and session observer
 - `skip-set-active-action.ts` — `useSkipClerkSetActiveAction`, skips `@clerk/nextjs`'s before-`setActive` Server Action while mounted
 - `client.ts` — the `canopycms-auth-clerk/client` entry: `useClerkAuthConfig` wires Clerk's `UserButton`, `ClerkSignIn` and sign-out into the editor
 - `index.ts` — public exports
@@ -343,7 +344,7 @@ What each construct creates, the `deploymentName` prop, and the operational deta
 
 **Location**: `packages/canopycms-next/src/`
 
-- `with-canopy.ts` — `withCanopy()` Next config wrapper: package detection, transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build `build`/`editorAssetPrefix` and page extensions, sharp tracing
+- `with-canopy.ts` — `withCanopy()` Next config wrapper: transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build `build`/`editorAssetPrefix` and page extensions, sharp tracing
 - `sharp-tracing.ts` — locates sharp's libvips directories the way a bundler would, for Next's file tracing
 - `adapter.ts` — `createCanopyCatchAllHandler()` and `wrapNextRequest()` for the catch-all API route
 - `context-wrapper.ts` — `createNextCanopyContext()`: request-scoped `getCanopy`, `getCanopyForBuild`, phase-selecting reads, bound static helpers, `createPreviewPage`, `guardBuildContext`
@@ -394,7 +395,7 @@ reachable from client bundles and builds; everything else here is server-only (`
 - `transform-directives.ts` — transform-URL parser/formatter, `TransformWidthPolicy` (`allowlist` | `any`), `MAX_INPUT_PIXELS`, `roundCropRect`, `canonicalizeTransformPath`
 - `sharp-loader.ts` — `loadSharp()`, the package's only runtime load of `sharp`, memoized
 - `transform.ts` — `applyTransform`: resize, crop, reformat, EXIF-strip
-- `asset-url.ts` — `assetUrl` / `assetSrcSet` / `parseTransformSrc`, isomorphic; `baseUrl` applies at render time only; `AssetRef.crop` honored
+- `asset-url.ts` — `assetUrl` / `assetSrcSet` (may be `undefined`) / `parseTransformSrc`, isomorphic; `baseUrl` applies at render time only; `AssetRef.crop` honored
 - `materialize.ts` — `storeTransform`, `storeEditorThumbnails`, `materializeAssets` (`outputPrefix`, `assertValidOutputPrefix`, `MaterializeReport.schemaVersion`): writing transform outputs
 - `index.ts` — internal server-side barrel, not a package entrypoint
 
@@ -504,7 +505,7 @@ Top-level components and helpers:
 
 - `CanopyEditor.tsx` — provider wrapper adopters mount
 - `CanopyEditorPage.tsx` — page-level shell resolving branch and entry from the URL
-- `EditorAuthGate.tsx` — between `ApiClientProvider` and `Editor`; signed-out decided by API 401s, sign-in full-screen before mount, overlay after
+- `EditorAuthGate.tsx` — opens `Editor` on `whoami`; 401s show sign-in; `SessionObserver` user changes unmount it
 - `Editor.tsx` — the composition root
 - `shell/EditorShell.tsx` — the full-window grid of regions over the host page
 - `shell/PaneLayout.tsx` — the resizable preview/form split
