@@ -306,7 +306,7 @@ import config from '../../canopycms.config'
 
 export const {
   getCanopy, // request-scoped: the signed-in user, access-checked
-  getCanopyForBuild, // advanced: bypasses all ACLs, throws at request time in production
+  getCanopyForBuild, // advanced: bypasses all ACLs; reads throw at request time on a prod server
   readByUrlPath, // these reads use the working tree at build, the ACL-enforced branch at request
   read,
   listEntries,
@@ -1553,7 +1553,7 @@ const entries = await canopy.listEntries<PostMeta>({
 // entries[0].data.title is typed as string
 ```
 
-Without `extract`, `listEntries({ entryType: 'post' })` from `lib/canopy.ts` types `data` from the schema, with references as ids unless resolved. To leave out entries marked `noindex`, filter with `isNoindexEntry` from `canopycms/server`.
+Without `extract`, `listEntries({ entryType: 'post' })` from `lib/canopy.ts` types `data` from the schema, with references as ids unless resolved. To drop `noindex` entries, filter on `!isNoindexEntry(entry.data, seo)` (`canopycms/server`; `seo` as in your config).
 
 ### Resolving References in a Listing
 
@@ -1586,7 +1586,7 @@ const entries = await canopy.listEntries({ resolveReferences: true })
 - `extract` (`(raw, meta) => T`) — transform raw data; controls what `data` contains
 - `filter` (`(entry: ListEntriesItem<T>) => boolean`) — return false to exclude an entry
 - `rootPath` (`string`, default the content root) — scope to a subtree, e.g. `"content/docs"`
-- `entryType` (`string | string[]`) — only entries of these types; other files are not read
+- `entryType` (`string | string[]`) — only entries of these types; others are skipped unread
 - `sort` (`(a: ListEntriesItem<T>, b: ListEntriesItem<T>) => number`) — custom sort comparator
 - `resolveReferences` (`boolean`, default `false`) — resolve `reference` fields to the referenced entry's data
 
@@ -1729,7 +1729,7 @@ A view that needs more than its entry pairs with a server `load` in that page fi
 
 ```tsx
 post: previewView({
-  view: PostPreview, // withCanopyPreview<PostContent, { related: Related[] }>(PostView)
+  view: PostPreview, // withCanopyPreview<PostContent, { related: string[] }>(PostView)
   load: async ({ entry, branch }) => ({ related: await loadRelated(onBranch(branch), entry.slug) }),
 }),
 ```

@@ -119,8 +119,8 @@ export interface NextCanopy<TEntryTypes extends object = object> extends CanopyR
   /** Request-scoped context: the signed-in user, with branch and path access enforced. */
   getCanopy: () => Promise<CanopyContext>
   /**
-   * Build context, an advanced escape hatch: it bypasses all access checks, and throws at request
-   * time on a production server. Prefer the reads here, which select it during a build.
+   * Build context, an advanced escape hatch: it bypasses all access checks, and its reads throw at
+   * request time on a production server. Prefer the reads here, which select it during a build.
    */
   getCanopyForBuild: () => Promise<CanopyBuildContext>
   /** See `NextCanopyContextResult['onBranch']`. */
@@ -135,7 +135,8 @@ export interface NextCanopy<TEntryTypes extends object = object> extends CanopyR
 
 /**
  * A site's whole server-side CanopyCMS surface, ready to destructure and export from
- * `lib/canopy.ts`. The context is created once, when that module loads; each function awaits it.
+ * `lib/canopy.ts`. The context is created once, when that module loads; every async function
+ * awaits it.
  *
  * ```ts
  * export const { getCanopy, readByUrlPath, listEntries, routeHandlers } = createNextCanopy({

@@ -111,7 +111,7 @@ export const { read } = createNextCanopy({ config: config.server, authPlugin, en
 const { data } = await read({ entryPath: 'content/posts', slug: params.slug })
 ```
 
-`createNextCanopy()` (`next-canopy.ts`) is the form [adopters export](README.md#connecting-the-schema-registry): each function awaits the context itself, so a helper added there needs no wrapper in any site. A new read on `CanopyBuildContext` also goes into `BranchReads`/`bindReadsToBranch` and behind `guardBuildContext`.
+`createNextCanopy()` (`next-canopy.ts`) is the form [adopters export](README.md#connecting-the-schema-registry): async functions await the context themselves, so a helper added there needs no wrapper in any site. A new read on `CanopyBuildContext` also goes into `BranchReads`/`bindReadsToBranch` and behind `guardBuildContext`.
 
 ### Static Deployment Detection
 
@@ -145,13 +145,13 @@ Under the hood the bound method calls the framework-agnostic `collectStaticParam
 
 There are three ways to read a single entry:
 
-| Source                                   | Phase                | ACLs / branch                              | Use for                     |
-| ---------------------------------------- | -------------------- | ------------------------------------------ | --------------------------- |
-| `createNextCanopy().read/readByUrlPath`  | Either, auto-selects | Build context at build, runtime at request | Recommended page surface    |
-| `getCanopy().read/readByUrlPath`         | Request or build     | Branch-aware ACLs; none at build           | Server-component rendering  |
-| `getCanopyForBuild().read/readByUrlPath` | Build, dev, static   | Synthetic admin, no ACLs                   | Escape hatch: build scripts |
+| Source                                   | Phase                  | ACLs / branch                              | Use for                     |
+| ---------------------------------------- | ---------------------- | ------------------------------------------ | --------------------------- |
+| `createNextCanopy().read/readByUrlPath`  | Either, auto-selects   | Build context at build, runtime at request | Recommended page surface    |
+| `getCanopy().read/readByUrlPath`         | Request, build, static | Branch-aware ACLs at request               | Server-component rendering  |
+| `getCanopyForBuild().read/readByUrlPath` | Build, dev, static     | Synthetic admin, no ACLs                   | Escape hatch: build scripts |
 
-Outside a build (`isBuildMode()`), `getCanopy()` needs a request, because the adapter calls `headers()`. Page code uses the phase-selecting reads and `contentStaticParams` rather than picking a context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context, which has the same not-build signature as the request-time footgun.
+Outside a build, a `server` deployment's `getCanopy()` needs a request: it calls `headers()`. Page code uses the phase-selecting reads and `contentStaticParams` rather than picking a context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context, which has the same not-build signature as the request-time footgun.
 
 ### Branch Identity
 

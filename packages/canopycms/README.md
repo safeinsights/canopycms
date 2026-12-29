@@ -218,7 +218,7 @@ export const {
 })
 ```
 
-- `readByUrlPath()`, `read()`, `listEntries()` -- content reads for pages: the working tree during a build, the current user's access-checked branch at request time
+- `readByUrlPath()`, `read()`, `listEntries()` -- content reads for pages: the working tree during a build, the active branch, access-checked, at request time
 - `contentStaticParams()` -- the params for `generateStaticParams`
 - `getCanopy()` -- request-scoped context with auth from the current user
 - `getCanopyForBuild()` -- context with full admin privileges, for build scripts
