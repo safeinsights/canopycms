@@ -443,6 +443,21 @@ describe('read / readByUrlPath with a branch option', () => {
     expect(await failure()).not.toContain(workspaceRoot)
   })
 
+  it('readSibling logs which read failed, without a credential in the cause', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { ctx, services } = await contextFor()
+    vi.spyOn(services.branchSchemaCache, 'getSchema').mockRejectedValue(
+      new Error('clone of https://x-access-token:SECRET@example.com/repo.git failed'),
+    )
+    await expect(ctx.readSibling('/posts/hello', 'profile.json')).rejects.toThrow(
+      'The entry could not be read',
+    )
+    const line = logged.mock.calls.flat().join(' ')
+    expect(line).toContain('readSibling("/posts/hello") failed')
+    expect(line).toContain('example.com/repo.git')
+    expect(line).not.toContain('SECRET')
+  })
+
   it('readByUrlPath returns an entry only when it is of the entryType asked for', async () => {
     const { ctx } = await contextFor()
     const byType = (entryType: string | string[]) =>

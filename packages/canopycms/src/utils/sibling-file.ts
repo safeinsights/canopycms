@@ -123,7 +123,7 @@ export async function readEntrySibling(options: {
   const file = path.join(dir, filename)
 
   try {
-    // Again when the file changed underneath, as a branch sync replacing it does.
+    // Again when another file has taken its place since it was opened.
     for (let attempt = 0; attempt < 3; attempt++) {
       if (!(await isUnlinkedWithin(root, dir))) return null
       if (!(await isSoleOwner(dir, filename, entryId))) return null

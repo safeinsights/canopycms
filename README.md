@@ -1001,7 +1001,7 @@ const text = await readSibling('/data/schools', 'profile.json') // <entryId>.pro
 const profile = text === null ? null : JSON.parse(text)
 ```
 
-It reads no other name and no symlink, and throws past 5 MB or for a name whose last word before the extension reads as an entry id, as most 12-letter words do (`demographics.json`). Reading `meta.physicalPath` yourself skips access checks.
+It reads no other name and no symlink, and throws past 5 MB or for a name whose last word before the extension reads as an entry id, as many 12-letter words do (`demographics.json`). Reading `meta.physicalPath` yourself skips access checks.
 
 ### Index Entries and URL Resolution
 

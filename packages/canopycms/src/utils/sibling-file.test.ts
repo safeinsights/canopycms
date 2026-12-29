@@ -261,6 +261,19 @@ describe('readEntrySibling', () => {
     expect(await read('profile.json')).toBe('replaced')
   })
 
+  it('gives up after three attempts at a file that keeps changing', async () => {
+    const file = path.join(dir, `${ID}.profile.json`)
+    const open = fs.open
+    const opened = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      await fs.copyFile(file, `${file}.new`)
+      await fs.rename(`${file}.new`, file)
+      return handle
+    })
+    await expect(read('profile.json')).rejects.toThrow(/changed while it was being read/)
+    expect(opened).toHaveBeenCalledTimes(3)
+  })
+
   it('refuses a file swapped for a symlink after it is seen to be a regular one', async () => {
     const outside = path.join(tmp, 'outside.json')
     await fs.writeFile(outside, 'TOPSECRET')
