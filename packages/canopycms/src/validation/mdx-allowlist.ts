@@ -134,6 +134,9 @@ export const REFUSED_TAGS: ReadonlySet<string> = new Set([
   'script',
 ])
 
+/** `script` for `svg:script`, which a browser runs as one inside an `<svg>`. */
+export const localTagName = (tag: string) => tag.slice(tag.lastIndexOf(':') + 1)
+
 const EVENTS =
   'abort afterprint animationcancel animationend animationiteration animationstart auxclick ' +
   'beforecopy beforecut beforeinput beforematch beforepaste beforeprint beforetoggle beforeunload ' +

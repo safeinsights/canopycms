@@ -14,13 +14,13 @@ import {
   REFUSED_TAGS,
   SAFE_HTML_TAGS,
   isComponentName,
+  localTagName,
 } from '../validation/mdx-allowlist'
 import type { ResolvedMdxAllowlist } from '../validation/mdx-allowlist'
 import {
   collectDefinitions,
   estreeOf,
   isRecord,
-  isPlainAttribute,
   isUrlAttribute,
   namedValueProblem,
   nodeIssues,
@@ -167,8 +167,8 @@ const VOID_TAGS = new Set([
   'wbr',
 ])
 
-/** `script` for `svg:script`, which a browser runs as one inside an `<svg>`. */
-const localName = (tag: string) => tag.slice(tag.lastIndexOf(':') + 1)
+/** Names a site component is likely to use as a URL: `zoomHref`, `data-url`. */
+const URL_LIKE_NAME = /(?:href|src|url|uri|link|to)$/i
 
 /** What is refused on an element that markdown or a plugin made. */
 function elementProblem(
@@ -177,7 +177,7 @@ function elementProblem(
 ): string | undefined {
   const tag = node.tagName ?? ''
   if (
-    REFUSED_TAGS.has(localName(tag).toLowerCase()) ||
+    REFUSED_TAGS.has(localTagName(tag).toLowerCase()) ||
     !/^[a-z][\w.-]*(?::[a-z][\w.-]*)?$/i.test(tag) ||
     tag in Object.prototype
   ) {
@@ -186,6 +186,8 @@ function elementProblem(
   const mapped = hasComponent(tag)
   for (const [name, value] of Object.entries(node.properties ?? {})) {
     const lower = name.toLowerCase()
+    // `property-information` fails on a name every object has.
+    if (lower in Object.prototype) return `${name} on <${tag}> is not allowed`
     // A plugin's own function came from the site's code; anything else could be the author's text.
     if (FORBIDDEN_ATTRIBUTES.has(lower) || (/^on/.test(lower) && typeof value !== 'function')) {
       return `${name} on <${tag}> is not allowed`
@@ -198,9 +200,10 @@ function elementProblem(
     if (typeof text === 'object' && text !== null && lower !== 'style') {
       return `${name} on <${tag}> must be a plain value`
     }
-    // A site component may use any prop as a URL; on a tag's own name, all but the usual text ones.
+    // A site component may use any prop as a URL. One mapped to a tag also gets the text plugins set
+    // on that tag, such as a code block's own, so only likely names count there.
     const mayBeUrl =
-      isUrlAttribute(name) || (mapped && !(SAFE_HTML_TAGS.has(tag) && isPlainAttribute(name)))
+      isUrlAttribute(name) || (mapped && (!SAFE_HTML_TAGS.has(tag) || URL_LIKE_NAME.test(name)))
     const scheme = mayBeUrl && typeof text === 'string' ? scriptScheme(text) : undefined
     if (scheme !== undefined) {
       return `The URL scheme "${scheme}:" is not allowed in ${name} on <${tag}>`
@@ -212,8 +215,8 @@ function elementProblem(
 }
 
 /**
- * Rebuilds the HTML tree, whose top a plugin may have replaced, so that all it holds is elements, text and component elements whose
- * attributes are held values, and lists the issues.
+ * Rebuilds the HTML tree, whose top a plugin may have replaced, from elements, text and component
+ * elements whose attributes are held values, and lists the issues.
  */
 export function prepareHtml(
   root: TreeNode,
@@ -325,7 +328,7 @@ export function prepareHtml(
           })
           if (broken.length > 0) return refuse(broken)
         }
-        return elementOf(node, localName(tag), tag, node.properties ?? {})
+        return elementOf(node, localTagName(tag), tag, node.properties ?? {})
       }
       case 'mdxFlowExpression':
       case 'mdxTextExpression': {

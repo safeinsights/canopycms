@@ -12,6 +12,7 @@ import {
   isEventHandlerAttribute,
   isHandlerProp,
   isRefusedComponentProp,
+  localTagName,
 } from './mdx-allowlist'
 import type { ResolvedMdxAllowlist } from './mdx-allowlist'
 
@@ -109,11 +110,6 @@ const SAFE_HTML_ATTRIBUTES = new Set([
   'value',
   'width',
 ])
-
-/** True for an attribute, in HTML's or React's spelling, a tag may carry and nobody reads as a URL. */
-export function isPlainAttribute(name: string): boolean {
-  return SAFE_HTML_ATTRIBUTES.has(name.toLowerCase()) || /^(?:aria|data)/i.test(name)
-}
 
 /** The mdast and hast shape this module reads. */
 export interface MdNode {
@@ -282,10 +278,12 @@ function literalParts(value: LiteralValue): {
 /** Props by which a component commonly picks the tag it renders. */
 const TAG_PROPS = new Set(['as', 'component'])
 
-/** A tag such a prop may not name, in any case. Spelt so, these are more likely components. */
-const isRefusedTagValue = (value: string) =>
-  !['Link', 'Object', 'Style'].includes(value) &&
-  (REFUSED_TAGS.has(value.toLowerCase()) || /^(?:iframe|style)$/i.test(value))
+/** A tag such a prop may not name, in any case. Spelt as here, these are more likely components. */
+function isRefusedTagValue(value: string): boolean {
+  if (['Link', 'Object', 'Style'].includes(value)) return false
+  const tag = localTagName(value).toLowerCase()
+  return REFUSED_TAGS.has(tag) || tag === 'iframe' || tag === 'style'
+}
 
 /** What an attribute, a prop, or a key inside one may not be set to because of its name. */
 export function namedValueProblem(name: string, value: unknown): string | undefined {

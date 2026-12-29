@@ -1,6 +1,7 @@
 /**
  * `canopycms/mdx`: renders MDX without running it, for server and client components alike, so no
- * `'use client'` here. Its own entry because the MDX parser is large.
+ * `'use client'` here. That is why it is not part of `canopycms/preview`, whose functions a server
+ * component cannot call; and the MDX parser is large.
  */
 
 export { renderMdx, renderMdxAsync, requireMdx } from './render-mdx'

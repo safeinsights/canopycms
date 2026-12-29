@@ -737,6 +737,7 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     ['a script to render as', { as: 'script' }],
     ['a base to render as', { component: 'BASE' }],
     ['a frame to render as', { as: 'IFrame' }],
+    ['a prefixed script to render as', { as: 'svg:script' }],
     ['a script protocol', { protocol: 'javascript' }],
     ['a reserved id', { id: '__NEXT_DATA__' }],
     ['a handler inside an object', { opts: { onclick: 'pwned()' } }],
@@ -771,6 +772,15 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     expect(made(tag)({}).issues).toHaveLength(1)
   })
 
+  it.each(['p', 'Callout'])(
+    'refuses only the spot where a plugin sets a name every object has on %s',
+    (tag) => {
+      const result = made(tag)({ constructor: 'a' })
+      expect(result).toMatchObject({ failed: false })
+      expect(result.issues).toHaveLength(1)
+    },
+  )
+
   it('shows what a plugin returns as the whole tree, a refusal or a literal prop included', () => {
     const unwrap = () => (tree: Tree) => tree.children?.[0]
     const only = (body: string) => render(body, { components: map, rehypePlugins: [unwrap] })
@@ -804,9 +814,13 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     const { issues } = made('em')({
       dataTocText: 'JavaScript: basics',
       alt: 'JavaScript: a primer',
+      // A copy button's source.
+      raw: 'javascript:\n  version: 20',
     })
     expect(issues).toEqual([])
-    expect(made('em')({ zoomHref: 'javascript:pwned()' }).issues).toHaveLength(1)
+    for (const name of ['zoomHref', 'data-url']) {
+      expect(made('em')({ [name]: 'javascript:pwned()' }).issues).toHaveLength(1)
+    }
   })
 })
 
