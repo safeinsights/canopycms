@@ -45,8 +45,15 @@ export type { ListEntriesItem, ListEntriesOptions } from './content-listing'
 // Asset URL helpers — client-safe (no node: imports). Build/adjust transform URLs for <img>/srcset
 // from stored asset refs without the server-only transform engine (assets/transform.ts, sharp).
 export { assetUrl, assetSrcSet } from './assets/asset-url'
+/** Reads a stored image `src`: its directives, hash and slug, or undefined if it cannot be resized. */
+export { parseTransformSrc } from './assets/asset-url'
 export type { AssetRef, AssetUrlOptions } from './assets/asset-url'
-export type { OutputFormat, CropRect, TransformDirectives } from './assets/transform-directives'
+export type {
+  OutputFormat,
+  CropRect,
+  ParsedTransformPath,
+  TransformDirectives,
+} from './assets/transform-directives'
 // Preview field marks — pure, so server components call them too (`canopycms/preview` is
 // 'use client'); see editor/field-props.ts.
 export { fieldAttrs, scopeFieldProps } from './editor/field-props'
