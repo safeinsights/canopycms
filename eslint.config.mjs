@@ -274,9 +274,9 @@ const eslintConfig = [
             'Pass ContentStoreOptions with contentRootName: config.contentRoot. It defaults to "content", and when that default is wrong the failure is silent and data-shaped — the ID index scans a directory that does not exist, so every ID-based lookup (reference resolution, entry links, order cleanup, rename) misses while path-based reads keep working. See ContentStoreOptions.contentRootName.',
         },
         {
-          selector: "CallExpression[callee.name='matter'][arguments.length<2]",
+          selector: "CallExpression[callee.name='matter']",
           message:
-            "Call matter(raw, {}) with an options object, or justify a single-argument call with an eslint-disable naming which hazard does not apply. gray-matter keeps a PROCESS-GLOBAL cache keyed by file content: (1) a cache hit returns an object with `.matter` missing, which made comment preservation a preserve-on-first-save/drop-on-every-save-after bug, and (2) every caller parsing the same bytes gets the SAME `data` instance, so mutating it in place leaks one entry's body into an unrelated later parse. Both have already shipped once.",
+            'Parse with parseFrontmatter (utils/frontmatter.ts), which reads YAML and JSON only. matter() reads frontmatter in any language the file names, and without options keeps a process-global cache that hands every caller the same `data`.',
         },
       ],
     },
