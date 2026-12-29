@@ -941,6 +941,19 @@ describe('content api', () => {
       })
     })
 
+    it('refuses an entry with more values than a save may hold, before the hook sees it', async () => {
+      const ctx = allowedCtx()
+      const hook = vi.fn().mockResolvedValue([])
+      ctx.services.config.validateEntry = hook
+      const res = await writeContent(ctx, writeReq, writeParams, {
+        format: 'json',
+        data: { items: Array.from({ length: 50_000 }, () => 'a') },
+      })
+      expect(res).toMatchObject({ ok: false, status: 422 })
+      expect(res.error).toMatch(/holds more than 50,000 values/)
+      expect(hook).not.toHaveBeenCalled()
+    })
+
     it('rejects the save with 422 before writing when the hook returns errors', async () => {
       const ctx = allowedCtx()
       ctx.services.config.validateEntry = () => [

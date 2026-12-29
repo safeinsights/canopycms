@@ -110,7 +110,7 @@ export interface GitHubCommitsArgs {
   dirty: boolean
   gatewayPolicy: BranchPolicyDescription | undefined
   /** Whether a lock the caller holds was lost; checked before each step that moves a ref. */
-  lockLost: () => boolean
+  lockLost: () => Promise<boolean>
 }
 
 export const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/
@@ -447,7 +447,7 @@ async function fastForward(
   const { git, branchPath, branchDir, lockLost } = args
   const refused = await refuseIncoming(args, from, to)
   if (refused) return refused
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   if (await changesWhatWasReviewed(ctx, args, from, to)) await returnToReview(ctx, args)
   try {
     await moveClone(git, branchPath, to)
@@ -499,15 +499,15 @@ async function rekeyTakenIn(
   if (published !== null && !(await contains(git, sha, published))) return null
   const refused = await refuseIncoming(args, head, sha)
   if (refused) return refused
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   // Judged on content: the commit changes item keys only, which `isCleanMergeOf` sets aside.
   if (await changesWhatWasReviewed(ctx, args, head, sha)) await returnToReview(ctx, args)
   await recordMerge(ctx, args, built, { head, also: tip, fromGitHub: true })
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   await recordSeenOnGitHub(ctx, branchRef, tip)
   if (!(await publishPlainToLocalRemote(ctx, branchPath, branchRef, sha))) return { kind: 'wait' }
   await enqueueGitHubPush(ctx, branchRef, gatewayPolicy)
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   try {
     await moveClone(git, branchPath, sha)
   } catch (err) {
@@ -662,7 +662,7 @@ export async function mergeIntoBranch(
   const { sha, conflicts } = built
   const refused = await refuseIncoming(args, head, sha)
   if (refused) return refused
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   // A field merge of the base settles what git could not, which no reviewer has seen either.
   // Approving waits for the content-write lock the caller holds, so none lands after this check.
   if (await changesWhatWasReviewed(ctx, args, head, sha)) await returnToReview(ctx, args)
@@ -679,7 +679,7 @@ export async function mergeIntoBranch(
   // the conflicts cannot be read back from the merge. A merge that never lands leaves records the
   // next cycle's reconcile turns back.
   await recordMerge(ctx, args, built, { head, ...(fromGitHub && { also: other }), fromGitHub })
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   // Before `remote.git` holds it, as reconcile does: a crash past this point leaves GitHub's commit
   // in `remote.git`, and a removal then has to read as one (`rewrittenFrom`).
   if (fromGitHub) await recordSeenOnGitHub(ctx, branchRef, other)
@@ -694,7 +694,7 @@ export async function mergeIntoBranch(
   }
   // Published and not yet in the clone: the next cycle brings it in, by `bringInGitHubCommits` or
   // `catchUpWithPublished`.
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   try {
     await moveClone(git, branchPath, sha)
   } catch (err) {

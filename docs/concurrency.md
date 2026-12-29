@@ -76,15 +76,23 @@ round-trips per acquisition — reserve it for writes where a lost update is
 unacceptable (branch status/ACLs, user comments, content files against a rebase), not
 for every file touch, and never on a read path.
 
-_Caveat, stated plainly:_ staleness is judged by reading the lock directory's mtime
-with `fs.stat`, which on EFS is served through the **NFS attribute cache** (up to 60s).
-Holders refresh every 15s and provisioning locks go stale only at 90s
-(`PROVISIONING_LOCK_STALE_MS`, for every acquirer), so a cached mtime cannot fake a stale
-one; the content-write lock judges at 30s, so there a waiter can take over a live holder.
-So this layer is _mutual exclusion in the normal case_, not a proof. Where it matters, note that the
-failure mode of a bad takeover is whatever the code did before the lock existed — that
-is what makes adding it a strict improvement rather than a guarantee to build further
-assumptions on.
+_Staleness is a guess, so keep its two inputs honest:_
+
+- **The waiter's reading.** It judges the marker's mtime, which a path `stat` on EFS serves
+  from the attribute cache (up to 60s), so a live holder's refreshes can look late. An
+  acquirer of any lock here but the worker's own reads it by opening it instead (`lockMarker`,
+  `provisioning-lock.ts`), which revalidates. Clocks matter too: a holder writes its own time and a waiter compares its own,
+  so the skew allowed is the threshold less the refresh interval: 15s for the content-write
+  lock, 5s for `withOccFileLock`.
+- **The holder's refresh.** It is a timer on the holder's own thread, so nothing refreshes a
+  lock during synchronous work, however alive the process is. **Never run long synchronous work
+  under a lock**: compute first, then lock, re-check the inputs, and write
+  (`ContentStore.write`).
+
+A holder suspended past the threshold still loses the lock while alive, and no threshold
+prevents that. Releasing therefore removes the marker, on process exit too, only while it
+carries the exact mtime this holder wrote, since after a takeover it is the next holder's, and
+the content-write lock also fences its writes (below).
 
 **Anchor path matters.** proper-lockfile keys its module-level `locks{}` bookkeeping
 (refresh timer, release fn) by the **target path** passed to `lock()`, not by
@@ -116,8 +124,9 @@ live" reaches production.
 **Then decide, per call site, what a compromise means for that critical section.** It is a
 parameter, not a fixed policy, because the right answer differs: provisioning logs and
 finishes (idempotent, and a real concurrent provisioner fails loudly on its own), whereas
-the content-write lock must not let the work stand unexamined — `withContentWriteLock`
-raises a retriable `ContentWriteLockBusyError` telling the editor to reload before saving
+the content-write lock must not let the work stand unexamined — a write refused by the fence
+before anything changed is an ordinary busy error, and one lost later is a
+`ContentWriteLockBusyError` telling the editor to reload before saving
 again (API code `WRITE_OUTCOME_UNKNOWN`; the editor holds that entry's saves until it is
 re-read), and the worker's rebase stops before the next destructive git step. The one thing
 that is NOT a valid response is skipping cleanup for work that already happened: a rebase
@@ -245,7 +254,8 @@ waiting on a save:
   records the branch in the cycle summary's `skippedLocked` (surfaced in
   `worker-status.json` and the admin panel, alongside `skippedDirty`), and retries next
   cycle. The refresh heartbeat is a timer on the worker's event loop and every git step
-  is an awaited subprocess, so it keeps firing for the length of the hold.
+  is an awaited subprocess, so it keeps firing for the length of the hold; the field merge's
+  synchronous part is one entry at a time, seconds at most, between them.
 
   Two more destructive steps, both `git rebase --abort`, live inside this hold deliberately:
   - **Interrupted-rebase recovery**, at the top of the per-branch body
@@ -255,20 +265,12 @@ waiting on a save:
     for at most `taskTimeoutMs`) would read as dirty forever: `skippedDirty` every
     cycle while `branch-health` scans it as healthy.
 
-    **The abort is not lossless, and this is the canonical place to say so.** A
-    `rebase --abort` hard-resets tracked files. While the worker was DOWN nothing held
-    this lock, so an editor could have saved into the wedged clone and received a 200 —
-    that save is working-tree state, and the abort reverts it. (New, untracked entry
-    files survive; edits to existing ones do not.) Taking the lock here prevents a
-    _further_ save racing the abort; it cannot recover one that already landed.
-    Aborting is still correct — the alternative is a branch wedged forever whose tree
-    serves conflict-marker content to editors — but it must not be silent, so the
-    recovery logs by path every working-tree modification it is about to discard. It
-    keys that on the working-tree status column only: an interrupted replay's own
-    cleanly-merged files are already STAGED (`M `) and survive the abort, while an
-    editor's save is an unstaged modification (` M`) that does not. One case escapes
-    the log and is called out in the code — a save onto one of the rebase's own
-    conflicted paths reads `UU` either way, so `git status` cannot distinguish it.
+    **The abort is not lossless, so nothing may write before it.** A `rebase --abort`
+    hard-resets tracked files, and with them an editor's unstaged save. So `withContentWriteLock`
+    refuses as busy while a rebase is in progress, whoever has the lock: neither a worker that
+    crashed mid-rebase nor one that lost the lock and aborts late can discard an acknowledged
+    save. The recovery still logs by path every working-tree modification it is about to
+    discard, for changes made outside canopycms.
 
   - **The exit guarantee**, in the same `finally` that releases the lock, so no exit path
     — including an unexpected throw — can leave a clone mid-rebase. It must be in the
@@ -293,13 +295,30 @@ waiting on a save:
 - **Reads never take it.** An EFS round-trip on every read is not an acceptable price,
   and a read racing a rebase gets an older or newer file, never a destroyed one.
 
+**A holder writes through its lease, so losing the lock stops the write.** Each hold owns a
+directory of its own name in `.canopy-meta/content-write.leases` (`ContentWriteLease`). An
+acquirer creates its own, then deletes every other, before it does anything else. A file is
+written by staging it inside the lease and renaming it into place, so once a takeover has deleted
+the lease the rename fails, however late it runs: `rename()` and `rmdir()` are decided by the
+file server. Two acquirers that both judged a marker stale each delete the other's lease, so at
+most one of them can write. One held up since it made its marker checks that the marker is still
+its own before it deletes any lease, so it does not evict the holder that replaced it. Changes that are not a file replacement (a delete, a rename, a
+commit, a push) call `lease.assertHeld()` right before; a suspension between that check and the
+step it guards is the residual gap. A process of a version without leases can take the lock from one
+with them without revoking its lease; the marker, found missing or replaced at release, then
+reports the outcome as unknown. Code under a lock its caller took gets the lease from
+`heldContentWriteLease`.
+
 **A content write is a read-modify-write of the content file itself.** To stop editor
 saves deleting the file's comments, `ContentStore.write` re-serialises onto the file's own
-parsed YAML document rather than a fresh one (`utils/content-serialize.ts`), which means it
-reads the current bytes before writing, inside `withLock(lockKey)` and this lock, in the same
-open the `expectedVersion` check takes its mtime from — so the bytes it reconciles against are
-the bytes OCC validated, and no rebase can be replaying against the branch. It must never be
-hoisted out of the critical section.
+parsed YAML document rather than a fresh one (`utils/content-serialize.ts`). That is the
+expensive, synchronous part, so it runs before the lock is taken. Under `withLock(lockKey)` and
+this lock the file is read again, in the same open the `expectedVersion` check takes its mtime
+from, and the prepared text is used only if the bytes are exactly those it was made from;
+otherwise the locks are released and it is made again. So the bytes reconciled against are still
+the bytes OCC validated. Submit's stamp is the exception, serialising under the lock its caller
+holds, one entry at a time. What bounds each run is the entry: serialising is linear in its
+size, and the API refuses one over `MAX_ENTRY_VALUES` (`validation/entry-size.ts`).
 
 **Editor saves are OCC-checked against the file's mtime, and the API has no blind update.**
 A read returns `version` (the mtime), and an update must send it back as `expectedVersion`.
@@ -327,9 +346,6 @@ The marker lives under `{branchRoot}/.canopy-meta` (git-excluded, never dirtying
 or a publish commit) and anchors on its own path, so it cannot alias the
 provisioning lock (layer 3).
 
-**Residual (accepted):** layer 3's stale-takeover caveat, a strict improvement rather than a
-guarantee.
-
 ### Lock acquisition order
 
 One global order; nothing holding a lock takes one to its left:
@@ -343,7 +359,7 @@ content-write lock with a bounded wait and never take provisioning inside it. No
 re-entrant: a nested content-write acquisition fails busy and a nested `withLock` hangs, so
 nothing holding the content-write lock may call `ContentStore.write`. Submit's `stampOnPublish`
 fill calls `fillEmptyFieldWhileHoldingWriteLock`, which takes no lock and throws unless called
-inside `withContentWriteLock` (tracked in AsyncLocalStorage).
+inside `withContentWriteLock` (`heldContentWriteLease`, tracked in AsyncLocalStorage).
 
 ## Residual staleness windows (accepted, bounded)
 
@@ -380,8 +396,7 @@ mutation's bump. None of them cause a write to land in the wrong _file_ — that
 prevented independently (existence guard, ID locks, server-enforced locks, and the
 duplicate-ID guard below). Read that narrowly: "the right file" is not the same as
 "the write survives". Without [SYNC-C1] above, a correctly-targeted, already-acknowledged
-write can be rolled back wholesale by the worker's rebase; that lock prevents it, subject
-to the stale-takeover caveat noted there.
+write can be rolled back wholesale by the worker's rebase; that lock prevents it.
 
 ## Duplicate content IDs vs. the write path [F1]
 
@@ -483,7 +498,8 @@ churn — relying on layers 1+3 via a coarse per-branch surrogate lock at
 `invalidateBranchContentCaches(branchRoot)` after the mutation completes — and if it
 rewrites the working tree of a branch editors can write to (checkout/merge/rebase/reset),
 take the content-write lock around it too (`withContentWriteLock`, or
-`tryAcquireContentWriteLock` if your caller can retry later). Cache invalidation tells
+`tryAcquireContentWriteLock` if your caller can retry later), and check it is still held before
+each step that changes the tree. Cache invalidation tells
 readers the tree changed; only the lock stops a concurrent save from being reverted by
 it.
 
@@ -491,7 +507,7 @@ it.
 rename, [PROV-1]); counters in marker files (lost-update prone); `writeFile({flag:'wx'})`
 for exclusive creates (not crash-atomic); trusting a post-rename read-back across
 hosts; locking on physical paths that a rename can invalidate; a fixed sleep as a
-cross-host correctness mechanism; deleting a file the caller did not address because
+cross-host correctness mechanism; long synchronous work under a lock; deleting a file the caller did not address because
 an in-memory index says its ID moved (see [F1] above).
 
 ## Testing patterns

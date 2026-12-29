@@ -6,9 +6,6 @@ import fs from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import path from 'node:path'
 
-import matter from 'gray-matter'
-import { parse as yamlParse } from 'yaml'
-
 import type { ContentFormat, FlatSchemaItem, EntryTypeConfig, EntrySchema } from './config'
 import { findBodyFieldName } from './utils/body-field'
 import { entryAsRead } from './utils/calendar-day'
@@ -19,6 +16,8 @@ import { entryLogicalPath, validateAndNormalizePath } from './paths'
 import { resolveLogicalPath } from './paths/resolve'
 import { isNotFoundError, getErrorMessage } from './utils/error'
 import { isUnlinkedWithin, openRegularFile } from './utils/contained-file'
+import { parseFrontmatter } from './utils/frontmatter'
+import { parseYaml } from './utils/yaml-parse'
 import { createDebugLogger } from './utils/debug'
 import type { LogicalPath, PhysicalPath, Slug, ContentId } from './paths/types'
 import {
@@ -65,19 +64,9 @@ export const parseEntryParts = (
   format: ContentFormat,
 ): { data: Record<string, unknown>; body?: string } => {
   if (format === 'json') return { data: asRecord(JSON.parse(raw)) }
-  if (format === 'yaml') return { data: asRecord(yamlParse(raw)) }
-  // Read-only here, and the result is copied immediately below before anything
-  // is written into it -- see that comment for the hazard being avoided.
-  // eslint-disable-next-line no-restricted-syntax
-  const parsed = matter(raw)
-  // A copy, never gray-matter's own object. gray-matter keeps a PROCESS-GLOBAL cache keyed by
-  // file content and hands every caller the same `data` object instance, so writing the body
-  // into it in place wrote it into a shared object that later, unrelated `matter()` calls then
-  // saw as frontmatter: listing a collection containing an md entry poisoned the cache, and a
-  // reference resolution to that same entry (through `ContentStore.read()`, whose md branch
-  // calls `matter()` again) returned the body as a frontmatter field -- one entry with two
-  // shapes, decided by unrelated listing scope.
-  return { data: { ...((parsed.data as Record<string, unknown>) ?? {}) }, body: parsed.content }
+  if (format === 'yaml') return { data: asRecord(parseYaml(raw)) }
+  const parsed = parseFrontmatter(raw)
+  return { data: asRecord(parsed.data), body: parsed.content }
 }
 
 /**

@@ -18,6 +18,7 @@ import {
   type BaseUpdateRun,
 } from '../base-update'
 import { ContentWriteLockBusyError } from '../utils/content-write-lock'
+import { isRebaseInProgress } from '../utils/git'
 import { getErrorMessage, redactCredentials } from '../utils/error'
 import { baseBranchOf } from '../utils/base-branch'
 
@@ -99,11 +100,15 @@ const updateFromBaseHandler = async (
   const base = branch.baseBranch ?? baseBranchOf(config)
   const { authPlugin } = ctx
   try {
-    await ctx.services.commitSavedWork({
-      context: branchContext,
-      message: `Save changes before getting the latest from ${base}`,
-      lookupEditor: authPlugin ? (id) => authPlugin.getUserMetadata(id) : undefined,
-    })
+    // A rebase left by a process that died is recovered by the run below, and nothing waits to be
+    // committed under it: one starts only on a clean tree, and no save is taken during one.
+    if (!runsInRequest || !(await isRebaseInProgress(branchContext.branchRoot))) {
+      await ctx.services.commitSavedWork({
+        context: branchContext,
+        message: `Save changes before getting the latest from ${base}`,
+        lookupEditor: authPlugin ? (id) => authPlugin.getUserMetadata(id) : undefined,
+      })
+    }
   } catch (err) {
     if (err instanceof ContentWriteLockBusyError) {
       return {

@@ -884,7 +884,7 @@ const repairContentDuplicatesHandler = async (
   try {
     return await withContentWriteLock(
       dirPath,
-      async (): Promise<RepairContentDuplicatesResponse> => {
+      async (lease): Promise<RepairContentDuplicatesResponse> => {
         // Re-derive under the lock -- never trust a pre-lock scan; a
         // concurrent repair or write could already have resolved this.
         const idIndex = new ContentIdIndex(dirPath)
@@ -905,6 +905,7 @@ const repairContentDuplicatesHandler = async (
               if (!(await isUnlinkedWithin(dirPath, droppedAbs))) {
                 throw new Error(`${droppedPath} is a symbolic link, or is reached through one`)
               }
+              await lease.assertHeld()
               await fs.rename(droppedAbs, path.join(path.dirname(droppedAbs), archivedName))
               // Repo-relative, not a bare basename: duplicates in several
               // collections all archive to similar-looking names, and

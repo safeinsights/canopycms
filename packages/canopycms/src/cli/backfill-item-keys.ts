@@ -39,6 +39,7 @@ import type { EntrySchemaRegistry } from '../schema/types'
 import { serializeEntry, type SerializableEntry } from '../utils/content-serialize'
 import { getErrorMessage, isNodeError } from '../utils/error'
 import { filePathExists } from '../utils/fs'
+import { LEASES_DIR } from '../utils/content-write-lock'
 import { CANOPY_META_DIR } from '../utils/git'
 import { isPlainRecord } from '../validation/field-traversal'
 import { importSiteEntrySchemaRegistry, importSiteServerConfig } from './site-config'
@@ -333,6 +334,7 @@ async function uncommittedContent(
 async function removeOwnMetaDir(projectDir: string, metaDir: string): Promise<void> {
   try {
     await fs.rm(contentIndexGenerationPath(projectDir), { force: true })
+    await fs.rm(path.join(metaDir, LEASES_DIR), { recursive: true, force: true })
     await fs.rmdir(metaDir)
   } catch (err) {
     if (isNodeError(err) && err.code === 'ENOENT') return

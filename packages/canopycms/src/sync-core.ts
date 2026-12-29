@@ -8,7 +8,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { simpleGit } from 'simple-git'
 import { invalidateBranchContentCaches } from './content-index-generation'
-import { withContentWriteLock } from './utils/content-write-lock'
+import { withContentWriteLock, type ContentWriteLease } from './utils/content-write-lock'
 import { filePathExists } from './utils/fs'
 import { isCanopyInternalPath, stageAllExceptCanopyState } from './utils/git'
 
@@ -188,12 +188,15 @@ export async function pushContentToWorkspace(
   const wsContentDir = path.join(branchPath, contentRoot)
   assertWithinDir(wsContentDir, branchPath, 'content-root')
 
-  return withContentWriteLock(branchPath, () => replaceWorkspaceContent(options, wsContentDir))
+  return withContentWriteLock(branchPath, (lease) =>
+    replaceWorkspaceContent(options, wsContentDir, lease),
+  )
 }
 
 async function replaceWorkspaceContent(
   options: PushContentToWorkspaceOptions,
   wsContentDir: string,
+  lease: ContentWriteLease,
 ): Promise<{ fileCount: number; savedEditorState: boolean }> {
   const { srcContentDir, branchPath, commitMessage, baseTag, saveEditorStateMessage } = options
   const wsGit = simpleGit({ baseDir: branchPath })
@@ -202,6 +205,7 @@ async function replaceWorkspaceContent(
   if (saveEditorStateMessage) {
     const editorChanges = (await wsGit.status()).files.filter((f) => !isCanopyInternalPath(f.path))
     if (editorChanges.length > 0) {
+      await lease.assertHeld()
       await stageAllExceptCanopyState(wsGit)
       await wsGit.commit(saveEditorStateMessage)
       savedEditorState = true
@@ -212,6 +216,7 @@ async function replaceWorkspaceContent(
   const tmpDir = `${wsContentDir}.sync-tmp-${Date.now()}`
   try {
     await copyDir(srcContentDir, tmpDir)
+    await lease.assertHeld()
     await safeReplaceDir(wsContentDir, tmpDir)
   } catch (err) {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
@@ -224,6 +229,7 @@ async function replaceWorkspaceContent(
   // Done in the finally AFTER the git add/commit below, and staging skips
   // .canopy-meta/, where the marker lives.
   try {
+    await lease.assertHeld()
     await stageAllExceptCanopyState(wsGit)
     const staged = (await wsGit.status()).files.filter((f) => !isCanopyInternalPath(f.path))
 
@@ -232,6 +238,7 @@ async function replaceWorkspaceContent(
       return { fileCount: 0, savedEditorState }
     }
 
+    await lease.assertHeld()
     await wsGit.commit(commitMessage ?? 'sync: update content from working tree')
     if (baseTag) await wsGit.tag(['-f', baseTag])
 
