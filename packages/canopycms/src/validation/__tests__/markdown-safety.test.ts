@@ -191,7 +191,17 @@ describe('elementProblems', () => {
       './/',
       '..//',
     ]
-    const hosts = ['x.test', 'x.test.', 'x', '127.0.0.1', '[::1]', 'é.test', 'x。test', 'x%2etest']
+    const hosts = [
+      'x.test',
+      'x.test.',
+      'x',
+      '127.0.0.1',
+      '[::1]',
+      'é.test',
+      'x。test',
+      'x%2etest',
+      'text/html,x',
+    ]
     const starts = [
       '',
       'http:',
@@ -211,7 +221,10 @@ describe('elementProblems', () => {
     )
     const stays = (text: string, page: string) => {
       try {
-        return new URL(text, page).origin === new URL(page).origin
+        const url = new URL(text, page)
+        // A web page may open no file, and a data: address with no comma holds nothing.
+        const inert = url.protocol === 'file:' || (url.protocol === 'data:' && !text.includes(','))
+        return inert || url.origin === new URL(page).origin
       } catch {
         return true
       }
@@ -264,6 +277,16 @@ describe('elementProblems', () => {
   it('counts a line ending in a style as one character, as save does', () => {
     const style = 'color:red;\r\n'.repeat(430)
     expect(readStyle(style, { by: 'browser', authored: true })).toEqual({ color: 'red' })
+  })
+
+  it('reads text that is nearly a host name in time in proportion to its length', () => {
+    const attributes = [
+      ['kind', 'base'],
+      ['at', `${'a.bb?'.repeat(25_000)} x`],
+    ] as const
+    const started = performance.now()
+    elementProblems({ tag: 'A', by: 'component', authored: true, filled: false, attributes })
+    expect(performance.now() - started).toBeLessThan(500)
   })
 
   it('reads a long url(…) in a style in time in proportion to its length', () => {

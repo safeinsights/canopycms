@@ -322,7 +322,7 @@ const LOADING_RELS =
 
 /** A host or file name in any script, or an IP address, and what may follow it. */
 const HOST =
-  /^\s*(?:[^\s./\\]+(?:\.[^\s./\\]+)*\.(?:\p{L}{2,}|xn--[a-z\d-]+)\.?|\d+(?:\.\d+){3}|\[[\da-f:.]+\])(?:[:/?#\\]\S*)?\s*$/iu
+  /^\s*(?:[^\s./\\]+(?:\.[^\s./\\]+)*\.(?:[\p{L}\p{M}]{2,}|xn--[a-z\d-]+)\.?|\d+(?:\.\d+){3}|\[(?=[^\]]*:)[\da-f:.]+\])(?:[:/?#\\]\S*)?$/iu
 
 /** The other dots a browser reads in a host name. */
 const DOTS = /[。．｡]|%2e/gi
@@ -336,14 +336,16 @@ function leavesSite(text: string): boolean {
   // eslint-disable-next-line no-control-regex
   const read = text.replace(/[\u0000-\u001f]/g, '')
   return (
-    /[\\/]{2}|[a-z+.-]:[^ ]|(?:^|[^a-z])(?:https?|wss?|ftp|file):/i.test(read) ||
-    /^\s*(?:data|blob|filesystem|about):/i.test(read) ||
-    HOST.test(read.replace(DOTS, '.'))
+    /[\\/]{2}|[a-z+.-]:[^ ]|(?:^|[^a-z])(?:https?|wss?|ftp):/i.test(read) ||
+    /(?:^|[^a-z])data: *(?:[\w.+-]+\/|[;,])/i.test(read) ||
+    // Only a text of one word is a host, and the pattern is slow to give up on any other.
+    (!/\S\s+\S/.test(read) && HOST.test(read.trim().replace(DOTS, '.')))
   )
 }
 
-/** The same, or a path. */
-const isAddress = (text: string) => /[\\/]/.test(text) || leavesSite(text)
+/** The same, or a path. The key of an object, such as `km/h`, is no path. */
+const isAddress = (text: string, key: string) =>
+  leavesSite(text) || (key !== '' && /[\\/]|^\s*(?:\.|%2e){1,2}\s*$/i.test(text))
 
 /** Names that say a prop is a tag. */
 const TAG_LIKE_NAME = /^(?:as|component|el|element|renderas)$|tag(?:name)?$/i
@@ -454,7 +456,7 @@ function actsAs(element: ElementFacts, word: string): boolean {
   const wordy = word === 'base' ? 'target' : word === 'meta' ? 'content' : undefined
   if (wordy !== undefined && hasName(element, wordy)) return true
   const own = OWN_ADDRESS[word]
-  const ownPath = (text: string, key: string) => key.toLowerCase() === own && isAddress(text)
+  const ownPath = (text: string, key: string) => key.toLowerCase() === own && isAddress(text, key)
   return canLeave(element) || (own !== undefined && someAddress(element, `a ${own}`, ownPath))
 }
 
