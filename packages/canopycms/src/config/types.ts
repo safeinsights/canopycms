@@ -405,11 +405,12 @@ export interface EditorSignInProps {
 /** Props for an auth provider's `SessionObserver`, which renders nothing. */
 export interface EditorSessionObserverProps {
   /**
-   * Call with the browser session's user id, or null when signed out, once it is known and again
-   * whenever it changes. A change removes the editor from the page at once; then the API decides
-   * who, if anyone, it reopens for. Never call it while the provider is still loading.
+   * Call on every change with the browser session's user: the id the API knows them by, null when
+   * nobody is signed in, or undefined while the provider is loading or changing it. Leaving a user,
+   * for any of these, removes the editor from the page at once; the API then decides whom to open
+   * it for. After null, that takes a new user here or the sign-in UI's `onSignedIn`.
    */
-  onUserChange: (userId: string | null) => void
+  onUserChange: (userId: string | null | undefined) => void
 }
 
 export interface CanopyEditorConfig {

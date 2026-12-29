@@ -13,9 +13,10 @@
  *   unsaved edits survive re-authentication. The request that 401'd is not retried.
  * - Re-authenticating as the same user keeps the editor and revalidates its SWR cache; as a
  *   different user the editor and its cache remount, because the SWRProvider is keyed by user id.
- * - When the provider's `SessionObserver` reports another user, or none, the editor unmounts before
- *   any request, so nobody reads the last person's screen; then `whoami` decides. An answer asked
- *   for before the change is dropped. Field edits are in localStorage, and return with their author.
+ * - The provider's `SessionObserver` can close the editor before any request: it unmounts when the
+ *   provider starts changing the session or reports another user, or none, so nobody reads the last
+ *   person's screen. While the provider reports nobody, only its own sign-in report can reopen it.
+ *   A `whoami` answer asked for before the change is dropped. Field edits stay in localStorage.
  * - A re-check that fails for a non-auth reason keeps the sign-in UI up with the error and Retry,
  *   so a provider that has already reported sign-in is never left waiting on nothing.
  * - A response refusing the editor's mode (`EDITOR_MODE_MISMATCH`, see
@@ -64,7 +65,7 @@ type GateAction =
   | { type: 'unauthorized'; afterSignIn: boolean }
   | { type: 'failed'; error: string }
   | { type: 'retry' }
-  | { type: 'sessionChanged' }
+  | { type: 'sessionChanged'; phase: 'checking' | 'signed-out' }
   | { type: 'modeMismatch' }
 
 const initialGateState: GateState = {
@@ -112,7 +113,7 @@ function gateReducer(state: GateState, action: GateAction): GateState {
     case 'sessionChanged':
       return {
         ...state,
-        phase: 'checking',
+        phase: action.phase,
         user: undefined,
         sessionRejected: false,
         error: undefined,
@@ -155,6 +156,10 @@ export function EditorAuthGate({
 
   /** Rises with each session change, so an answer about the previous session is dropped. */
   const session = useRef(0)
+  /** `whoami` calls not yet answered. */
+  const asking = useRef(0)
+  /** The provider's last word, once it has given one; `undefined` is a change under way. */
+  const provider = useRef<{ userId: string | null | undefined } | null>(null)
   /** A provider's sign-in report whose answer is still due; a session change must not lose it. */
   const signInReported = useRef(false)
 
@@ -162,12 +167,16 @@ export function EditorAuthGate({
     async (afterSignIn: boolean) => {
       const asked = session.current
       if (afterSignIn) signInReported.current = true
+      asking.current++
       try {
-        const result = await apiClient.user.whoami()
+        const result = await apiClient.user.whoami().finally(() => asking.current--)
         if (asked !== session.current) return
         if (afterSignIn) signInReported.current = false
         if (result.code === 'EDITOR_MODE_MISMATCH') {
           dispatch({ type: 'modeMismatch' })
+        } else if (result.ok && provider.current?.userId === null && !afterSignIn) {
+          // A cookie can outlive the sign-out that should have removed it.
+          dispatch({ type: 'unauthorized', afterSignIn })
         } else if (result.ok && result.data) {
           dispatch({
             type: 'accepted',
@@ -197,24 +206,27 @@ export function EditorAuthGate({
   useIsomorphicEffect(() => {
     latest.current = state
   }, [state])
-  const reportedUser = useRef<string | null | undefined>(undefined)
   const onUserChange = useCallback(
-    (userId: string | null) => {
-      const previous = reportedUser.current
-      if (previous === userId) return
-      reportedUser.current = userId
-      // The first report only says who was here all along, unless that is nobody.
-      if (previous === undefined && userId !== null) return
-      if (previous === null && !latest.current.user && latest.current.phase === 'signed-out') {
+    (userId: string | null | undefined) => {
+      const previous = provider.current
+      const { user, phase } = latest.current
+      if (previous ? previous.userId === userId : userId === undefined) return
+      // The sign-in UI is up, and its provider is signing someone in.
+      if (userId === undefined && phase === 'signed-out') return
+      provider.current = { userId }
+
+      // The first report usually just names the user the server accepted, or is about to be asked for.
+      const agrees = user ? user.userId === userId : asking.current === 0
+      if (!previous && userId !== null && agrees) return
+      if (previous?.userId === null && !user) {
         // Someone signed in at the sign-in screen, or in another tab: nothing to hide.
         void check(false)
         return
       }
       session.current++
-      // Toasts live outside the editor's tree and can name its entries.
-      notifications.clean()
-      dispatch({ type: 'sessionChanged' })
-      void check(signInReported.current)
+      if (!userId) signInReported.current = false
+      dispatch({ type: 'sessionChanged', phase: userId === null ? 'signed-out' : 'checking' })
+      if (userId) void check(signInReported.current)
     },
     [check],
   )
@@ -290,6 +302,7 @@ export function EditorAuthGate({
     return (
       <EditorIdentityContext.Provider value={identity}>
         <SWRProvider key={state.user.userId}>
+          <ClearEarlierToasts />
           <RevalidateOnReauth reauthCount={state.reauthCount} />
           {children}
         </SWRProvider>
@@ -400,6 +413,12 @@ function RevalidateOnReauth({ reauthCount }: { reauthCount: number }) {
     // Each data hook surfaces its own fetch error; nothing to add here.
     mutate(() => true).catch(() => undefined)
   }, [reauthCount, mutate])
+  return null
+}
+
+/** The toast store outlives the editor, so what the last editor left there would show in this one. */
+function ClearEarlierToasts() {
+  useEffect(() => notifications.clean(), [])
   return null
 }
 

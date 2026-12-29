@@ -20,7 +20,7 @@ export interface ClerkAuthConfigOptions {
  * `clerkMiddleware`. Customize sign-in: `SignInComponent: (p) => <ClerkSignIn {...p} … />`.
  *
  * The account button, Clerk's `<UserButton>`, follows only your `<ClerkProvider>`'s
- * `afterSignOutUrl`: set it to the editor's URL. `onLogoutClick` runs if you replace that button.
+ * `afterSignOutUrl`: set it to the editor's URL. `onLogoutClick` needs no `AccountComponent`.
  *
  * @example
  * ```tsx
@@ -47,10 +47,9 @@ export function useClerkAuthConfig(
       SessionObserver: ClerkSessionObserver,
       onLogoutClick: async () => {
         try {
-          const url = options.afterSignOutUrl ?? window.location.href.split('#')[0]
-          await signOut({ redirectUrl: url })
-          // Clerk's own redirect is a router push, which keeps this page and its drafts mounted.
-          window.location.assign(url)
+          await signOut({
+            redirectUrl: options.afterSignOutUrl ?? window.location.href.split('#')[0],
+          })
         } catch (error) {
           console.error('Failed to sign out:', error)
         }

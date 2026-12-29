@@ -13,7 +13,7 @@ vi.mock('@clerk/nextjs', () => ({
 import { useClerkAuthConfig } from './client'
 
 describe('the Clerk session observer', () => {
-  it('reports the user once Clerk has loaded, and each change after that', () => {
+  it('reports each user, nobody, and the not-loaded state a sign-out starts with', () => {
     const onUserChange = vi.fn()
     function Page() {
       const Observer = useClerkAuthConfig().editor?.SessionObserver
@@ -21,12 +21,16 @@ describe('the Clerk session observer', () => {
     }
     auth = { isLoaded: false, userId: undefined }
     const { rerender } = render(<Page />)
-    expect(onUserChange).not.toHaveBeenCalled()
-
-    for (const userId of ['alice', null, 'bob']) {
-      auth = { isLoaded: true, userId }
+    const states: Array<typeof auth> = [
+      { isLoaded: true, userId: 'alice' },
+      { isLoaded: false, userId: undefined },
+      { isLoaded: true, userId: null },
+      { isLoaded: true, userId: 'bob' },
+    ]
+    for (const state of states) {
+      auth = state
       rerender(<Page />)
     }
-    expect(onUserChange.mock.calls).toEqual([['alice'], [null], ['bob']])
+    expect(onUserChange.mock.calls).toEqual([[undefined], ['alice'], [undefined], [null], ['bob']])
   })
 })

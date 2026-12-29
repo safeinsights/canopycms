@@ -9,8 +9,6 @@ const notKnownYet = () => undefined
 /** Dev auth's `editor.SessionObserver`. */
 export function DevSessionObserver({ onUserChange }: EditorSessionObserverProps) {
   const userId = useSyncExternalStore(subscribeToDevUser, getDevSessionUser, notKnownYet)
-  useEffect(() => {
-    if (userId !== undefined) onUserChange(userId)
-  }, [userId, onUserChange])
+  useEffect(() => onUserChange(userId), [userId, onUserChange])
   return null
 }

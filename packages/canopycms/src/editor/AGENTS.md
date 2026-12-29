@@ -31,7 +31,7 @@ test. Do not split it before reading `hooks/`; what you are looking for is proba
 holds the rules.
 Two traps outside it:
 
-- A 401 after mount overlays the editor, never remounts it. A `SessionObserver` change unmounts it.
+- A 401 after mount overlays the editor, never remounts it. A `SessionObserver` report that its user left does.
 - Only a client the `ApiClientProvider` builds reports every 401. An injected `client` is
   seen only through the gate's `whoami`.
 
