@@ -4,7 +4,7 @@
 'canopycms-auth-clerk': minor
 ---
 
-### `withCanopy` switches a dual-build site, and sign-out returns to the editor
+### `withCanopy` switches a dual-build site, and sign-out returns to the editor — **behaviour change**
 
 <!-- migration
 area: Auth

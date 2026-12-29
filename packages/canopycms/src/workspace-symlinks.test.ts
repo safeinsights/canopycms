@@ -636,6 +636,15 @@ describe('symbolic links in a branch workspace', () => {
       await expect(ctx.buildContentTree(options)).rejects.toBe(notFound)
     })
 
+    it("keeps what a page's own buildPath throws", async () => {
+      const notFound = Object.assign(new Error('NEXT_HTTP_ERROR_FALLBACK;404'), { digest: 'd' })
+      const ctx = await context()
+      const buildPath = () => {
+        throw notFound
+      }
+      await expect(ctx.buildContentTree({ buildPath })).rejects.toBe(notFound)
+    })
+
     it("leaves the framework's own errors from extractUser alone", async () => {
       const dynamic = new Error('dynamic usage')
       await expect(

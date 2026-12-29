@@ -40,21 +40,40 @@ export function parseYaml(text: string): unknown {
   return doc.toJS()
 }
 
+/** Only blanks, in more than one line. No block style holds every such string. */
+const isBlankLines = (text: string) => /^\s+$/.test(text) && /\n/.test(text) && /[ \t]/.test(text)
+
+/** Lines a folded block reads back changed, and `yaml` takes quadratic time over some of them. */
+const cannotFold = (text: string) =>
+  /\n[ \t]+\n/.test(text) ||
+  /^[ \t][^\n]*\n/.test(text) ||
+  (/[\u2028\u2029]/.test(text) && text.includes('\n'))
+
 /**
- * `doc.toString()`, with any string `yaml` could fold that has a whitespace-only line written as a literal block
- * (`|`). Folding one is what takes quadratic time, and it reads back with a line break too many.
+ * `doc.toString()`, with each string in a style it reads back from: a literal block (`|`) where
+ * `yaml` could fold one that `cannotFold`, and quotes for one of only blank lines. Quotes `yaml`
+ * spreads over lines lose some of such a string too, so beside one, all quotes hold their line
+ * breaks as `\n`.
  */
 export function printYaml(doc: Document, options?: ToStringOptions): string {
+  let quotesHoldBreaks = false
   visit(doc, {
     Scalar(position, scalar) {
-      if (typeof scalar.value !== 'string' || !/\n[ \t]+\n/.test(scalar.value)) return
+      if (typeof scalar.value !== 'string') return
+      const text = scalar.value
       const folds = scalar.type === undefined || scalar.type === Scalar.PLAIN
-      if (scalar.type === Scalar.BLOCK_FOLDED || (folds && position !== 'key')) {
-        scalar.type = Scalar.BLOCK_LITERAL
+      if (isBlankLines(text)) {
+        scalar.type = Scalar.QUOTE_DOUBLE
+      } else if (scalar.type === Scalar.BLOCK_FOLDED || (folds && position !== 'key')) {
+        if (cannotFold(text)) scalar.type = Scalar.BLOCK_LITERAL
       }
+      // Whatever its style: `yaml` quotes one that a block cannot hold.
+      if (cannotFold(text)) quotesHoldBreaks = true
     },
   })
-  return doc.toString(options)
+  return doc.toString(
+    quotesHoldBreaks ? { ...options, doubleQuotedMinMultiLineLength: Infinity } : options,
+  )
 }
 
 /** `yaml`'s `stringify` of a record, printed by {@link printYaml}. */

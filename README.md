@@ -571,6 +571,8 @@ mdxAllow: {
 }
 ```
 
+For a component that spreads props, list them all in `components` instead: `propValues` leaves the rest open.
+
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
@@ -595,7 +597,9 @@ mdxAllow: {
     Callout: {
       props: {
         type: ['info', 'warning'], // these values only; [true, false] for a boolean
-        title: 'string', // title="…" only, never bare or {…}; or { type: 'string', maxLength: 120 }
+        // title="…" only, never bare or {…}; or { type: 'string', maxLength: 120 }. To allow
+        // a tag's name, like "Style", also give `propValues` 'text'.
+        title: 'string',
         icon: true, // any value the base policy accepts, a bare `icon` included
       }, // {}: none; no `props`: any
     },
@@ -608,7 +612,7 @@ mdxAllow: {
 
 The editor's toolbar writes no tag a field refuses.
 
-A markdown or MDX body that would take the parser many seconds is refused too, at save and by `renderMdx`: over 100,000 characters (about 150,000 across an entry's markdown) or 5,000 lines or table cells, a long `{…}` value, or a long or heavily marked stretch with no blank line (one 16,000-character line). A stored one still saves unchanged.
+A markdown or MDX body that would take the parser many seconds is refused too, at save and by `renderMdx`: over 100,000 characters (about 150,000 across an entry's markdown) or 5,000 lines or table cells, a long `{…}` value, or a long or heavily marked stretch with no blank line (28,000 characters, or 16,000 in one line). A stored one still saves unchanged.
 
 ##### Rendering MDX without running it
 
@@ -1247,7 +1251,7 @@ Any input **without a scheme** is treated as a site-relative path, so a string t
 
 ### Error Handling Utilities
 
-The typed error helpers CanopyCMS uses internally are available from `canopycms/utils/error`: `getErrorMessage(err)` extracts a string message from an `unknown` caught value without an `any`, `isNodeError(err)` narrows to `NodeJS.ErrnoException` (giving you `.code`, `.path`), and `isNotFoundError`/`isPermissionError`/`isFileExistsError` classify common **filesystem** failures (`ENOENT`, `EACCES`, `EEXIST`) — useful when your own code does filesystem work, e.g. reading colocated files via `meta.physicalPath`.
+The typed error helpers CanopyCMS uses internally are available from `canopycms/utils/error`: `getErrorMessage(err)` extracts a string message from an `unknown` caught value without an `any`, `isNodeError(err)` narrows to `NodeJS.ErrnoException` (giving you `.code`, `.path`), and `isNotFoundError`/`isPermissionError`/`isFileExistsError` classify common **filesystem** failures (`ENOENT`, `EACCES`, `EEXIST`).
 
 At request time, CMS reads throw **no** Node filesystem errors, so those helpers miss them. `read()` throws a `ContentStoreError` whose `code` is one of `'NOT_FOUND' | 'NO_SCHEMA_ITEM' | 'FORBIDDEN' | 'VALIDATION' | 'UNREADABLE'`. The last names no path or cause; the server log has those:
 
@@ -1753,19 +1757,13 @@ With highlighting on, the toggle counts marks that name no schema field, and the
 `PreviewBody` renders a draft body with your own renderer. While the author is mid-tag it keeps the last content that parsed, and it reports issues to the editor under `fieldPath` (default `body`):
 
 ```tsx
-import { PreviewBody, type PreviewBodyResult } from 'canopycms-next/preview'
+import { PreviewBody } from 'canopycms-next/preview'
 
-// At module scope. `renderDraft` is your `canopycms/mdx` call, linked below.
-const renderBody = (body: string): PreviewBodyResult => {
-  const { content, issues, failed } = renderDraft(body)
-  return { content, issues: issues.map((issue) => issue.message), failed }
-}
-
-// in the view
-const body = <PreviewBody body={data.body} render={renderBody} reportError={reportError} />
+// `renderDraft`, at module scope, is your `canopycms/mdx` call, linked below.
+const body = <PreviewBody body={data.body} render={renderDraft} reportError={reportError} />
 ```
 
-**The renderer must never execute the draft.** MDX's `evaluate` would run whatever an editor typed, as whoever opens the preview; [`canopycms/mdx`](#rendering-mdx-without-running-it) does not. For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error you reported yourself. Pair it with [`validateEntry`](#save-time-validation-validateentry) to refuse such saves too.
+**The renderer must never execute the draft**, as MDX's `evaluate` does and [`canopycms/mdx`](#rendering-mdx-without-running-it) does not. For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error you reported yourself.
 
 **Previewing a static export.** A prerendered page cannot render a content branch, so set `editor.previewPrefix: '/preview'` and serve that route from your CMS build only:
 
@@ -1779,7 +1777,7 @@ export const PostPreview = withCanopyPreview(PostView) // from canopycms-next/pr
 export default createPreviewPage({ views: { post: PostPreview, doc: DocPreview } })
 ```
 
-It reads from the editor's `?branch=` under the request's ACLs, never creating a branch. Anonymous requests, anything unreadable, and every request on a `deployedAs: 'static'` deployment are 404s. An entry type with no view needs no config: one of your other `withCanopyPreview` views tells the editor, which says "No preview for this entry." Public pages render the same `<PostPreview initialData={data} />`. Wrap views in a `'use client'` module, never in server code. Serve the route with `frame-ancestors 'self'`, not `X-Frame-Options: DENY`, so the editor can frame it.
+It reads from the editor's `?branch=` under the request's ACLs, never creating a branch. Anonymous requests, anything unreadable, and every request on a `deployedAs: 'static'` deployment are 404s. An entry type with no view needs no config: one of your other `withCanopyPreview` views tells the editor, which says "No preview for this entry." Public pages render the same `<PostPreview initialData={data} />`. Its `PreviewBody` shows placeholders there too, so call `requireMdx(renderDraft(data.body))` first, failing the build. Wrap views in a `'use client'` module, never in server code. Serve the route with `frame-ancestors 'self'`, not `X-Frame-Options: DENY`, so the editor can frame it.
 
 **Site header and footer.** Views preview without your site's chrome. Pass `layout` to wrap every view, and render the chrome when `chrome` is true: `createPreviewPage({ layout: ({ children, chrome }) => (chrome ? <SiteChrome>{children}</SiteChrome> : children), views })`. The editor's "Show site header and footer" toggle sets it (`?chrome=1`, only under `previewPrefix`); without a `layout` the toggle never appears. If the layout fails, the editor previews without chrome and says so. A layout also gets `branch` and `entry`: build navigation from the previewed branch with `onBranch(branch).buildContentTree()`.
 

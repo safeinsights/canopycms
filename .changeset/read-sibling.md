@@ -1,5 +1,6 @@
 ---
 'canopycms': minor
+'canopycms-next': minor
 ---
 
 ### Read a file beside an entry, with that entry's access rules
@@ -18,6 +19,6 @@ the entry does, follows no symlink, and throws on a file over 5 MB.
 **To adopt.** Replace a filesystem read built from `meta.physicalPath`, which checks no access,
 with `await readSibling(urlPath, 'profile.json')`, and parse the result. Rename a file not named
 `<entryId>.<name>`. A test double typed as `CanopyContext` or `CanopyBuildContext` needs a
-`readSibling`.
+`readSibling`, and an [`onBranch`](./next-canopy-reads.md).
 
 **Now deletable.** Code that takes the entry id or directory from `meta.physicalPath`.

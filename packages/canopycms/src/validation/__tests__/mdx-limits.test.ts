@@ -553,7 +553,7 @@ describe('import and export', () => {
     const issues = findUnsafeMarkdown(`${body}\n\n<script />`, 'mdx')
     expect(issues.map((issue) => issue.message)).toEqual([
       expect.stringMatching(/^import\/export/),
-      expect.stringMatching(/<script>/),
+      expect.stringContaining('<script>'),
     ])
     const result = renderMdx(`${body}\n\nAfter`, { components: {} })
     expect(result.failed).toBe(false)
