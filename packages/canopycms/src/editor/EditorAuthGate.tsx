@@ -161,6 +161,8 @@ function gateReducer(state: GateState, action: GateAction): GateState {
         ...state,
         phase: action.phase,
         user: undefined,
+        // Who signs in over the last user's editor knows of the change.
+        lastUserId: state.phase === 'signed-out' ? undefined : state.lastUserId,
         sessionRejected: false,
         error: undefined,
       }

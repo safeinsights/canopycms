@@ -31,7 +31,7 @@ before splitting it.
 holds the rules.
 Three traps outside it:
 
-- A 401 after mount overlays the editor, never remounts it. A `SessionObserver` report that its user left does.
+- A 401 after mount overlays the editor, never remounts it. A new user, from a `SessionObserver` or a re-check, does.
 - A user's data in browser storage needs their id in its key (`draftStorageKey`).
 - Only a client the `ApiClientProvider` builds names its user and reports refusals. An injected
   `client` is seen only through the gate's `whoami`.

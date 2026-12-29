@@ -999,6 +999,17 @@ describe('EditorAuthGate', () => {
       expect(toastTexts()).toEqual(['Signed in as a different user'])
     })
 
+    it('says nothing when another user signs in over the last one, whoever reports it first', async () => {
+      await mountAsAlice()
+      otherReply = unauthorized
+      fireEvent.click(screen.getByText('call api'))
+      await screen.findByTestId('canopy-sign-in-overlay')
+      whoamiReply = signedInAs('bob')
+      report('bob')
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
+      expect(toastTexts()).toEqual([])
+    })
+
     it('says nothing after a sign-out and a sign-in at its own screen', async () => {
       await mountAsAlice()
       report(null)
