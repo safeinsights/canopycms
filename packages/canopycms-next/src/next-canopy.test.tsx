@@ -33,18 +33,19 @@ vi.mock('canopycms/server', async (importOriginal) => {
       const record =
         (method: string, result: unknown) =>
         async (...args: unknown[]) => {
-          calls.push([phase, method, ...args])
+          calls.push([phase, method, ...args.filter((arg) => arg !== undefined)])
           return result
         }
       const context = {
         phase,
         read: record('read', { data: {} }),
         readByUrlPath: async (...args: unknown[]) => {
-          calls.push([phase, 'readByUrlPath', ...args])
+          calls.push([phase, 'readByUrlPath', ...args.filter((arg) => arg !== undefined)])
           return request.entry
         },
         listEntries: record('listEntries', []),
         buildContentTree: record('buildContentTree', []),
+        readSibling: record('readSibling', null),
         user: request.user,
         services,
       }
@@ -122,18 +123,20 @@ const callAll = async (reads: Reads) => {
   await reads.readByUrlPath('/x', { entryType: 'post', resolveReferences: false })
   await reads.listEntries({ entryType: ['post', 'doc'] })
   await reads.buildContentTree({ rootPath: 'content/docs' })
+  await reads.readSibling('/x', 'y.json')
 }
 const expectedCalls = (phase: string, branch: object) => [
   [phase, 'read', { entryPath: 'content/x', slug: 'y', ...branch }],
   [phase, 'readByUrlPath', '/x', { entryType: 'post', resolveReferences: false, ...branch }],
   [phase, 'listEntries', { entryType: ['post', 'doc'], ...branch }],
   [phase, 'buildContentTree', { rootPath: 'content/docs', ...branch }],
+  [phase, 'readSibling', '/x', 'y.json', ...('branch' in branch ? [branch] : [])],
 ]
 
 describe('createNextCanopy', () => {
   it('reads through the request-scoped context at request time, destructured', async () => {
-    const { read, readByUrlPath, listEntries, buildContentTree, onBranch } = create()
-    await callAll({ read, readByUrlPath, listEntries, buildContentTree })
+    const { read, readByUrlPath, listEntries, buildContentTree, readSibling, onBranch } = create()
+    await callAll({ read, readByUrlPath, listEntries, buildContentTree, readSibling })
     expect(calls).toStrictEqual(expectedCalls('request', {}))
 
     calls.length = 0

@@ -327,7 +327,7 @@ import { routeHandlers } from '../../../lib/canopy'
 export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers
 ```
 
-The result also has `buildContentTree`, `onBranch` ([one loader for a page and its preview](#live-preview)), `contentSitemap`, `entryToMetadata` and `createPreviewPage`. `createNextCanopyContext` is the lower-level, async form.
+The result also has `buildContentTree`, `readSibling`, `onBranch` ([one loader for a page and its preview](#live-preview)), `contentSitemap`, `entryToMetadata` and `createPreviewPage`. `createNextCanopyContext` is the lower-level, async form.
 
 For a production deployment needing networkless JWT verification (AWS Lambda with no internet), replace the auth setup with `CachingAuthPlugin` and `createClerkJwtVerifier` — see [ARCHITECTURE.md](ARCHITECTURE.md#deployment-architecture).
 
@@ -992,6 +992,17 @@ if (!post) return notFound()
 post.data.title // typed from postSchema
 ```
 
+### Files Beside an Entry
+
+A file that is not an entry, such as a generated profile, can sit in an entry's directory named `<entryId>.<name>`. `readSibling` returns its text under the entry's own access rules, or `null`:
+
+```typescript
+const text = await readSibling('/data/schools', 'profile.json') // <entryId>.profile.json
+const profile = text === null ? null : JSON.parse(text)
+```
+
+It reads no other name and no symlink, and throws past 5 MB or for a name whose last word before the extension reads as an entry id, as many 12-letter words do (`demographics.json`). Reading `meta.physicalPath` yourself skips access checks.
+
 ### Index Entries and URL Resolution
 
 An index entry (slug `"index"`) is the default content for a collection URL, and all three content APIs treat it consistently: `readByUrlPath('/guides')` resolves the index entry in `guides`, `readByUrlPath('/')` the one at the content root, and `readByUrlPath('/guides/index')` returns `null` in any case variant (`/guides/Index`, `/guides/INDEX`) because `.../index` is not a second URL for the entry. `listEntries()` reports `urlPath: '/guides'` (or `'/'`), and `buildContentTree()` generates `path: '/guides'`, by default.
@@ -1175,13 +1186,13 @@ export default async function PostPage({ params }) {
 
 #### Advanced: `getCanopyForBuild()`
 
-`getCanopyForBuild()` is an **advanced escape hatch** returning a context not tied to request headers. Reach for it only when the phase-selecting helpers are not enough — a standalone build script, or scanning the whole content set with `listEntries`/`buildContentTree` outside a page. It also exposes a build-safe `readByUrlPath()` returning `null` for non-entry paths (`/favicon.ico`, `/robots.txt`) instead of throwing, so one `[...slug]` page can resolve real entries and cleanly `notFound()` everything else.
+`getCanopyForBuild()` is an **advanced escape hatch** returning a context not tied to request headers. Reach for it only when the phase-selecting helpers are not enough, as in a standalone build script. It also exposes a build-safe `readByUrlPath()` returning `null` for non-entry paths (`/favicon.ico`, `/robots.txt`).
 
-> **Security note:** `getCanopyForBuild()` runs as a synthetic admin with unrestricted read access, bypassing all branch and path ACLs. Use it only in build-time code paths not exposed to end users at request time. On a **production `server` deployment** (`mode: 'prod'` **and** `deployedAs: 'server'`), its operations **throw if invoked at request time** — a guard rail so the ACL-bypassing reader cannot accidentally serve live requests. The guard intentionally does **not** fire in dev: Next legitimately invokes `generateStaticParams`/`generateMetadata` through the build context during `next dev`, with the same not-build-phase signature as misuse, so a dev guard would false-positive on idiomatic code. Use `getCanopy()`, or the phase-selecting helpers, for request-time reads.
+> **Security note:** `getCanopyForBuild()` runs as a synthetic admin with unrestricted read access, bypassing all branch and path ACLs. Use it only in build-time code paths not exposed to end users at request time. On a **production `server` deployment** (`mode: 'prod'` **and** `deployedAs: 'server'`), its operations **throw if invoked at request time**. They do **not** throw in dev, where Next runs `generateStaticParams`/`generateMetadata` at request time. Use `getCanopy()`, or the phase-selecting helpers, for request-time reads.
 
 ### Phase-Selecting `readByUrlPath` / `read`
 
-The reads `createNextCanopy` returns (`readByUrlPath`, `read`, `listEntries`, `buildContentTree`) use the admin build context during static generation (reading the working tree) and the branch-aware, ACL-enforced runtime context at request time (a branch-clone preview in dev). Call them as in [Load Content by URL Path](#load-content-by-url-path).
+The reads `createNextCanopy` returns (`readByUrlPath`, `read`, `listEntries`, `buildContentTree`, `readSibling`) use the admin build context during static generation (reading the working tree) and the branch-aware, ACL-enforced runtime context at request time (a branch-clone preview in dev). Call them as in [Load Content by URL Path](#load-content-by-url-path).
 
 ### Advanced: Using createContentReader Directly
 
@@ -1756,7 +1767,7 @@ export default createPreviewPage({ views: { post: PostPreview, doc: DocPreview }
 
 It reads from the editor's `?branch=` under the request's ACLs, never creating a branch. Anonymous requests, anything unreadable, and every request on a `deployedAs: 'static'` deployment are 404s. An entry type with no view needs no config: one of your other `withCanopyPreview` views tells the editor, which says "No preview for this entry." Public pages render the same `<PostPreview initialData={data} />`. Wrap views in a `'use client'` module, never in server code. Serve the route with `frame-ancestors 'self'`, not `X-Frame-Options: DENY`, so the editor can frame it.
 
-**Site header and footer.** Views preview without your site's chrome. Pass `layout` to wrap every view, and render the chrome when `chrome` is true: `createPreviewPage({ layout: ({ children, chrome }) => (chrome ? <SiteChrome>{children}</SiteChrome> : children), views })`. The editor's "Show site header and footer" toggle sets it (`?chrome=1`, only under `previewPrefix`); without a `layout` the toggle never appears. If the layout fails, the editor previews without chrome and says so.
+**Site header and footer.** Views preview without your site's chrome. Pass `layout` to wrap every view, and render the chrome when `chrome` is true: `createPreviewPage({ layout: ({ children, chrome }) => (chrome ? <SiteChrome>{children}</SiteChrome> : children), views })`. The editor's "Show site header and footer" toggle sets it (`?chrome=1`, only under `previewPrefix`); without a `layout` the toggle never appears. If the layout fails, the editor previews without chrome and says so. A layout also gets `branch` and `entry`: build navigation from the previewed branch with `onBranch(branch).buildContentTree()`.
 
 Views on this route render after hydration, not on the server, so their images and those in `load`'s server components use the signed-in asset route from the first request. Server output rendered during a preview request carries that prefix; keep it out of cross-request caches (`unstable_cache`, module memos).
 
@@ -1898,7 +1909,7 @@ Return `''` from the transform to drop the field entirely, or use `exclude.where
 **`entryTransforms`** append their markdown after the entry's body and fields, and that content flows automatically into the per-entry file, the collection `all.md`, and any bundle the entry belongs to. Unlike `bodyTransforms` they fire for **every** format, including data-only JSON/YAML entries. Reach for them when an entry should export its own Canopy content **plus** a colocated, machine-generated neighbour. Four things to know:
 
 - **`contentId`** is the entry's stable Base58 ID, the same one embedded in its filename, and invariant when an editor renames the slug. Name sibling artifacts with it so they stay matched across slug changes.
-- **`readSibling(name)`** reads a bare filename colocated in the entry's directory. It rejects slashes, `..` and absolute paths, and resolves `null` for a missing file; the entry's absolute path is never handed out, so it cannot leak into the published output.
+- **`readSibling(name)`** reads a bare filename colocated in the entry's directory. It resolves `null` for a missing file, a symlink, or a name with slashes or `..`, and never hands out the entry's absolute path.
 - **The transform sees one entry, not the whole tree.** Cross-entry context must be built in your own config code.
 - **Appended content is published** at `/ai/...`, so do not append secrets or PII a public reader should not see. And sibling files must exist where the exporter reads: the static build reads your repo checkout, the runtime route handler reads the branch clone, so commit sibling artifacts into your content tree if you rely on the handler.
 
