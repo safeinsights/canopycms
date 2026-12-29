@@ -13,7 +13,7 @@ A schema-driven, branch-aware content management system for git-backed, statical
 
 ## Requirements
 
-- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.5.29`, or `^16.4.5`. This is `canopycms-next`'s `next` peer dependency range — installing outside it triggers your package manager's peer-dependency warning. The 15 and 16 minimums clear Next's published security advisories. Next 13 and 14 have no fix for two critical image-optimization advisories (GHSA-2464-fhr4-w9xw, GHSA-2xp9-vwfh-vxw4), so prefer 15 or 16.
+- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.5.29`, or `^16.4.5`. This is `canopycms-next`'s `next` peer dependency range — installing outside it warns or fails, depending on your package manager. The 15 and 16 minimums clear Next's published security advisories. Next 13 and 14 have no fixed release for critical ones such as GHSA-2464-fhr4-w9xw, so prefer 15 or 16.
 - **React**: `^18.0.0` or `^19.0.0`
 - **Node.js**: `>=22.12.0`, both to consume the published packages and to work in this monorepo (`.nvmrc` pins the major). The packages are ESM-only and reach CommonJS consumers through `require(esm)`, which Node unflagged in 22.12.0, so a CommonJS project cannot load them on anything earlier.
 
@@ -21,7 +21,7 @@ A schema-driven, branch-aware content management system for git-backed, statical
 
 Next 16.2.x, which the range excludes, fork-bombs `next dev --turbopack`: the dev server boots, logs `○ Compiling /`, and the Node process tree self-replicates (255 → 511 → 1023 …) until the machine saturates. It bisects to Turbopack's PostCSS plugin resolution triggering on any imported CSS file — including `@mantine/core/styles.css`, which the CanopyCMS editor depends on, so any adopter using the default editor hits it.
 
-Later versions have not been checked for it. Make your first `next dev --turbopack` after upgrading from 16.1.x in a container with a process limit (`docker run --pids-limit 1024 …`). If it runs away, use `next dev --webpack` and please file an issue.
+Later versions have not been checked for it. Make your first `next dev --turbopack` after upgrading from 16.1.x in a container with a process limit (`docker run --pids-limit 1024 --memory 6g …`). If it runs away, use `next dev --webpack` and please file an issue.
 
 ## Table of Contents
 
