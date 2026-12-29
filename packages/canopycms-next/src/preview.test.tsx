@@ -1,15 +1,27 @@
-import type { ReactElement } from 'react'
+import { Fragment, type ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 // Mocked so this stays a node-environment test: calling the wrapper as a function returns the
 // element it would render, with no DOM.
 vi.mock('canopycms/preview', () => ({
+  PreviewErrorBoundary: () => null,
+  PreviewBody: () => null,
+  usePreviewBody: vi.fn(),
   useCanopyPreview: vi.fn(),
   usePreviewAssetBaseGate: vi.fn(() => true),
 }))
 
-const { useCanopyPreview, usePreviewAssetBaseGate } = await import('canopycms/preview')
+const { PreviewErrorBoundary, useCanopyPreview, usePreviewAssetBaseGate } =
+  await import('canopycms/preview')
 const { withCanopyPreview } = await import('./preview')
+
+type Element = ReactElement<Record<string, unknown>>
+
+/** The view inside the error boundary `withCanopyPreview` renders it in. */
+const viewIn = (element: ReactElement): Element => {
+  expect(element.type).toBe(PreviewErrorBoundary)
+  return (element as Element).props.children as Element
+}
 
 describe('withCanopyPreview', () => {
   it("renders the view with useCanopyPreview's live state for the initial data", async () => {
@@ -18,10 +30,9 @@ describe('withCanopyPreview', () => {
     const View = () => null
     const Preview = withCanopyPreview(View)
 
-    const element = Preview({
-      initialData: { title: 'Saved' },
-      editorOrigin: 'https://cms.example.com',
-    }) as ReactElement<Record<string, unknown>>
+    const element = viewIn(
+      Preview({ initialData: { title: 'Saved' }, editorOrigin: 'https://cms.example.com' }),
+    )
 
     expect(useCanopyPreview).toHaveBeenCalledWith({
       initialData: { title: 'Saved' },
@@ -38,9 +49,7 @@ describe('withCanopyPreview', () => {
     const Preview = withCanopyPreview<{ title: string }, { data: string; fieldProps: string }>(View)
     const extras = { data: 'from the loader', fieldProps: 'also the loader' }
 
-    const element = Preview({ initialData: { title: 'Saved' }, extras }) as ReactElement<
-      Record<string, unknown>
-    >
+    const element = viewIn(Preview({ initialData: { title: 'Saved' }, extras }))
 
     expect(element.props.data).toEqual({ title: 'Draft' })
     expect(element.props.fieldProps).toBeUndefined()
@@ -51,11 +60,40 @@ describe('withCanopyPreview', () => {
     vi.mocked(useCanopyPreview).mockReturnValue({ data: { title: 'Saved' } } as never)
     const Preview = withCanopyPreview(() => null)
 
-    const element = Preview({ initialData: { title: 'Saved' } }) as ReactElement<
-      Record<string, unknown>
-    >
+    const element = viewIn(Preview({ initialData: { title: 'Saved' } }))
 
     expect(element.props.extras).toBeUndefined()
+  })
+
+  describe('error boundary', () => {
+    const state = { data: { title: 'Draft' }, reportError: vi.fn() }
+    const View = () => null
+
+    it('follows the draft and reports through the bridge', () => {
+      vi.mocked(useCanopyPreview).mockReturnValue(state as never)
+      const element = withCanopyPreview(View)({ initialData: { title: 'Saved' } }) as Element
+
+      expect(element.type).toBe(PreviewErrorBoundary)
+      expect(element.props.data).toBe(state.data)
+      expect(element.props.reportError).toBe(state.reportError)
+      expect(element.props.fallback).toBeUndefined()
+    })
+
+    it("renders the site's own fallback", () => {
+      vi.mocked(useCanopyPreview).mockReturnValue(state as never)
+      const errorFallback = (error: Error) => error.message
+      const Preview = withCanopyPreview(View, { errorFallback })
+      const element = Preview({ initialData: { title: 'Saved' } }) as Element
+
+      expect(element.props.fallback).toBe(errorFallback)
+    })
+
+    it('is left out when `errorFallback` is false', () => {
+      vi.mocked(useCanopyPreview).mockReturnValue(state as never)
+      const Preview = withCanopyPreview(View, { errorFallback: false })
+
+      expect(Preview({ initialData: { title: 'Saved' } }).type).toBe(View)
+    })
   })
 
   describe("on createPreviewPage's route", () => {
@@ -75,7 +113,7 @@ describe('withCanopyPreview', () => {
       const element = renderOnRoute(withCanopyPreview(View))
 
       expect(usePreviewAssetBaseGate).toHaveBeenCalledWith('/api/canopycms/assets/raw')
-      expect(element.type).not.toBe(View)
+      expect(element.type).toBe(Fragment)
       expect(element.props.children).toBeUndefined()
     })
 
@@ -84,7 +122,7 @@ describe('withCanopyPreview', () => {
       vi.mocked(useCanopyPreview).mockReturnValue(state as never)
       const View = () => null
 
-      const element = renderOnRoute(withCanopyPreview(View))
+      const element = viewIn(renderOnRoute(withCanopyPreview(View)))
 
       expect(element.type).toBe(View)
       expect(element.props).toEqual({ ...state, extras: undefined })
