@@ -97,10 +97,10 @@ const isStoredBody = (text: unknown, stored: string): boolean =>
 /**
  * What a save of `value` sends. A value made while the body field had another name, such as an old
  * draft, holds the body under a key neither the schema nor the file has. Without the body field,
- * that text is sent as the body if the key is `body` or the text is the stored body, and any other
- * value is refused. Beside a body field that is blank or edited since the read, any text under such a key can be
- * a body the form doesn't show, so the save is refused, unless `creating`: a new file has no body
- * to lose.
+ * that text is sent as the body if it is the only such text and its key is `body` or it is the
+ * stored body; any other value is refused. Beside a body field that is blank or edited since the
+ * read, any text under such a key can be a body the form doesn't show, so the save is refused,
+ * unless the entry was never read or is being created: a new file has no body to lose.
  */
 const writePayloadOf = (
   entry: EditorEntry,
@@ -122,7 +122,6 @@ const writePayloadOf = (
   const texts = strays.filter(({ text }) => text.trim() !== '')
 
   if (bodyField in value) {
-    // Unread, the file's own keys can't be told apart.
     const shownStored = storedBody.trim() !== '' && isStoredBody(value[bodyField], storedBody)
     if (creating || !stored || texts.length === 0 || shownStored) {
       const { body, ...rest } = value
@@ -137,7 +136,10 @@ const writePayloadOf = (
       return buildWritePayload(entry, { ...rest, [bodyField]: from.text })
     }
   }
-  const unshown = texts.map(({ text }) => text).filter((text) => !isStoredBody(text, storedBody))
+  // The stored body can be read again, unless its entry is gone.
+  const unshown = texts
+    .map(({ text }) => text)
+    .filter((text) => creating || !isStoredBody(text, storedBody))
   const fieldError = (message: string) => [{ fieldPath: bodyField, message }]
   if (unshown.length === 0) {
     throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, fieldError(BODY_NOT_LOADED_MESSAGE))

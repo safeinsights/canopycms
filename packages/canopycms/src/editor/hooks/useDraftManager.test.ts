@@ -1255,7 +1255,7 @@ describe('useDraftManager', () => {
           expect(result.current.drafts.abc123def456).toEqual({ title: 'Draft' })
         })
 
-        it('replaces the text a refused save handed back, and takes it down once one saves', async () => {
+        it('replaces the text a refused save handed back, and keeps it up after a save', async () => {
           mockGetEntryVersion.mockReturnValue(100)
           const refusal = (text: string) =>
             new SaveApiError(422, 'Copy it here', undefined, undefined, text)
@@ -1294,7 +1294,7 @@ describe('useDraftManager', () => {
           expect([...up.values()]).toEqual([expect.objectContaining({ note: 'Second' })])
           expect([...up.keys()][0]).toContain(versionedOptions.branchName)
           await save()
-          expect(up.size).toBe(0)
+          expect(up.size).toBe(1)
         })
 
         it('hands back text the form does not show, and still offers the create', async () => {

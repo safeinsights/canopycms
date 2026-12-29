@@ -375,7 +375,7 @@ describe('Editor: a body field not named body', () => {
     const refusal = await waitFor(() => {
       const shown = vi
         .mocked(notifications.show)
-        .mock.calls.find(([toast]) => toast.title === 'Save rejected')
+        .mock.calls.find(([toast]) => toast.title === '"hello" not saved')
       expect(shown).toBeDefined()
       return shown![0]
     })
@@ -399,7 +399,7 @@ describe('Editor: a body field not named body', () => {
     await save()
     await waitFor(() =>
       expect(vi.mocked(notifications.show)).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'Save rejected', autoClose: false }),
+        expect.objectContaining({ title: '"hello" not saved', autoClose: false }),
       ),
     )
     expect(saves).toEqual([])

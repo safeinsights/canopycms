@@ -862,15 +862,16 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
   }
 
   /**
-   * Hands back text a save refused because no field shows it (`SaveApiError.unshownText`). A
-   * refresh or discard leaves it up, as it can then hold the only copy; a save takes it down.
+   * Hands back text a save refused because no field shows it (`SaveApiError.unshownText`). Up until
+   * dismissed: after a refresh it can hold the only copy, which a later save need not include.
    */
-  const showUnshownText = (branch: string, id: string, message: string, text: string) => {
+  const showUnshownText = (branch: string, entry: EditorEntry, message: string, text: string) => {
+    const id = unshownTextToastId(branch, entry.contentId)
     // Hidden first: a toast already up under the id would keep its earlier text.
-    notifications.hide(unshownTextToastId(branch, id))
+    notifications.hide(id)
     notifications.show({
-      id: unshownTextToastId(branch, id),
-      title: 'Save rejected',
+      id,
+      title: `"${entry.label}" not saved`,
       message: createElement(NoteNotSavedMessage, { message, note: text, hint: '', noun: 'text' }),
       color: 'red',
       autoClose: false,
@@ -906,10 +907,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
           return equal(latest, value) ? rest : { ...rest, [created.contentId]: latest }
         })
       }
-      if (created) {
-        settleEntry(id)
-        notifications.hide(unshownTextToastId(branch, id))
-      }
+      if (created) settleEntry(id)
       notifications.show({
         message: created ? 'Saved as a new entry' : RECREATED_NOT_LISTED_MESSAGE,
         color: 'green',
@@ -925,7 +923,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         showEntryGone(entry, branch, RECREATE_TIMED_OUT_MESSAGE)
       } else if (err instanceof SaveApiError && err.unshownText) {
         showEntryGone(entry, branch)
-        showUnshownText(branch, id, err.message, err.unshownText)
+        showUnshownText(branch, entry, err.message, err.unshownText)
       } else {
         showEntryGone(
           entry,
@@ -1082,7 +1080,6 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       }
       hideEntryGone(currentId)
       settleEntry(currentId)
-      notifications.hide(unshownTextToastId(branch, currentId))
       // Said on the Save button, not in a toast.
       setLastSaved((prev) => ({ branch, contentId: currentId, seq: (prev?.seq ?? 0) + 1 }))
       options.onSaved?.()
@@ -1186,7 +1183,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         const lostBranch = isBranchLockout(err)
         const refusal = err instanceof SaveApiError ? err : undefined
         if (refusal?.unshownText) {
-          showUnshownText(branch, currentId, refusal.message, refusal.unshownText)
+          showUnshownText(branch, entry, refusal.message, refusal.unshownText)
         } else {
           notifications.show({
             ...(lostBranch ? { id: branchLockoutToastId(branch) } : {}),

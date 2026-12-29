@@ -2198,6 +2198,9 @@ describe('useEntryManager', () => {
           serverMessage: BODY_UNSHOWN_CREATING_MESSAGE,
           unshownText: 'Edited',
         })
+        await expect(
+          result.current.recreateEntry(read, { prose: 'Stored', aside: 'Two' }),
+        ).rejects.toMatchObject({ unshownText: 'Stored\n\nTwo' })
         expect(mockClient.content.write.mock.calls.length).toBe(writes)
       })
 
