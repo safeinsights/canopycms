@@ -274,8 +274,7 @@ describe('canopycms init', () => {
     await init(defaultOpts(tmpDir, { staticBuild: true }))
 
     const config = await fs.readFile(path.join(tmpDir, 'next.config.ts'), 'utf-8')
-    expect(config).toContain('CANOPY_BUILD')
-    expect(config).toContain('staticBuild')
+    expect(config).toMatch(/^\s+build: process\.env\.CANOPY_BUILD,$/m)
   })
 
   it('uses .server extensions for CMS-only files when staticBuild is true', async () => {

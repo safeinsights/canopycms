@@ -105,6 +105,25 @@ export interface WithCanopyOptions {
   /** Additional packages to transpile beyond the Canopy defaults. */
   packages?: string[]
   /**
+   * Which half of a dual-build site this build is, normally `process.env.CANOPY_BUILD`:
+   *
+   * - `'static'`: the public site. Sets `output: 'export'` and implies `staticBuild: true`.
+   * - `'cms'`: the editor server. Sets `output: 'standalone'` unless your config has an `output`
+   *   key (`output: undefined` for a platform that builds its own server bundle), and applies
+   *   `editorAssetPrefix`.
+   * - unset or empty (`next dev`, a plain `next build`): changes nothing.
+   *
+   * Any other value throws, since a misspelled `'static'` would build the editor into the public
+   * site. Do not combine it with `staticBuild`.
+   */
+  build?: string
+  /**
+   * Next's `assetPrefix` for the `'cms'` build only, such as `'/edit-assets'`: needed when one
+   * hostname serves both halves, so the editor's chunks do not resolve to the public site's
+   * `/_next/static`. Pass the same value to `canopycms-cdk`'s `attachTo`. Requires `build`.
+   */
+  editorAssetPrefix?: string
+  /**
    * Set to `true` for static export builds to exclude CMS-only pages.
    *
    * When `false` (default): adds `server.ts` and `server.tsx` to `pageExtensions`,
@@ -116,13 +135,52 @@ export interface WithCanopyOptions {
    * (e.g. `page.static.tsx`) while ignoring `.server.*` CMS-only files. It also lets
    * `CANOPY_BUILD_ID` pin Next's build id, so a content-addressed artifact is reproducible.
    *
-   * @example
-   * ```ts
-   * const isCmsBuild = process.env.CANOPY_BUILD === 'cms'
-   * export default withCanopy({}, { staticBuild: !isCmsBuild })
-   * ```
+   * `build` sets this for you; use it alone only when you switch `output` yourself.
    */
   staticBuild?: boolean
+}
+
+/** `nextConfig` and `options` with `build` and `editorAssetPrefix` applied; see `WithCanopyOptions`. */
+function applyBuild(
+  nextConfig: NextConfig,
+  options: WithCanopyOptions,
+): { config: NextConfig; staticBuild: boolean } {
+  const { build, editorAssetPrefix, staticBuild } = options
+  if (editorAssetPrefix !== undefined) {
+    // An option key with an undefined value is `next dev`; no key at all is a forgotten option.
+    if (!('build' in options)) {
+      throw new Error(
+        "CanopyCMS: withCanopy's editorAssetPrefix applies only to the 'cms' build, so it needs " +
+          'the build option too: { build: process.env.CANOPY_BUILD, editorAssetPrefix }.',
+      )
+    }
+    if (!/^(?:\/[^/]+)+$/.test(editorAssetPrefix)) {
+      throw new Error(
+        `CanopyCMS: withCanopy's editorAssetPrefix must be a path below the root with no trailing ` +
+          `slash, such as '/edit-assets', got ${JSON.stringify(editorAssetPrefix)}.`,
+      )
+    }
+  }
+  if (!build) return { config: nextConfig, staticBuild: staticBuild ?? false }
+  if (staticBuild !== undefined) {
+    throw new Error(
+      'CanopyCMS: withCanopy takes build or staticBuild, not both: build already sets it.',
+    )
+  }
+  if (build === 'static') return { config: { ...nextConfig, output: 'export' }, staticBuild: true }
+  if (build === 'cms') {
+    return {
+      config: {
+        output: 'standalone',
+        ...nextConfig,
+        ...(editorAssetPrefix !== undefined ? { assetPrefix: editorAssetPrefix } : {}),
+      },
+      staticBuild: false,
+    }
+  }
+  throw new Error(
+    `CanopyCMS: withCanopy's build must be 'static', 'cms' or unset, got ${JSON.stringify(build)}.`,
+  )
 }
 
 /**
@@ -310,10 +368,10 @@ let warnedAboutSharpTracing = false
  */
 function sharpTracingConfig(
   nextConfig: NextConfig,
-  options: WithCanopyOptions,
+  staticBuild: boolean,
 ): Pick<NextConfig, 'outputFileTracingIncludes' | 'experimental'> {
   // A static export has no server, so there is nothing to trace for.
-  if (options.staticBuild || nextConfig.output === 'export') return {}
+  if (staticBuild || nextConfig.output === 'export') return {}
 
   const projectDir = process.cwd()
   const nextMajor = installedNextMajor(projectDir)
@@ -417,7 +475,8 @@ function sharpTracingConfig(
  * - Resolves React to one copy from your project root, avoiding "Invalid hook call" crashes when
  *   canopycms packages are linked via `file:`/`npm link` (the bundler would otherwise follow the
  *   symlink to a second React copy); a no-op otherwise, since it resolves to the React you already use.
- * - With `staticBuild: true`, honors `CANOPY_BUILD_ID` as a reproducible build id (Next
+ * - With `build`, sets `output` for each half of a dual-build site and `assetPrefix` for the editor's.
+ * - With `staticBuild: true` (or `build: 'static'`), honors `CANOPY_BUILD_ID` as a reproducible build id (Next
  *   defaults to a random one); unset, or off a static build, Next's default stands.
  * - Outside a static export, adds sharp's libvips directory to `outputFileTracingIncludes['/**']`
  *   (kept under `experimental` on Next 13/14 or legacy spellings; your own includes stay), so a
@@ -436,9 +495,10 @@ function sharpTracingConfig(
  * ```
  */
 export function withCanopy(
-  nextConfig: NextConfig = {},
+  hostConfig: NextConfig = {},
   options: WithCanopyOptions = {},
 ): NextConfig {
+  const { config: nextConfig, staticBuild } = applyBuild(hostConfig, options)
   const resolve = createRequire(path.join(process.cwd(), 'noop.js')).resolve
   const installedOptional = OPTIONAL_PACKAGES.filter((pkg) => {
     try {
@@ -526,7 +586,7 @@ export function withCanopy(
   const pageExtensions = [
     ...new Set([
       ...(nextConfig.pageExtensions ?? NEXTJS_DEFAULT_PAGE_EXTENSIONS),
-      ...(options.staticBuild ? STATIC_PAGE_EXTENSIONS : CMS_PAGE_EXTENSIONS),
+      ...(staticBuild ? STATIC_PAGE_EXTENSIONS : CMS_PAGE_EXTENSIONS),
     ]),
   ]
 
@@ -547,7 +607,7 @@ export function withCanopy(
   // verbatim (`next/dist/build/generate-build-id.js`) — which is what makes a hex tree hash usable
   // as a build id at all. Do not "helpfully" route this through the fallback.
   const generateBuildId =
-    nextConfig.generateBuildId ?? (options.staticBuild ? resolveStaticBuildId : undefined)
+    nextConfig.generateBuildId ?? (staticBuild ? resolveStaticBuildId : undefined)
 
   // Next substitutes `env` into every bundle at build time, where the API client and the editor's
   // preview URLs read it (`readTrailingSlashEnv` in canopycms's `utils/url-prefix.ts`).
@@ -561,7 +621,7 @@ export function withCanopy(
     pageExtensions,
     webpack,
     rewrites: withAssetsRewrite(nextConfig.rewrites),
-    ...sharpTracingConfig(nextConfig, options),
+    ...sharpTracingConfig(nextConfig, staticBuild),
     // Spread conditionally: emitting `generateBuildId: undefined` would be a key Next has to
     // reason about, where absence is unambiguous.
     ...(generateBuildId ? { generateBuildId } : {}),
