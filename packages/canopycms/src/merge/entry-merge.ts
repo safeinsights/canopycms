@@ -654,11 +654,7 @@ function withListKey(
 const withBody = (side: MergeSide, bodyName: string): Record<string, unknown> =>
   side.body === undefined ? side.data : { ...side.data, [bodyName]: side.body }
 
-/**
- * True when merging two texts may have broken their MDX: the merged one is not known to parse, and
- * neither side is known not to. One too costly to read counts as not known, so it is a conflict
- * for a person rather than a guess.
- */
+/** A text too costly to read may or may not parse, so it counts as broken by the merge, not before. */
 function mayHaveBrokenMdx(merged: string, a: string, b: string): boolean {
   const tree = readMarkdownBody(merged, 'mdx')
   if (tree !== undefined && tree !== UNREAD) return false
