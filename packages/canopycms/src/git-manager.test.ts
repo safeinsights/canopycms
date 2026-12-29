@@ -122,8 +122,7 @@ describe('GitManager.ensureLocalSimulatedRemote', () => {
 
   it('is idempotent - does not recreate if remote already exists', async () => {
     // Setup
-    const git = simpleGit({ baseDir: tmpDir })
-    await git.init()
+    const git = await initTestRepo(tmpDir)
     await git.raw(['branch', '-M', 'main'])
     await fs.writeFile(path.join(tmpDir, 'test.txt'), 'hello', 'utf8')
     await git.add(['.'])
@@ -479,8 +478,7 @@ describe('GitManager.ensureLocalSimulatedRemote', () => {
 
   it('throws error if baseBranch does not exist locally', async () => {
     // Setup: create repo with commit on main, but ask for develop
-    const git = simpleGit({ baseDir: tmpDir })
-    await git.init()
+    const git = await initTestRepo(tmpDir)
     await git.raw(['branch', '-M', 'main'])
     await fs.writeFile(path.join(tmpDir, 'test.txt'), 'hello', 'utf8')
     await git.add(['.'])
@@ -666,8 +664,7 @@ describe('GitManager.resolveRemoteUrl', () => {
 
   it('auto-initializes and returns local remote path for dev mode', async () => {
     // Setup: create git repo in tmpDir with commit
-    const git = simpleGit({ baseDir: tmpDir })
-    await git.init()
+    const git = await initTestRepo(tmpDir)
     await git.raw(['branch', '-M', 'main'])
     await fs.writeFile(path.join(tmpDir, 'test.txt'), 'hello', 'utf8')
     await git.add(['.'])
