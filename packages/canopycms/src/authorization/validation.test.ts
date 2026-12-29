@@ -132,6 +132,8 @@ describe('authorization validation', () => {
       ['an extglob ?()', 'content/?(a|b)/x', 'one rule for each path'],
       ['an extglob @()', 'content/@(a|b)/x', 'one rule for each path'],
       ['an extglob !()', 'content/!(a|b)/x', 'one rule for each path'],
+      ['a named character class', 'content/[[:alpha:]]-x', 'plain range'],
+      ['a named character class in a range', 'content/*[a[:digit:]]*', 'plain range'],
       ['three * in a name', 'content/posts/*-*-*', 'folder or entry name'],
       ['three * in a middle name', 'content/*a*b*/x', 'folder or entry name'],
       ['three adjacent *', 'content/***/x', 'folder or entry name'],
@@ -142,8 +144,9 @@ describe('authorization validation', () => {
     })
   })
 
-  it('cuts a long rule short in a message', () => {
+  it('quotes a rule on one short line', () => {
     expect(quoteRulePath('content/hr/**')).toBe('"content/hr/**"')
     expect(quoteRulePath('a'.repeat(5000)).length).toBeLessThan(100)
+    expect(quoteRulePath('content/{a\n[ERROR] b')).not.toContain('\n')
   })
 })

@@ -74,6 +74,7 @@ import {
   type Slug,
   type ContentId,
   validateAndNormalizePath,
+  MAX_PATH_NAME_LENGTH,
 } from './paths'
 
 /**
@@ -265,7 +266,8 @@ export function getDefaultEntryType(
 }
 
 /**
- * Rejects slashes and backslashes -- the path-traversal guard: a slug is one filename segment.
+ * Rejects slashes and backslashes -- the path-traversal guard: a slug is one filename segment --
+ * and a slug longer than any file name.
  *
  * Deliberately WEAKER than `parseSlug`, because this runs on every resolution, reads included
  * (`buildPaths`), so it can only require what must be true of content already on disk: content
@@ -275,6 +277,12 @@ export function getDefaultEntryType(
  * into unreachable data.
  */
 function validateSlug(slug: string): void {
+  if (slug.length > MAX_PATH_NAME_LENGTH) {
+    throw new ContentStoreError(
+      `Slug too long (max ${MAX_PATH_NAME_LENGTH} characters)`,
+      'VALIDATION',
+    )
+  }
   if (slug.includes('/')) {
     throw new ContentStoreError(
       'Slugs cannot contain forward slashes. Use nested collections instead.',
