@@ -146,6 +146,7 @@ describe('canopycms-next server entrypoints', () => {
     expect(walk().reached).toEqual(
       expect.arrayContaining([
         'canopycms-next/src/context-wrapper.ts',
+        'canopycms-next/src/next-canopy.ts',
         'canopycms-next/src/preview-page.tsx',
         'canopycms/src/server.ts',
       ]),
