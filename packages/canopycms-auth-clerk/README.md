@@ -14,11 +14,11 @@ npm install canopycms canopycms-auth-clerk @clerk/nextjs
 
 ### Basic Setup
 
-In `app/lib/canopy.ts`, pass the plugin to `createNextCanopyContext` and re-export its
-handler from your catch-all API route:
+In `app/lib/canopy.ts`, pass the plugin to `createNextCanopy` and export its
+`routeHandlers` from your catch-all API route:
 
 ```typescript
-import { createNextCanopyContext } from 'canopycms-next'
+import { createNextCanopy } from 'canopycms-next'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
 import config from '../../canopycms.config'
 import { entrySchemaRegistry } from '../schemas'
@@ -27,13 +27,11 @@ const authPlugin = createClerkAuthPlugin({
   useOrganizationsAsGroups: true, // Map Clerk organizations to CMS groups
 })
 
-const canopyContextPromise = createNextCanopyContext({
+export const { getCanopy, readByUrlPath, routeHandlers } = createNextCanopy({
   config: config.server,
   authPlugin,
   entrySchemaRegistry,
 })
-
-export const getHandler = async () => (await canopyContextPromise).handler
 ```
 
 `apps/example1/app/lib/canopy.ts` is the full reference wiring, including the
@@ -102,7 +100,7 @@ interface ClerkAuthConfig {
 }
 ```
 
-Under `createNextCanopyContext` in prod and dev mode, requests are verified by
+Under `createNextCanopy` in prod and dev mode, requests are verified by
 `verifyTokenOnly()` from `jwtKey` alone, with no network. `secretKey` is read only where
 Clerk's API is called: refreshing the user/group cache (the worker, in prod) and
 `authenticate()` when the plugin is used unwrapped. A deployed CMS runtime therefore needs

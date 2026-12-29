@@ -52,11 +52,21 @@ export async function createBuildCanopy(
     listEntries,
     read,
     readByUrlPath,
+    readSibling,
+    onBranch,
     services: contextServices,
   } = await createCanopyContext({
     services,
     extractUser: async () => STATIC_DEPLOY_USER,
   }).getContext()
 
-  return { buildContentTree, listEntries, read, readByUrlPath, services: contextServices }
+  return {
+    buildContentTree,
+    listEntries,
+    read,
+    readByUrlPath,
+    readSibling,
+    onBranch,
+    services: contextServices,
+  }
 }

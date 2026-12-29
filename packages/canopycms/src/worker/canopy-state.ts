@@ -1,6 +1,9 @@
 import type { FileStatusResult, SimpleGit, StatusResult } from 'simple-git'
 
+import { BranchMetadataCorruptError } from '../branch-metadata-error'
 import { SCHEMA_CACHE_FILE } from '../branch-schema-cache'
+import { getErrorMessage, redactCredentials } from '../utils/error'
+import { escapeForLog } from '../utils/escape-text'
 import { CANOPY_META_DIR, isCanopyInternalPath } from '../utils/git'
 
 /**
@@ -19,7 +22,30 @@ export const TRACKED_CANOPY_STATE_FIX =
 export const MAX_REPORTED_PATHS = 10
 
 /** The schema cache's location in a clone before it moved under `.git/` (branch-schema-cache.ts). */
-export const RETIRED_SCHEMA_CACHE_PATH = `${CANOPY_META_DIR}/${SCHEMA_CACHE_FILE}`
+const RETIRED_SCHEMA_CACHE_PATH = `${CANOPY_META_DIR}/${SCHEMA_CACHE_FILE}`
+
+/** As much of one path as a message lists. */
+const MAX_LISTED_PATH_LENGTH = 200
+
+/** A short, one-line list of paths from a commit, safe in a log line and on branch metadata. */
+export function listPaths(paths: readonly string[]): string {
+  return paths
+    .slice(0, MAX_REPORTED_PATHS)
+    .map((file) => escapeForLog(file).slice(0, MAX_LISTED_PATH_LENGTH))
+    .join(', ')
+}
+
+/**
+ * [REDACT] What went wrong with a branch, for worker-status.json and `rebaseFailure`, which the
+ * browser reads. A corrupt branch.json's own message names the workspace's path; its cause does not.
+ */
+export function describeForStatus(err: unknown): string {
+  return redactCredentials(
+    err instanceof BranchMetadataCorruptError
+      ? `Corrupt branch metadata: ${err.parseCause}`
+      : getErrorMessage(err),
+  )
+}
 
 export function isUntracked(file: FileStatusResult): boolean {
   return file.index === '?' && file.working_dir === '?'
@@ -28,6 +54,14 @@ export function isUntracked(file: FileStatusResult): boolean {
 /** NUL-separated git output, which is never quoted, unlike `core.quotePath` line output. */
 function splitNul(out: string): string[] {
   return out.split('\0').filter((entry) => entry.length > 0)
+}
+
+/** `git diff-tree -z --name-status` output as status and path pairs. */
+function splitNulFields(out: string): [status: string, file: string][] {
+  const fields = splitNul(out)
+  const pairs: [string, string][] = []
+  for (let i = 0; i + 1 < fields.length; i += 2) pairs.push([fields[i], fields[i + 1]])
+  return pairs
 }
 
 /** Files under `.canopy-meta/` that the clone's index tracks. */
@@ -51,6 +85,67 @@ export async function restoreRetiredSchemaCache(
   if (!entry || entry.index === '?' || entry.index === 'A') return false
   await git.raw(['checkout', 'HEAD', '--', RETIRED_SCHEMA_CACHE_PATH])
   return true
+}
+
+/** What moving a clone from one commit to another would do to canopycms's own state in it. */
+interface IncomingCanopyState {
+  /** Paths the move writes: a file or a link at `.canopy-meta` itself, or anything under it. */
+  written: string[]
+  /** Paths the move stops tracking, so deletes. */
+  deleted: string[]
+}
+
+/**
+ * What moving the clone `git` runs in from `from` to `to` would do to `.canopy-meta`.
+ * `.git/info/exclude` hides that state, and git overwrites an ignored file without asking, so every
+ * way of taking commits into a clone checks this first, under the locks it holds for the move. The
+ * retired schema cache is left out: nothing reads it.
+ */
+export async function readIncomingCanopyState(
+  git: SimpleGit,
+  from: string,
+  to: string,
+): Promise<IncomingCanopyState> {
+  const fields = splitNulFields(
+    await git.raw([
+      'diff-tree',
+      '-r',
+      '-z',
+      '--name-status',
+      '--no-renames',
+      '--end-of-options',
+      from,
+      to,
+    ]),
+  )
+  const incoming: IncomingCanopyState = { written: [], deleted: [] }
+  for (const [status, file] of fields) {
+    if (!isCanopyInternalPath(file) || file === RETIRED_SCHEMA_CACHE_PATH) continue
+    if (status === 'D') incoming.deleted.push(file)
+    else incoming.written.push(file)
+  }
+  return incoming
+}
+
+/** `written` paths (see {@link readIncomingCanopyState}) as a refusal an operator can act on. */
+export function writtenCanopyStateReason(written: readonly string[]): string {
+  return (
+    `Commits coming into this branch change canopycms's own state, which must not be committed ` +
+    `(${listPaths(written)}). Nothing was brought in. To fix, ${TRACKED_CANOPY_STATE_FIX}.`
+  )
+}
+
+/**
+ * The refusal for a rebase or a base fast-forward, or null when it may go ahead. Deletions pass:
+ * the base refresh untracks those paths first, and a rebase refuses to start over a changed one.
+ */
+export async function refuseIncomingCanopyState(
+  git: SimpleGit,
+  from: string,
+  to: string,
+): Promise<string | null> {
+  const { written } = await readIncomingCanopyState(git, from, to)
+  return written.length > 0 ? writtenCanopyStateReason(written) : null
 }
 
 /**

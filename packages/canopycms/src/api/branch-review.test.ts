@@ -56,8 +56,11 @@ vi.mock('../utils/content-write-lock', async (importOriginal) => {
   const original = await importOriginal<typeof import('../utils/content-write-lock')>()
   return {
     ...original,
-    withContentWriteLock: <T>(_root: string, fn: () => Promise<T>) => {
-      if (!lockBusy.next) return fn()
+    withContentWriteLock: <T>(
+      _root: string,
+      fn: (lease: { assertHeld: () => Promise<void> }) => Promise<T>,
+    ) => {
+      if (!lockBusy.next) return fn({ assertHeld: async () => {} })
       lockBusy.next = false
       return Promise.reject(new original.ContentWriteLockBusyError())
     },

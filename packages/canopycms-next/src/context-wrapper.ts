@@ -1,18 +1,21 @@
 import path from 'node:path'
-import { cache } from 'react'
-import { headers } from 'next/headers'
+// With the extension, because `next` has no `exports` map, so Node resolves only the file name.
+import { headers } from 'next/headers.js'
 import {
+  bindReadsToBranch,
   createCanopyContext,
   isBuildMode,
   startDevContentWatcher,
   type CanopyContext,
   type CanopyBuildContext,
   type CanopyServices,
+  type BranchReads,
   type BuildContentTreeOptions,
   type ContentTreeNode,
   type DefaultEntryTypes,
   type ListEntriesOptions,
   type ListEntriesItem,
+  type ReadByUrlPathOptions,
   createCanopyServices,
   createAssetStore,
   operatingStrategy,
@@ -25,6 +28,7 @@ import { CachingAuthPlugin, FileBasedAuthCache } from 'canopycms/auth/cache'
 import type { Metadata, MetadataRoute } from 'next'
 import type { ReactElement } from 'react'
 import { createCanopyCatchAllHandler } from './adapter'
+import { cache } from './request-cache'
 import {
   createPreviewPageFor,
   type CreatePreviewPageOptions,
@@ -109,8 +113,7 @@ export function guardBuildContext(
       )
     }
   }
-  return {
-    services: buildCtx.services,
+  const guarded: Pick<CanopyBuildContext, keyof BranchReads> = {
     buildContentTree: <T = unknown, TEntryTypes = DefaultEntryTypes>(
       options?: BuildContentTreeOptions<T, TEntryTypes>,
     ): Promise<ContentTreeNode<T>[]> => {
@@ -136,11 +139,21 @@ export function guardBuildContext(
     },
     readByUrlPath: <T = unknown>(
       urlPath: string,
-      options?: { branch?: string; resolveReferences?: boolean },
+      options?: ReadByUrlPathOptions & { branch?: string },
     ) => {
       assertBuildPhase('readByUrlPath')
       return buildCtx.readByUrlPath<T>(urlPath, options)
     },
+    readSibling: (urlPath, name, options) => {
+      assertBuildPhase('readSibling')
+      return buildCtx.readSibling(urlPath, name, options)
+    },
+  }
+  return {
+    ...guarded,
+    // Bound over the guarded reads: `buildCtx.onBranch` would hand out unguarded ones.
+    onBranch: (branch) => bindReadsToBranch(guarded, branch),
+    services: buildCtx.services,
   }
 }
 
@@ -192,6 +205,16 @@ export interface NextCanopyContextResult {
    * branch's entries show in preview — see `CanopyContext['listEntries']`.
    */
   listEntries: CanopyContext['listEntries']
+  /** Phase-selecting `buildContentTree`, on the same terms as `listEntries`. */
+  buildContentTree: CanopyContext['buildContentTree']
+  /** Phase-selecting `readSibling`: a file kept beside an entry, under that entry's access rules. */
+  readSibling: CanopyContext['readSibling']
+  /**
+   * The phase-selecting reads with `branch` already applied, so one loader serves a public
+   * page (`onBranch()`) and its preview (`onBranch(branch)` in a `previewView`'s `load`). Branch
+   * and path access are checked as for any read naming that branch.
+   */
+  onBranch: CanopyContext['onBranch']
   /**
    * Build the array Next's `generateStaticParams` expects from CanopyCMS content. Enumeration-only
    * (reads the set of routable paths, never entry content) and closes over the build context, so your
@@ -232,7 +255,7 @@ export interface NextCanopyContextResult {
    * Each view is made by `withCanopyPreview` (`canopycms-next/preview`) in a `'use client'` module.
    * It renders each entry from the `?branch=` the editor names, through `views[entryType]` with
    * the live draft. Reads are request-scoped and ACL-checked, and an anonymous request or anything
-   * not readable is a 404.
+   * missing or forbidden is a 404.
    * A view that needs more server reads is `previewView({ view, load })`: `load` runs after the
    * entry is read and its result arrives as the view's `extras` prop.
    */
@@ -244,6 +267,17 @@ export interface NextCanopyContextResult {
   /** Underlying services (rarely needed directly) */
   services: CanopyServices
 }
+
+/** @internal `entryToMetadata` reading the SEO field location from `config.seo`. */
+export const bindEntryToMetadata =
+  (config: Pick<CanopyConfig, 'seo'>): NextCanopyContextResult['entryToMetadata'] =>
+  (entryData, callOptions = {}) => {
+    const seoLocation = mergeSeoFieldLocation(config.seo, {
+      fields: callOptions.fields,
+      group: callOptions.group,
+    })
+    return entryToMetadataCore(entryData, { ...callOptions, ...seoLocation })
+  }
 
 /**
  * Create the Next.js-specific wrapper around the core context: React `cache()` per-request
@@ -375,12 +409,9 @@ export async function createNextCanopyContext(
       buildContextPromise = buildContext
         .getContext()
         .then(
-          ({ buildContentTree, listEntries, read, readByUrlPath, services }): CanopyBuildContext =>
-            // Guard so these reads throw if used at request time on a `server` deployment.
-            guardBuildContext(
-              { buildContentTree, listEntries, read, readByUrlPath, services },
-              options.config,
-            ),
+          // Guard so these reads throw if used at request time on a `server` deployment. It returns
+          // a new object, so `user` is dropped here.
+          (context): CanopyBuildContext => guardBuildContext(context, options.config),
         )
         .catch((err) => {
           buildContextPromise = null
@@ -394,7 +425,7 @@ export async function createNextCanopyContext(
   // time. Lets page code resolve content without hand-picking the admin build context.
   const readByUrlPath: CanopyContext['readByUrlPath'] = async <T = unknown>(
     urlPath: string,
-    opts?: { branch?: string; resolveReferences?: boolean },
+    opts?: ReadByUrlPathOptions & { branch?: string },
   ) => {
     const ctx = isBuildMode() ? await getCanopyForBuild() : await getCanopy()
     return ctx.readByUrlPath<T>(urlPath, opts)
@@ -414,6 +445,19 @@ export async function createNextCanopyContext(
     const ctx = isBuildMode() ? await getCanopyForBuild() : await getCanopy()
     return ctx.listEntries<T>(opts)
   }
+  const buildContentTree: CanopyContext['buildContentTree'] = async <
+    T = unknown,
+    TEntryTypes = DefaultEntryTypes,
+  >(
+    opts?: BuildContentTreeOptions<T, TEntryTypes> & { branch?: string },
+  ) => {
+    const ctx = isBuildMode() ? await getCanopyForBuild() : await getCanopy()
+    return ctx.buildContentTree<T, TEntryTypes>(opts)
+  }
+  const readSibling: CanopyContext['readSibling'] = async (...args) => {
+    const ctx = isBuildMode() ? await getCanopyForBuild() : await getCanopy()
+    return ctx.readSibling(...args)
+  }
 
   // Enumeration-only static-params helper, bound to the (guarded) build context so page modules don't
   // import the admin context just to list paths. generateStaticParams is build-only, so this is safe.
@@ -432,17 +476,6 @@ export async function createNextCanopyContext(
     })
   }
 
-  const boundEntryToMetadata = (
-    entryData: unknown,
-    callOptions: EntryToMetadataOptions = {},
-  ): Metadata => {
-    const seoLocation = mergeSeoFieldLocation(options.config.seo, {
-      fields: callOptions.fields,
-      group: callOptions.group,
-    })
-    return entryToMetadataCore(entryData, { ...callOptions, ...seoLocation })
-  }
-
   const handler = createCanopyCatchAllHandler({
     ...options,
     authPlugin,
@@ -456,9 +489,16 @@ export async function createNextCanopyContext(
     readByUrlPath,
     read,
     listEntries,
+    buildContentTree,
+    readSibling,
+    onBranch: (branch) =>
+      bindReadsToBranch(
+        { read, readByUrlPath, listEntries, buildContentTree, readSibling },
+        branch,
+      ),
     generateContentStaticParams,
     generateContentSitemap: boundGenerateContentSitemap,
-    entryToMetadata: boundEntryToMetadata,
+    entryToMetadata: bindEntryToMetadata(options.config),
     createPreviewPage: (previewOptions) =>
       createPreviewPageFor(getCanopy, previewOptions, options.config),
     handler,

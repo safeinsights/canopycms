@@ -1,8 +1,8 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { atomicWriteFile } from './utils/atomic-write'
-import { getErrorMessage, isNodeError } from './utils/error'
+import { assertUnlinkedState, openRegularFile } from './utils/contained-file'
+import { getErrorMessage } from './utils/error'
 import { createDebugLogger } from './utils/debug'
 import { canopyLogWarn } from './utils/logger'
 
@@ -25,7 +25,7 @@ import { canopyLogWarn } from './utils/logger'
  * - `mustSucceed` bumps explicit invalidations, where a swallowed failure
  *   means indefinite staleness; bulk `finally`-block callers take the default
  *   log-and-swallow hint bump.
- * - A marker read error other than ENOENT stays distinct from "never bumped":
+ * - A marker read error, unlike a missing or linked marker, stays distinct from "never bumped":
  *   the consumer serves the fresh scan but skips persisting a snapshot whose
  *   token it cannot attribute to that scan.
  *
@@ -69,7 +69,9 @@ export async function bumpResourceGeneration(
 ): Promise<string | null> {
   const token = randomUUID()
   try {
-    await atomicWriteFile(resourceGenerationPath(root, resource), token)
+    const marker = resourceGenerationPath(root, resource)
+    await assertUnlinkedState(path.resolve(root), path.dirname(marker))
+    await atomicWriteFile(marker, token)
     return token
   } catch (err) {
     canopyLogWarn(
@@ -91,19 +93,18 @@ export async function bumpResourceGeneration(
 export type GenerationReadResult = { ok: true; token: string | null } | { ok: false }
 
 /**
- * Read the current generation token for `resource` under `root`. ENOENT maps to
- * `{ok: true, token: null}`, the "never bumped" state; every other read error
- * maps to `{ok: false}`.
+ * Read the current generation token for `resource` under `root`. A missing marker,
+ * or a link, maps to `{ok: true, token: null}`, the "never bumped" state; a read
+ * error maps to `{ok: false}`.
  */
 export async function readResourceGeneration(
   root: string,
   resource: string,
 ): Promise<GenerationReadResult> {
   try {
-    const token = await fs.readFile(resourceGenerationPath(root, resource), 'utf-8')
-    return { ok: true, token }
+    const file = await openRegularFile(resourceGenerationPath(root, resource))
+    return { ok: true, token: file ? file.bytes.toString('utf8') : null }
   } catch (err) {
-    if (isNodeError(err) && err.code === 'ENOENT') return { ok: true, token: null }
     log.warn('generation', `Failed to read ${resource} generation for ${root}`, {
       error: getErrorMessage(err),
     })

@@ -27,3 +27,9 @@ export const ENTRY_CHANGED_MESSAGE =
  */
 export const ENTRY_GONE_MESSAGE =
   'This entry was deleted or moved since you opened it, so your changes were not saved.'
+
+/**
+ * Ends the refusal of an entry too large to save. Shared with the editor, whose Save all says the
+ * same for every entry at once, so drops it from each.
+ */
+export const CHANGES_KEPT_MESSAGE = 'Your changes are kept.'

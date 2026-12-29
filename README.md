@@ -55,8 +55,7 @@ npx canopycms init
 
 The CLI asks for:
 
-- **Auth provider** — `dev` (local development, no real auth) or `clerk`. `canopy.ts` and the edit page handle both at runtime via `CANOPY_AUTH_MODE`.
-- **Operating mode** — `dev` or `prod`, written into `canopycms.config.ts` as the required `mode` field. CanopyCMS has no default and refuses to start without it.
+- **Auth provider** — `dev` (local development, no real auth) or `clerk`. Clerk's `canopy.ts` and edit page [also run dev auth](#adopter-touchpoints-summary).
 - **Dual-build** — whether you build a static public site and a separate server CMS build from one repo (default: no). When enabled, CMS-only files use `.server.tsx`/`.server.ts` extensions so a static export build does not pick them up.
 - **App directory** — where your Next.js app directory lives (default `app`; use `src/app` for src-layout projects).
 - **Include AI content endpoint?** — route files serving your content as AI-readable markdown (default: yes). See [AI-Ready Content](#ai-ready-content).
@@ -70,10 +69,11 @@ npx canopycms init --non-interactive --auth clerk --dual-build --force
 ### What it creates
 
 - `canopycms.config.ts` — main configuration (mode, editor settings)
-- `{appDir}/lib/canopy.ts` — server-side context; exports `getCanopy`, the phase-selecting `read`/`readByUrlPath`, `contentStaticParams`, `getHandler`, and `getCanopyForBuild`
+- `{appDir}/lib/canopy.ts` — server-side context; exports `getCanopy`, the phase-selecting `read`/`readByUrlPath`/`listEntries`, `contentStaticParams`, `routeHandlers`, and `getCanopyForBuild`
 - `{appDir}/schemas.ts` — entry schema definitions and registry
 - `{appDir}/api/canopycms/[...canopycms]/route.ts` — the single catch-all API route
 - `{appDir}/edit/page.tsx` — editor page component
+- `{appDir}/edit/layout.server.tsx` — the editor's Clerk provider, only for Clerk with dual-build
 - `{appDir}/ai/config.ts` and `{appDir}/ai/[...path]/route.ts` — AI content config and route (unless `--no-ai`)
 - `middleware.ts` — a passthrough for every auth mode, with `clerkMiddleware` as a commented opt-in (see [Protect editor routes](#5-protect-editor-routes))
 - `next.config.ts` — wrapped with `withCanopy()`; skipped, with manual instructions printed instead, if you already have a `next.config.js`/`.mjs` (see [Next.js configuration](#3-nextjs-configuration-auto-generated))
@@ -83,12 +83,10 @@ It also creates `.gitignore`, or appends to yours, to exclude `.canopy-dev/` —
 ### 2. Install dependencies
 
 ```bash
-npm install canopycms canopycms-next canopycms-auth-dev canopycms-auth-clerk
+npm install canopycms canopycms-next canopycms-auth-dev
 ```
 
-The generated `canopy.ts` imports both auth packages and selects one at runtime from `CANOPY_AUTH_MODE` (default `dev`), so both must be installed.
-
-**Clerk peer dependencies:** `canopycms-auth-clerk` declares `@clerk/nextjs` and `@clerk/backend` as peers, so you control the Clerk SDK versions — `npm install @clerk/nextjs @clerk/backend` if you use Clerk. With dev auth you can skip that; the peer-dependency warnings are harmless when `CANOPY_AUTH_MODE=dev`.
+With Clerk, add `canopycms-auth-clerk @clerk/nextjs @clerk/backend`. The Clerk SDKs are peer dependencies, so you control their versions.
 
 ### 3. Next.js configuration (auto-generated)
 
@@ -116,7 +114,7 @@ export default withCanopy({
 
 #### Dual-Build Sites (Static Export + CMS Server)
 
-To deploy both a **static public site** and a **separate CMS server** from one Next.js app, use the `staticBuild` option and the `.server.ts`/`.server.tsx` extension convention. Skip this section entirely if you build once — the default works for both development and single-build production.
+To deploy both a **static public site** and a **separate CMS server** from one Next.js app, use the `build` option and the `.server.ts`/`.server.tsx` extension convention. Skip this section entirely if you build once — the default works for both development and single-build production.
 
 1. **Name CMS-only files** `.server.ts`/`.server.tsx` (`route.server.ts`, `page.server.tsx`): your API route handler and editor page, which the static site does not need.
 
@@ -126,24 +124,15 @@ To deploy both a **static public site** and a **separate CMS server** from one N
 // next.config.ts
 import { withCanopy } from 'canopycms-next/config'
 
-// CANOPY_BUILD=static -> static export of the public site (editor/API excluded)
-// CANOPY_BUILD=cms    -> standalone Node.js server for the CMS
-// unset (next dev, or a plain `next build`) -> regular server build with the editor
-const buildFlavor = process.env.CANOPY_BUILD
-
 export default withCanopy(
-  {
-    ...(buildFlavor === 'static'
-      ? { output: 'export' as const }
-      : buildFlavor === 'cms'
-        ? { output: 'standalone' as const }
-        : {}),
-  },
-  { staticBuild: buildFlavor === 'static' },
+  { trailingSlash: true }, // your Next.js config
+  { build: process.env.CANOPY_BUILD, editorAssetPrefix: '/edit-assets' },
 )
 ```
 
-With `staticBuild: true`, CMS-only `.server.*` files are invisible to the static export; otherwise — including plain `next dev` — those extensions are added to `pageExtensions`, which is why the editor works locally with no env var. Pair it with `deployedAs: process.env.CANOPY_BUILD === 'static' ? 'static' : 'server'` in `canopycms.config.ts` (generated by `init` when you choose dual-build) so the static export also skips auth and git operations at build time. That build never needs `CLERK_SECRET_KEY`, which is not read until the first authenticated request.
+`build` is `'static'` for the public site (`output: 'export'`), `'cms'` for the editor server (`output: 'standalone'`, unless your config has an `output` key), or unset for `next dev` and a plain `next build`, which it leaves alone; anything else throws. `editorAssetPrefix` becomes Next's `assetPrefix` in the CMS build only. Pass it when one hostname serves both builds, or the editor requests its chunks from the public site's `/_next/static` and gets 404s.
+
+In the static build, CMS-only `.server.*` files are invisible to the static export; otherwise — including plain `next dev` — those extensions are added to `pageExtensions`, which is why the editor works locally with no env var. Pair it with `deployedAs: process.env.CANOPY_BUILD === 'static' ? 'static' : 'server'` in `canopycms.config.ts` (generated by `init` when you choose dual-build) so the static export also skips auth and git operations at build time. That build never needs `CLERK_SECRET_KEY`, which is not read until the first authenticated request.
 
 3. **Split content routes** shared by both builds — dynamic routes like `app/[slug]/`, and any fixed content page such as the home route. Two constraints force the split. First, `output: 'export'` requires `dynamicParams = false`, but on the CMS/server build that same setting makes an unknown slug throw Next's internal `NoFallbackError` (a 500) before your page's own `notFound()` runs — and Next statically parses route-segment config rather than evaluating it, so one page cannot switch `dynamicParams` on an env var (`process.env.CANOPY_BUILD !== 'static'` fails the build with "Invalid segment configuration export detected"). Second, the CMS/server build must not statically prerender content pages at all: a build-time prerender serves build-time content to every visitor, bypassing runtime path ACLs, and a slug outside `generateStaticParams()` is rendered as on-demand _static_ generation, where the request-scoped read's `headers()` call throws `DYNAMIC_SERVER_USAGE` (also a 500).
 
@@ -164,7 +153,7 @@ export { default } from './slug-page'
 export const dynamic = 'force-dynamic'
 ```
 
-`withCanopy(nextConfig, { staticBuild })` selects the variant per build: a static build adds `static.ts`/`static.tsx` to `pageExtensions` (so only `page.static.tsx` is seen), while CMS/server builds and plain `next dev` add `server.ts`/`server.tsx` instead. Fixed content pages follow the same shape minus `generateStaticParams`/`dynamicParams`.
+`withCanopy()` selects the variant per build: a static build adds `static.ts`/`static.tsx` to `pageExtensions` (so only `page.static.tsx` is seen), while CMS/server builds and plain `next dev` add `server.ts`/`server.tsx` instead. Fixed content pages follow the same shape minus `generateStaticParams`/`dynamicParams`.
 
 The shared implementation should resolve content with the null-safe [`readByUrlPath()`](#load-content-by-url-path) (or catch errors from `read()`, see [Error Handling Utilities](#error-handling-utilities)) so an ACL denial on the `page.server.tsx` variant renders as `notFound()` instead of an uncaught 500. See [Public read on server deployments](#public-read-on-server-deployments) if anonymous visitors should read published content on that build.
 
@@ -177,7 +166,7 @@ CANOPY_BUILD=cms next build      # CMS server, editor + API routes
 
 > **Note:** because `withCanopy()` adds those extensions to `pageExtensions`, any pre-existing file ending in `.server.ts(x)` or `.static.ts(x)` inside your app directory will be treated as a page or route. Rename such files.
 
-Using Clerk with dual-build? Its provider component cannot go in the root layout — see [Where a Clerk provider goes](docs/deploying-to-aws.md#dual-build-support) for the `.server.tsx`-scoped layout that keeps it out of the static export.
+Using Clerk with dual-build? Its provider component cannot go in the root layout; `init` writes it to `{appDir}/edit/layout.server.tsx`, which the static export never sees ([why](docs/deploying-to-aws.md#dual-build-support)).
 
 ### 4. Customize your schemas
 
@@ -185,13 +174,17 @@ Edit `{appDir}/schemas.ts` with your content types. See [Schema Registry and Ref
 
 ### 5. Protect editor routes
 
-The CMS protects itself, with or without middleware. The API authenticates every request; on a 401 the editor shows your auth provider's sign-in screen instead of loading, and when a session ends mid-edit it overlays sign-in on the open editor, so unsaved edits survive for that user alone. If another tab signs someone else in, the editor switches to them. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own `editor.SignInComponent` (`EditorSignInProps`).
+The CMS protects itself, with or without middleware. The API authenticates every request, and signed-out users get your auth provider's sign-in screen instead of the editor. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own as `editor.SignInComponent` (`EditorSignInProps`).
 
 `init` generates the same passthrough `middleware.ts` for every auth mode, matching `/edit` and `/api/canopycms`. It carries `clerkMiddleware` (the snippet below) as a comment, to swap in if you want the edge check.
 
 The Clerk middleware is **optional**; all it adds is turning signed-out requests away before they reach the app. On a deployed CMS Lambda it costs `CLERK_SECRET_KEY` there (see [Security Model](docs/deploying-to-aws.md#security-model)) and a publishable key baked into each Docker image (see [Dual Build Support](docs/deploying-to-aws.md#dual-build-support)), so deleting `middleware.ts` is a supported choice.
 
 To customize Clerk's sign-in, override it at module scope: `SignInComponent: (p) => <ClerkSignIn {...p} signInProps={{ appearance }} />` (`ClerkSignIn` is exported from `canopycms-auth-clerk/client`).
+
+Clerk's account button (`<UserButton>`) goes to `/` after sign-out unless your `<ClerkProvider>` sets `afterSignOutUrl="/edit"`, as the dual-build layout from `init` does. With no `editor.AccountComponent`, the editor's own Sign out button calls `onLogoutClick`, which returns to the editor; `useClerkAuthConfig({ afterSignOutUrl })` changes where.
+
+When the signed-in user changes or signs out (the account button, an ended session or, with Clerk, another tab), the editor is removed from the page at once, before any request. It reopens only for someone the server accepts. Unsaved field edits stay in the browser, for that user alone. `useClerkAuthConfig()` and `useDevAuthConfig()` supply this. Another provider does so with `editor.SessionObserver`, a component that renders nothing and calls its `onUserChange` prop on every change: with the user id, `null` when nobody is signed in, or `undefined` while it is loading or signing someone out. Without one, the editor notices at its next refused request or when the user returns to the page.
 
 `middleware.ts` is written into the **parent of your app directory**, not always the project root, because Next.js only loads middleware from there: with `--app-dir src/app` it is `src/middleware.ts`. Move it alongside the app directory if you move that later. If you change auth providers, see the note under [Adopter Touchpoints](#adopter-touchpoints-summary).
 
@@ -301,41 +294,40 @@ A nested collection is the same file one directory down (`content/docs/api/.coll
 
 ### Connecting the Schema Registry
 
-Pass the registry to `createNextCanopyContext` in `app/lib/canopy.ts`. `npx canopycms init` generates this file:
+Pass the registry to `createNextCanopy` in `app/lib/canopy.ts`. `npx canopycms init --auth clerk` generates this file:
 
 ```typescript
-import { createNextCanopyContext, type GenerateContentStaticParamsOptions } from 'canopycms-next'
+import { editorAuthMode } from 'canopycms'
+import { createNextCanopy } from 'canopycms-next'
+import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
+import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import { entrySchemaRegistry } from '../schemas'
 import config from '../../canopycms.config'
 
-const canopyContextPromise = createNextCanopyContext({
+export const {
+  getCanopy, // request-scoped: the signed-in user, access-checked
+  getCanopyForBuild, // advanced: bypasses all ACLs; reads throw at request time on a prod server
+  readByUrlPath, // these reads use the working tree at build, the ACL-enforced branch at request
+  read,
+  listEntries,
+  contentStaticParams, // for generateStaticParams
+  routeHandlers, // for the API route
+} = createNextCanopy({
   config: config.server,
   authPlugin:
-    process.env.CANOPY_AUTH_MODE === 'clerk'
-      ? createClerkAuthPlugin({ useOrganizationsAsGroups: true })
+    editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
+      ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
       : createDevAuthPlugin(),
   entrySchemaRegistry, // enables .collection.json support
 })
 
-// Server component pages: request-scoped, auth-aware.
-export const getCanopy = async () => (await canopyContextPromise).getCanopy()
+// app/api/canopycms/[...canopycms]/route.ts
+import { routeHandlers } from '../../../lib/canopy'
 
-// Phase-selecting reads: working tree at build, branch-aware and ACL-enforced at
-// request time. Recommended for resolving a page by URL in a [...slug]/[slug] route.
-export const readByUrlPath = async <T = unknown>(urlPath: string) =>
-  (await canopyContextPromise).readByUrlPath<T>(urlPath)
-
-// Enumeration-only static params (no admin context reaches your page modules).
-export const contentStaticParams = async (options?: GenerateContentStaticParamsOptions) =>
-  (await canopyContextPromise).generateContentStaticParams(options)
-
-// Advanced escape hatch: bypasses all ACLs (synthetic admin) and throws if used at
-// request time on a production server. Prefer the three above.
-export const getCanopyForBuild = async () => (await canopyContextPromise).getCanopyForBuild()
-
-// API routes.
-export const getHandler = async () => (await canopyContextPromise).handler
+export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers
 ```
+
+The result also has `buildContentTree`, `readSibling`, `onBranch` ([one loader for a page and its preview](#live-preview)), `contentSitemap`, `entryToMetadata` and `createPreviewPage`. `createNextCanopyContext` is the lower-level, async form.
 
 For a production deployment needing networkless JWT verification (AWS Lambda with no internet), replace the auth setup with `CachingAuthPlugin` and `createClerkJwtVerifier` — see [ARCHITECTURE.md](ARCHITECTURE.md#deployment-architecture).
 
@@ -437,7 +429,7 @@ export default defineCanopyConfig({
 })
 ```
 
-The hook receives `{ entryPath, branch, entryType?, format, data, body }` for every content save that passes schema validation and the [MDX code check](#mdx-content-cannot-run-code); `entryType` is the type the entry is written as, even when the request omits it. `error` issues reject the save, showing the editor the message; `warning` issues save with a notification. **It gates content writes only**, not renames or deletes. Pair it with the preview error channel ([Live Preview](#live-preview)) so authors see compile failures while typing.
+The hook receives `{ entryPath, branch, entryType?, format, data, body }` for every content save that passes schema validation and the [MDX code check](#mdx-content-cannot-run-code); `entryType` is the type the entry is written as, even when the request omits it. Entries over 50,000 values or 30 levels deep are refused first. `error` issues reject the save, showing the editor the message; `warning` issues save with a notification. **It gates content writes only**, not renames or deletes. Pair it with the preview error channel ([Live Preview](#live-preview)) so authors see compile failures while typing.
 
 ### Comments in Content Files Survive Editing
 
@@ -570,13 +562,26 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 #### MDX content cannot run code
 
+**What this guarantees, and where it stops.** CanopyCMS guarantees which HTML elements and attributes an author's text, and your plugins, can produce. For a component it guarantees only what values reach its props, because it cannot see what the component does with them. **A component that picks its element from a prop (`as`, or `level` in `h${level}`), or spreads props onto an element, is outside the guarantee until its props and their values are listed.** One that puts a prop into raw HTML, a script or code it evaluates is outside it even then, as is an address the component supplies itself.
+
+```typescript
+mdxAllow: {
+  // `as` takes these only; `title` is shown as text, so any word is fine. Narrows nothing else.
+  propValues: { Heading: { as: ['h2', 'h3'], title: 'text' } },
+}
+```
+
+For a component that spreads props, list them all in `components` instead: `propValues` leaves the rest open.
+
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
-- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`), and `import`/`export`;
-- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside one, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
-- URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
+- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
+- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe one;
+- on tags and components alike, event handlers (`onclick="…"`; a bare `onSale` passes), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), directives (`x-`, `hx-`, `v-`, `ng-`, `wire:`), SVG animation of links, handlers or styles, link `target` other than `_blank`/`_self`, a `rel` not meant for a link, `position: fixed` or `sticky`, and ids frameworks reserve;
+- as defence in depth, a value that is `script`, `style` or `iframe`, a key that is `script` or `iframe`, and a value such as `form`, `embed` or `base` beside an off-site address;
+- `javascript:` in any prop, and in links and URL attributes any scheme but http(s), mailto, tel, `entry:` and raster `data:` images.
 
-Plainly named components (`<Callout type="tip">`) are your code and pass. In other markdown, URLs and HTML tags the editor reads follow these rules. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some.
+Plainly named components (`<Callout type="tip">`) are your code and pass. In other markdown, URLs and HTML tags the editor reads follow these rules. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the check in a script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data`, under its field's name.
 
 ```typescript
 { name: 'body', type: 'mdx', isBody: true, executable: true } // editors of this field are code authors
@@ -584,7 +589,7 @@ Plainly named components (`<Callout type="tip">`) are your code and pass. In oth
 
 `executable: true` turns the check off for one field, giving its editors effective repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
-`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes, never widens it; a field's keys replace the site's:
+`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused, and `propValues` never widens that. A field's keys replace the site's; `propValues` merge by prop. For the same prop the field's entry replaces the site's, so it can also open a prop the site closed:
 
 ```typescript
 mdxAllow: {
@@ -592,7 +597,9 @@ mdxAllow: {
     Callout: {
       props: {
         type: ['info', 'warning'], // these values only; [true, false] for a boolean
-        title: 'string', // title="…" only, never bare or {…}; or { type: 'string', maxLength: 120 }
+        // title="…" only, never bare or {…}; or { type: 'string', maxLength: 120 }. To allow
+        // a tag's name, like "Style", also give `propValues` 'text'.
+        title: 'string',
         icon: true, // any value the base policy accepts, a bare `icon` included
       }, // {}: none; no `props`: any
     },
@@ -604,6 +611,42 @@ mdxAllow: {
 ```
 
 The editor's toolbar writes no tag a field refuses.
+
+A markdown or MDX body that would take the parser many seconds is refused too, at save and by `renderMdx`: over 100,000 characters (about 150,000 across an entry's markdown) or 5,000 lines or table cells, a long `{…}` value, or a long or heavily marked stretch with no blank line (28,000 characters, or 16,000 in one line). A stored one still saves unchanged.
+
+##### Rendering MDX without running it
+
+**Never render a draft with MDX's `evaluate` or `run`**: a draft has not passed the save check, so they would run whatever an editor typed, as whoever opens the preview. `renderMdx` builds React elements from the syntax tree instead, with your components, your plugins and the same `mdxAllow`:
+
+```tsx
+// lib/mdx.tsx: works in server and client components
+import { renderMdx, requireMdx, type RenderMdxOptions } from 'canopycms/mdx'
+
+const options: RenderMdxOptions = {
+  components: { Callout, a: SiteLink }, // <Callout>, and what markdown makes
+  allow: mdxAllow, // your config's object, from a module both import; `fieldAllow` takes a field's own
+  remarkPlugins: [remarkGfm],
+  rehypePlugins: [rehypeSlug],
+}
+
+// A draft: { content, issues, failed }. Each refusal is a placeholder in `content` and an issue.
+export const renderDraft = (body: string) => renderMdx(body, options)
+
+// A published page: throws, listing the issues, so a refused body fails the build.
+export const PublishedBody = ({ body }: { body: string }) => (
+  <>{requireMdx(renderMdx(body, options))}</>
+)
+```
+
+- Literal props (`matches={[1, 2, 3]}`) reach your component as the values written (`style` as an object).
+- An asynchronous plugin, such as a syntax highlighter, needs `await renderMdxAsync(body, options)`. For instant plain code, preview with a second options object without it.
+- `components` may be an `MDXComponents` map (`wrapper` is ignored). A missing component is refused, as is an object as text or children.
+- A wrong-typed prop can still make your component throw; `withCanopyPreview` contains that.
+- `failed` means the body could not be parsed or converted; keep the last good render.
+- `placeholder` replaces the default `<span role="note">`.
+- Plugins get more room than authors (`<svg>` passes), but `<style>`, `<iframe>`, script URLs, handlers written as text and raw HTML are still refused; have the plugin name one of your components for those. Elements named after your components must also pass `mdxAllow`.
+- An author's styles can still lay an element over the rest of the page. To keep a body in its box, render it in `<div style={{ contain: 'paint', isolation: 'isolate' }}>`, which also clips shadows.
+- About 120 KB gzipped: load it only where MDX renders.
 
 ### Field Groups
 
@@ -959,6 +1002,25 @@ export default async function Page({ params }) {
 
 It returns `null` when nothing matches the path, and also when the current user is not permitted to read what does — a `FORBIDDEN` denial renders as a 404 through your existing `if (!result) return notFound()` rather than throwing. The strict `read()` API still throws on permission errors.
 
+**A route that serves one entry type** passes `entryType`, and an entry of any other type at that URL is `null` too. The functions from `createNextCanopy` then type `data` from that type's schema, when the registry is keyed by entry-type name. A list of types gives a union:
+
+```typescript
+const post = await readByUrlPath(`/blog/${slug}`, { entryType: 'post' })
+if (!post) return notFound()
+post.data.title // typed from postSchema
+```
+
+### Files Beside an Entry
+
+A file that is not an entry, such as a generated profile, can sit in an entry's directory named `<entryId>.<name>`. `readSibling` returns its text under the entry's own access rules, or `null`:
+
+```typescript
+const text = await readSibling('/data/schools', 'profile.json') // <entryId>.profile.json
+const profile = text === null ? null : JSON.parse(text)
+```
+
+It reads no other name and no symlink, and throws past 5 MB or for a name whose last word before the extension reads as an entry id, as many 12-letter words do (`demographics.json`). Reading `meta.physicalPath` yourself skips access checks.
+
 ### Index Entries and URL Resolution
 
 An index entry (slug `"index"`) is the default content for a collection URL, and all three content APIs treat it consistently: `readByUrlPath('/guides')` resolves the index entry in `guides`, `readByUrlPath('/')` the one at the content root, and `readByUrlPath('/guides/index')` returns `null` in any case variant (`/guides/Index`, `/guides/INDEX`) because `.../index` is not a second URL for the entry. `listEntries()` reports `urlPath: '/guides'` (or `'/'`), and `buildContentTree()` generates `path: '/guides'`, by default.
@@ -997,7 +1059,7 @@ The write API refuses (`400`) to create one or rename to one, for any client. Th
 
 ### Static Export with generateStaticParams
 
-A static-export site needs a `generateStaticParams` enumerating every content URL from your CanopyCMS content, rather than a hand-rolled path-segment mapping. It is a **bound helper** on the `createNextCanopyContext` result, which the scaffolded `lib/canopy.ts` exports as `contentStaticParams`: wire it once there and call it from each page. Because it is bound to the build context internally, page modules never import the admin `getCanopyForBuild`.
+A static-export site needs a `generateStaticParams` enumerating every content URL. `contentStaticParams`, from `lib/canopy.ts`, does it, so page modules never import the admin `getCanopyForBuild`.
 
 ```typescript
 // app/[...slug]/page.tsx -- catch-all: emits { slug: segments[] } per entry
@@ -1051,7 +1113,7 @@ For the nested convention, pass `defineSeoFieldGroup({ group: 'seo' })` and set 
 
 #### `sitemap.ts`
 
-`generateContentSitemap` is a bound helper on the `createNextCanopyContext` result, like `contentStaticParams`; export it from `lib/canopy.ts` as `contentSitemap`.
+`contentSitemap` comes from `createNextCanopy`, like `contentStaticParams`; add it to the exports in `lib/canopy.ts`.
 
 ```typescript
 // app/sitemap.ts
@@ -1110,18 +1172,19 @@ export const generateMetadata = async ({ params }): Promise<Metadata> => {
     siteUrl: 'https://example.com',
     siteName: 'Example',
     fallbackTitle: result?.data.title,
+    fallbackOgImage: result?.data.hero ?? '/images/social.png',
     defaultOgType: 'article',
   })
 }
 ```
 
-It returns `title`, `description`, `openGraph`, `twitter`, `alternates.canonical` and `robots`. Notes: **empty CMS fields count as unset**, since CanopyCMS writes optional fields present-but-empty (an untouched SEO group is `metaTitle: ''` on disk), so it falls back to `fallbackTitle` rather than emitting a blank title; **an absolute `canonical` passes through verbatim**, which is how an entry points at a copy of itself hosted elsewhere, while only site-relative canonicals get the origin and trailing-slash treatment; **`noindex: true`** emits `robots: { index: false, follow: false }` _and_ drops the entry from the sitemap, but does **not** stop the page being built, so the URL still resolves for anyone holding the link; and `titleTemplate` from your root layout gives the `%s | Site` pattern.
+It returns `title`, `description`, `openGraph`, `twitter`, `alternates.canonical` and `robots`. Notes: **empty CMS fields count as unset**, since CanopyCMS writes optional fields present-but-empty (an untouched SEO group is `metaTitle: ''` on disk), so it falls back to `fallbackTitle`, `fallbackDescription` or `fallbackOgImage` (a URL, or an `image` field's value with its crop) rather than emitting a blank; **an absolute `canonical` passes through verbatim**, which is how an entry points at a copy of itself hosted elsewhere, while only site-relative canonicals get the origin and trailing-slash treatment; **`noindex: true`** emits `robots: { index: false, follow: false }` _and_ drops the entry from the sitemap, but does **not** stop the page being built, so the URL still resolves for anyone holding the link; and `titleTemplate` from your root layout gives the `%s | Site` pattern.
 
 > **Advanced (framework-agnostic):** the free `generateContentSitemap(buildCtx, options)` and `entryToMetadata(data, options)`, which take `seo` as an argument, are exported from `canopycms-next` directly, and the neutral core — `collectRoutableEntries`, `extractSeoFields`, `isNoindexEntry` — from `canopycms/server`, for non-Next frameworks.
 
 ### Reading Content at Build Time
 
-Ordinary page work needs no build-specific context. The recommended page surface is the phase-selecting `readByUrlPath`/`read` helpers for content, and the bound `contentStaticParams` for paths (see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)). Both are exported from your scaffolded `lib/canopy.ts`, so page modules never import an admin context.
+Pages need no build-specific context: use the phase-selecting reads and `contentStaticParams` (see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)) from `lib/canopy.ts`.
 
 ```typescript
 // app/posts/[slug]/page.tsx
@@ -1141,18 +1204,13 @@ export default async function PostPage({ params }) {
 
 #### Advanced: `getCanopyForBuild()`
 
-`getCanopyForBuild()` is an **advanced escape hatch** returning a context not tied to request headers. Reach for it only when the phase-selecting helpers are not enough — a standalone build script, or scanning the whole content set with `listEntries`/`buildContentTree` outside a page. It also exposes a build-safe `readByUrlPath()` returning `null` for non-entry paths (`/favicon.ico`, `/robots.txt`) instead of throwing, so one `[...slug]` page can resolve real entries and cleanly `notFound()` everything else.
+`getCanopyForBuild()` is an **advanced escape hatch** returning a context not tied to request headers. Reach for it only when the phase-selecting helpers are not enough, as in a standalone build script. It also exposes a build-safe `readByUrlPath()` returning `null` for non-entry paths (`/favicon.ico`, `/robots.txt`).
 
-- `read()` / `readByUrlPath()` from `lib/canopy.ts` — phase-selecting (admin at build, current user at request), no request scope needed; for page modules rendering in both phases
-- `contentStaticParams()` — build-only enumeration; for `generateStaticParams`
-- `getCanopy()` — current user, request scope required; for server components and route handlers
-- `getCanopyForBuild()` — full admin, bypassing all auth and permissions; for build scripts and whole-collection scans
-
-> **Security note:** `getCanopyForBuild()` runs as a synthetic admin with unrestricted read access, bypassing all branch and path ACLs. Use it only in build-time code paths not exposed to end users at request time. On a **production `server` deployment** (`mode: 'prod'` **and** `deployedAs: 'server'`), its operations **throw if invoked at request time** — a guard rail so the ACL-bypassing reader cannot accidentally serve live requests. The guard intentionally does **not** fire in dev: Next legitimately invokes `generateStaticParams`/`generateMetadata` through the build context during `next dev`, with the same not-build-phase signature as misuse, so a dev guard would false-positive on idiomatic code. Use `getCanopy()`, or the phase-selecting helpers, for request-time reads.
+> **Security note:** `getCanopyForBuild()` runs as a synthetic admin with unrestricted read access, bypassing all branch and path ACLs. Use it only in build-time code paths not exposed to end users at request time. On a **production `server` deployment** (`mode: 'prod'` **and** `deployedAs: 'server'`), its operations **throw if invoked at request time**. They do **not** throw in dev, where Next runs `generateStaticParams`/`generateMetadata` at request time. Use `getCanopy()`, or the phase-selecting helpers, for request-time reads.
 
 ### Phase-Selecting `readByUrlPath` / `read`
 
-The phase-selecting `readByUrlPath` and `read` are the top-level helpers `createNextCanopyContext` returns: the admin build context during static generation (reading the working tree) and the branch-aware, ACL-enforced runtime context at request time (a branch-clone preview in dev). Export them from `lib/canopy.ts` (see [Connecting the Schema Registry](#connecting-the-schema-registry)) and call them as in [Load Content by URL Path](#load-content-by-url-path).
+The reads `createNextCanopy` returns (`readByUrlPath`, `read`, `listEntries`, `buildContentTree`, `readSibling`) use the admin build context during static generation (reading the working tree) and the branch-aware, ACL-enforced runtime context at request time (a branch-clone preview in dev). Call them as in [Load Content by URL Path](#load-content-by-url-path).
 
 ### Advanced: Using createContentReader Directly
 
@@ -1193,9 +1251,9 @@ Any input **without a scheme** is treated as a site-relative path, so a string t
 
 ### Error Handling Utilities
 
-The typed error helpers CanopyCMS uses internally are available from `canopycms/utils/error`: `getErrorMessage(err)` extracts a string message from an `unknown` caught value without an `any`, `isNodeError(err)` narrows to `NodeJS.ErrnoException` (giving you `.code`, `.path`), and `isNotFoundError`/`isPermissionError`/`isFileExistsError` classify common **filesystem** failures (`ENOENT`, `EACCES`, `EEXIST`) — useful when your own code does filesystem work, e.g. reading colocated files via `meta.physicalPath`.
+The typed error helpers CanopyCMS uses internally are available from `canopycms/utils/error`: `getErrorMessage(err)` extracts a string message from an `unknown` caught value without an `any`, `isNodeError(err)` narrows to `NodeJS.ErrnoException` (giving you `.code`, `.path`), and `isNotFoundError`/`isPermissionError`/`isFileExistsError` classify common **filesystem** failures (`ENOENT`, `EACCES`, `EEXIST`).
 
-CMS reads do **not** throw Node filesystem errors, so those helpers will not match them. `read()` throws a `ContentStoreError` whose `code` is one of `'NOT_FOUND' | 'NO_SCHEMA_ITEM' | 'FORBIDDEN' | 'VALIDATION'`:
+At request time, CMS reads throw **no** Node filesystem errors, so those helpers miss them. `read()` throws a `ContentStoreError` whose `code` is one of `'NOT_FOUND' | 'NO_SCHEMA_ITEM' | 'FORBIDDEN' | 'VALIDATION' | 'UNREADABLE'`. The last names no path or cause; the server log has those:
 
 ```typescript
 import { notFound } from 'next/navigation'
@@ -1229,6 +1287,20 @@ media: {
 
 The editor needs no asset mount point: it loads asset-store images through the signed-in `/api/canopycms/assets/raw/…` route under your `basePath`, which transforms on demand and, on S3, redirects to a short-lived presigned read. `uploadUrl` is where the browser POSTs a presigned upload, defaulting to the S3 REST endpoint — see "Routing uploads through your own CDN" below.
 
+When a deployment supplies the bucket through environment variables, `s3MediaFromEnv` turns them into `media`: the S3 store when all are set, `undefined` when none is (local development, a static export), and an error naming what is missing when only some are.
+
+```typescript
+import { defineCanopyConfig, s3MediaFromEnv } from 'canopycms'
+
+media: s3MediaFromEnv({
+  bucket: process.env.ASSET_BUCKET, // your own variable names, each read literally
+  region: process.env.ASSET_REGION,
+  uploadUrl: process.env.ASSET_UPLOAD_URL, // leave out if you set none
+}),
+```
+
+Use no `NEXT_PUBLIC_` variable or constant among them: the editor page loads this file too, and in the browser that is a partial set.
+
 For local development, omit `media` (uploads go to `.canopy-dev/assets/` via the built-in local adapter), use `{ adapter: 'local', directory: '.canopy-dev/assets' }`, or use your real bucket.
 
 Editors add images through the Media Library (a right-hand drawer from the editor's rail), an `image` field, or the MDX "Insert Image" dialog. Uploads go **straight from the browser to S3** via a presigned POST, and the server then sniffs the real file type, **strips EXIF metadata including GPS, sanitizes SVGs**, hashes the bytes and records the asset. Images are served from `/assets/t/{directives}/…` URLs, stored before release by `materialize-assets` (below) and cached immutably at the CDN; SVGs and PDFs are served statically. Build responsive markup with the client-safe helpers:
@@ -1246,7 +1318,7 @@ import { assetUrl, assetSrcSet } from 'canopycms'
 />
 ```
 
-**`image` fields** hold `{ src, alt, width, height, crop? }`: alt text is enforced, and a crop is a directive, not a derived file. Passing the value to `assetUrl`/`assetSrcSet` applies its crop (`opts.crop` overrides). `width`/`height` are the uncropped original's; scale them by `crop.w`/`crop.h`. An `aspect` (`'16:9'`) locks crops to that shape; without one, Crop is free-form. `altOptional: true` for decorative images.
+**`image` fields** hold `{ src, alt, width, height, crop? }`: alt text is enforced, and a crop is a directive, not a derived file. Passing the value to `assetUrl`/`assetSrcSet` applies its crop (`opts.crop` overrides). `width`/`height` are the uncropped original's; scale them by `crop.w`/`crop.h`. `assetSrcSet` returns `undefined`, which React omits, for a src with no widths to offer: your own `/images/…` file, an SVG or an off-site URL. `parseTransformSrc(image.src)` reads a stored src's `directives` (width, format, crop), hash and slug, or returns `undefined` for those. An `aspect` (`'16:9'`) locks crops to that shape; without one, Crop is free-form. `altOptional: true` for decorative images.
 
 **Permissions** — any authenticated editor can upload and list assets. Removing one from the library requires being an admin **or** the uploader and only hides it, so content keeps resolving.
 
@@ -1340,7 +1412,9 @@ editor: {
 
 **Preview URLs.** The pane loads each entry's `urlPath` with `?branch=`. `previewBase` overrides it by a root entry's path (the whole route), else collection path or name (plus the slug); `false` means no page, and the pane says so. `previewPrefix` precedes every route. Both get `basePath` and `trailingSlash`. An absolute `previewBase` skips the prefix, `basePath` and `trailingSlash`; an absolute prefix skips `basePath`.
 
-**Your root layout.** The editor route renders inside your root layout but takes the whole window: it draws over your layout's header and footer, hides them, takes them out of the Tab order and stops the page scrolling. Their scripts still run, so keep analytics, consent banners and global fetches out of the editor route with a route group for the public site, or a pathname check. Only what your root layout's React tree has rendered at mount is hidden: chrome from another React root, a non-React widget or chrome streamed in later stays visible.
+**Switching previews off.** `preview: false` switches off every preview, whatever `previewBase` says; `preview: { entryTypes: { author: false } }` one type's; `preview: { default: false, entryTypes: { post: true } }` all but one's. The most specific rule wins: a root entry's own `previewBase` key, then `entryTypes`, then its collection's `previewBase` key, then `default`. Unlike `previewBase: false`, off doesn't say the entry has no page, so its URL still shows.
+
+**Your root layout.** The editor route renders inside your root layout but takes the whole window: it draws over your layout's header and footer, hides them, takes them out of the Tab order and stops the page scrolling. Their scripts still run, so keep analytics, consent banners and global fetches out of the editor route with a route group for the public site, or `isEditorPath(usePathname())` from `canopycms` (`/edit` and below). Code that sees asset requests passes `{ assetPrefix: '/edit-assets' }` to count the editor's chunks too. Only what your root layout's React tree has rendered at mount is hidden: chrome from another React root, a non-React widget or chrome streamed in later stays visible.
 
 ### Custom Field Renderers
 
@@ -1528,7 +1602,7 @@ Each entry's `urlPath` is URL-ready with index entries collapsed to their parent
 
 ### Extracting, Filtering, Sorting and Scoping
 
-`extract` controls what ends up in `data`, which is useful for dropping large fields like the body when you only need metadata; `filter` and `sort` take the extracted items; and `rootPath` loads only entries under one collection path, skipping everything else:
+`extract` controls what ends up in `data`, which is useful for dropping large fields like the body when you only need metadata; `filter` and `sort` take the extracted items; and `rootPath` and `entryType` load only entries under one collection path or of the types named:
 
 ```typescript
 const entries = await canopy.listEntries<PostMeta>({
@@ -1537,11 +1611,13 @@ const entries = await canopy.listEntries<PostMeta>({
     title: (raw.title as string) ?? '',
     publishDate: (raw.publishDate as string) ?? '',
   }),
-  filter: (entry) => entry.entryType === 'post',
+  entryType: 'post',
   sort: (a, b) => b.data.publishDate.localeCompare(a.data.publishDate),
 })
 // entries[0].data.title is typed as string
 ```
+
+Without `extract`, `listEntries({ entryType: 'post' })` from `lib/canopy.ts` types `data` from the schema, with references as ids unless resolved. To drop `noindex` entries, filter on `!isNoindexEntry(entry.data, seo)` (`canopycms/server`; `seo` as in your config).
 
 ### Resolving References in a Listing
 
@@ -1574,6 +1650,7 @@ const entries = await canopy.listEntries({ resolveReferences: true })
 - `extract` (`(raw, meta) => T`) — transform raw data; controls what `data` contains
 - `filter` (`(entry: ListEntriesItem<T>) => boolean`) — return false to exclude an entry
 - `rootPath` (`string`, default the content root) — scope to a subtree, e.g. `"content/docs"`
+- `entryType` (`string | string[]`) — only entries of these types; others are skipped unread
 - `sort` (`(a: ListEntriesItem<T>, b: ListEntriesItem<T>) => number`) — custom sort comparator
 - `resolveReferences` (`boolean`, default `false`) — resolve `reference` fields to the referenced entry's data
 
@@ -1675,27 +1752,23 @@ With highlighting on, the toggle counts marks that name no schema field, and the
 
 **Security model.** Preview pages accept messages only when framed, and only from their direct parent window with a matching origin (same-origin by default), so a standalone page, even one a hostile site opened with `window.open`, never accepts draft data. For a cross-origin editor deployment, pass `editorOrigin: 'https://editor.example.com'` to `useCanopyPreview`. As defense in depth, serve your site with `Cross-Origin-Opener-Policy: same-origin` where your hosting allows: it severs `window.opener` handles.
 
-**Reporting draft errors.** If your page compiles the draft body (MDX, say; read [MDX content cannot run code](#mdx-content-cannot-run-code) before rendering it) and keeps the last good render on failure, the author sees a stale-but-fine preview while the draft is broken. Use `reportError` to tell the editor, which surfaces an alert next to the preview:
+**Drafts that break.** When a draft makes a `withCanopyPreview` view throw, the preview shows a sentence in its place and the editor an alert, until a later draft renders. For your own message pass `withCanopyPreview(View, { errorFallback: (error) => … })`; `false` turns this off. Outside a frame the error is rethrown. To contain one section, wrap it in `<PreviewErrorBoundary data={data} reportError={reportError} fieldPath="hero">`.
 
-```typescript
-const { data, reportError } = useCanopyPreview<DocContent>({ initialData })
+`PreviewBody` renders a draft body with your own renderer. While the author is mid-tag it keeps the last content that parsed, and it reports issues to the editor under `fieldPath` (default `body`):
 
-useEffect(() => {
-  compileMdx(data.body)
-    .then(() => reportError(null)) // clears a previously reported error
-    .catch((err) => reportError(`MDX failed to compile: ${err.message}`, 'body'))
-}, [data.body, reportError])
+```tsx
+import { PreviewBody } from 'canopycms-next/preview'
+
+// `renderDraft`, at module scope, is your `canopycms/mdx` call, linked below.
+const body = <PreviewBody body={data.body} render={renderDraft} reportError={reportError} />
 ```
 
-Pair it with the [`validateEntry` hook](#save-time-validation-validateentry) to reject such saves server-side too.
+**The renderer must never execute the draft**, as MDX's `evaluate` does and [`canopycms/mdx`](#rendering-mdx-without-running-it) does not. For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error you reported yourself.
 
 **Previewing a static export.** A prerendered page cannot render a content branch, so set `editor.previewPrefix: '/preview'` and serve that route from your CMS build only:
 
 ```tsx
-// lib/canopy.ts
-export const createPreviewPage: NextCanopyContextResult['createPreviewPage'] =
-  (options) => async (props) =>
-    (await canopyContextPromise).createPreviewPage(options)(props)
+// lib/canopy.ts: add `createPreviewPage` and `onBranch` to the createNextCanopy exports
 
 // components/PostView.tsx ('use client'): `data` is the live draft
 export const PostPreview = withCanopyPreview(PostView) // from canopycms-next/preview
@@ -1704,9 +1777,9 @@ export const PostPreview = withCanopyPreview(PostView) // from canopycms-next/pr
 export default createPreviewPage({ views: { post: PostPreview, doc: DocPreview } })
 ```
 
-It reads from the editor's `?branch=` under the request's ACLs, never creating a branch. Anonymous requests, anything unreadable, an entry type with no view, and every request on a `deployedAs: 'static'` deployment are 404s. Public pages render the same `<PostPreview initialData={data} />`. Wrap views in a `'use client'` module, never in server code. Serve the route with `frame-ancestors 'self'`, not `X-Frame-Options: DENY`, so the editor can frame it.
+It reads from the editor's `?branch=` under the request's ACLs, never creating a branch. Anonymous requests, anything missing or forbidden, and every request on a `deployedAs: 'static'` deployment are 404s. An entry type with no view needs no config: one of your other `withCanopyPreview` views tells the editor, which says "No preview for this entry." Public pages render the same `<PostPreview initialData={data} />`. Its `PreviewBody` shows placeholders there too, so call `requireMdx(renderDraft(data.body))` first, failing the build. Wrap views in a `'use client'` module, never in server code. Serve the route with `frame-ancestors 'self'`, not `X-Frame-Options: DENY`, so the editor can frame it.
 
-**Site header and footer.** Views preview without your site's chrome. Pass `layout` to wrap every view, and render the chrome when `chrome` is true: `createPreviewPage({ layout: ({ children, chrome }) => (chrome ? <SiteChrome>{children}</SiteChrome> : children), views })`. The editor's "Show site header and footer" toggle sets it (`?chrome=1`, only under `previewPrefix`); without a `layout` the toggle never appears. If the layout fails, the editor previews without chrome and says so.
+**Site header and footer.** Views preview without your site's chrome. Pass `layout` to wrap every view, and render the chrome when `chrome` is true: `createPreviewPage({ layout: ({ children, chrome }) => (chrome ? <SiteChrome>{children}</SiteChrome> : children), views })`. The editor's "Show site header and footer" toggle sets it (`?chrome=1`, only under `previewPrefix`); without a `layout` the toggle never appears. If the layout fails, the editor previews without chrome and says so. A layout also gets `branch` and `entry`: build navigation from the previewed branch with `onBranch(branch).buildContentTree()`.
 
 Views on this route render after hydration, not on the server, so their images and those in `load`'s server components use the signed-in asset route from the first request. Server output rendered during a preview request carries that prefix; keep it out of cross-request caches (`unstable_cache`, module memos).
 
@@ -1714,12 +1787,21 @@ A view that needs more than its entry pairs with a server `load` in that page fi
 
 ```tsx
 post: previewView({
-  view: PostPreview, // withCanopyPreview<PostContent, { related: Related[] }>(PostView)
-  load: async ({ entry, canopy, branch }) => ({ related: await findRelated(canopy, entry, branch) }),
+  view: PostPreview, // withCanopyPreview<PostContent, { related: string[] }>(PostView)
+  load: async ({ entry, branch }) => ({ related: await loadRelated(onBranch(branch), entry.slug) }),
 }),
 ```
 
-`load` runs after the entry and view are found, with the same ACL-checked `canopy`. `entry.slug` and `entry.urlPath` follow the rule `listEntries` uses, so a loader can exclude the current entry from a listing. Its result is the view's `extras` prop: a request snapshot (only `data` is live) that must be RSC-serializable. Server-rendered elements are fine, so non-live sections can reuse server components. Have the public page pass the same `extras`, so previews show nothing the site lacks.
+`onBranch(branch)` is the `lib/canopy.ts` reads fixed to that branch, so the public page calls the same loader with `onBranch()`. It checks access like any read: a branch the user may not see reads as missing.
+
+```typescript
+export async function loadRelated(reads: CanopyReads<EntryTypes>, slug: string) {
+  const posts = await reads.listEntries({ entryType: 'post' })
+  return posts.filter((post) => post.slug !== slug).map((post) => post.data.title)
+}
+```
+
+`load` runs after the entry and view are found; it also receives the request's ACL-checked `canopy`, which has its own `onBranch`. `entry.slug` and `entry.urlPath` follow the rule `listEntries` uses, so a loader can exclude the current entry from a listing. Its result is the view's `extras` prop: a request snapshot (only `data` is live) that must be RSC-serializable. Server-rendered elements are fine, so non-live sections can reuse server components. Have the public page pass the same `extras`, so previews show nothing the site lacks.
 
 ## AI-Ready Content
 
@@ -1839,7 +1921,7 @@ Return `''` from the transform to drop the field entirely, or use `exclude.where
 **`entryTransforms`** append their markdown after the entry's body and fields, and that content flows automatically into the per-entry file, the collection `all.md`, and any bundle the entry belongs to. Unlike `bodyTransforms` they fire for **every** format, including data-only JSON/YAML entries. Reach for them when an entry should export its own Canopy content **plus** a colocated, machine-generated neighbour. Four things to know:
 
 - **`contentId`** is the entry's stable Base58 ID, the same one embedded in its filename, and invariant when an editor renames the slug. Name sibling artifacts with it so they stay matched across slug changes.
-- **`readSibling(name)`** reads a bare filename colocated in the entry's directory. It rejects slashes, `..` and absolute paths, and resolves `null` for a missing file; the entry's absolute path is never handed out, so it cannot leak into the published output.
+- **`readSibling(name)`** reads a bare filename colocated in the entry's directory. It resolves `null` for a missing file, a symlink, or a name with slashes or `..`, and never hands out the entry's absolute path.
 - **The transform sees one entry, not the whole tree.** Cross-entry context must be built in your own config code.
 - **Appended content is published** at `/ai/...`, so do not append secrets or PII a public reader should not see. And sibling files must exist where the exporter reads: the static build reads your repo checkout, the runtime route handler reads the branch clone, so commit sibling artifacts into your content tree if you rely on the handler.
 
@@ -1913,13 +1995,13 @@ The base branch (the PR target, usually `main`) can never be submitted, so "Subm
 
 ### Drafts and Unpublishing
 
-A draft is a branch: content goes live only when its branch merges, so unfinished content stays on its branch however long that takes. A branch with saved edits follows the base branch only once submitted or when an editor uses "Get latest changes"; meanwhile the branch bar shows "Latest changes waiting". Saved work reaches GitHub only with Submit, even on a withdrawn branch. If a change clashes with the base, withdraw it to get the latest, and submit again.
+A draft is a branch: content goes live only when its branch merges. A branch with saved edits follows the base branch only once submitted or when an editor uses "Get latest changes"; meanwhile the branch bar shows "Latest changes waiting". Saved work reaches GitHub only with Submit, even on a withdrawn branch. If a change clashes with the base, withdraw it to get the latest, and submit again.
 
 **To unpublish** an entry, delete it on a branch and publish that branch. To bring it back, a developer runs `git revert` on a branch created after the deletion merged. Branches created with plain git do not appear in the editor.
 
 ### Using Comments
 
-Hover a field and click its comment icon to comment; a field with open threads shows their count. A comment inside a list item or block follows the item; one on a removed item stays on the entry.
+Hover a field and click its icon to comment; a field with open threads shows their count. A comment inside a list item or block follows the item; one on a removed item stays on the entry.
 
 ### Managing Permissions (Admins)
 
@@ -1927,7 +2009,9 @@ Admins configure access control from Settings (the gear icon): **Groups** to cre
 
 ### System Health (Admins)
 
-From the same Settings menu, **System Health** shows the **worker** (whether the CMS worker daemon is alive, and its last heartbeat), the **task queue** (queued and failed background tasks, which you can retry or delete), and **branch directories** (per-branch workspace health, which you can repair or purge). It also flags a branch namespace that differs from the GitHub gateway's, branches the gateway would refuse to publish, and refused conflicts statuses.
+In Settings, **System Health** shows the **worker** (whether it is alive, and its last heartbeat), the **task queue** (queued and failed background tasks, which you can retry or delete), and **branch directories** (per-branch workspace health, which you can repair or purge). It also flags a branch namespace that differs from the GitHub gateway's, branches the gateway would refuse to publish, and refused conflicts statuses.
+
+If the worker dies while updating a branch, a save to an existing entry before it recovers the branch can be discarded.
 
 ## Adopter Touchpoints Summary
 
@@ -1936,19 +2020,20 @@ CanopyCMS is designed for minimal integration effort. Run `npx canopycms init` t
 - **Config** — `canopycms.config.ts`: settings and operating mode
 - **Next.js wrap** — `next.config.ts`: auto-generated, wrapping your config with `withCanopy()`
 - **Schemas** — `{appDir}/schemas.ts`: field schemas and the registry
-- **Context** — `{appDir}/lib/canopy.ts`: one-time async setup with the auth plugin
+- **Context** — `{appDir}/lib/canopy.ts`: one `createNextCanopy` call with the auth plugin
 - **API route** — `{appDir}/api/canopycms/[...canopycms]/route.ts`: the single catch-all handler
 - **Editor page** — `{appDir}/edit/page.tsx`: embeds the editor component
 
 **Optional touchpoints:**
 
+- **Editor layout** — `{appDir}/edit/layout.server.tsx`: the Clerk provider, for Clerk with dual-build
 - **Middleware** — `middleware.ts`: a passthrough for every auth mode; see [Protect editor routes](#5-protect-editor-routes)
-- **Server components** — `await getCanopy()` to read draft content with automatic auth. For pages rendering in both build and request phases, prefer the phase-selecting `readByUrlPath`/`read` from `lib/canopy.ts` (see [Phase-Selecting readByUrlPath / read](#phase-selecting-readbyurlpath--read)); `getCanopyForBuild()` remains an advanced escape hatch
-- **Static export** — the bound `contentStaticParams` helper drives `generateStaticParams`; see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)
+- **Server components** — `await getCanopy()` to read draft content with automatic auth. Pages rendering in both build and request phases use the [phase-selecting reads](#phase-selecting-readbyurlpath--read)
+- **Static export** — `contentStaticParams` drives `generateStaticParams`; see [Static Export with generateStaticParams](#static-export-with-generatestaticparams)
 - **Live preview** — views wrapped with `withCanopyPreview` from `canopycms-next/preview`; see [Live Preview](#live-preview)
 - **AI content route** — `{appDir}/ai/[...path]/route.ts` serves content as AI-readable markdown, generated by default during `init` (see [AI-Ready Content](#ai-ready-content))
 
-`CANOPY_AUTH_MODE` (`dev` or `clerk`) switches auth providers for `canopy.ts` and the edit page at runtime, with no regeneration. The generated `middleware.ts` is the same passthrough in both modes, so it needs no change either; a `clerkMiddleware` you swap in is the one piece to revisit when switching away from Clerk.
+In a Clerk scaffold, `CANOPY_AUTH_MODE` (`dev` or `clerk`) picks the provider in `canopy.ts` and `NEXT_PUBLIC_CANOPY_AUTH_MODE` (inlined at build) in the edit page, with no regeneration. Both ask `editorAuthMode(mode, override)` from `canopycms`, which answers `clerk` in prod whatever the variable says. The generated `middleware.ts` is the same passthrough in both modes, so it needs no change either; a `clerkMiddleware` you swap in is the one piece to revisit when switching away from Clerk.
 
 Everything else — branch management, content storage, permissions, comments, bootstrap admin groups, meta file loading — CanopyCMS handles automatically.
 
@@ -1982,12 +2067,13 @@ For CanopyCMS:
 
 ```env
 CANOPY_AUTH_MODE=dev                           # Auth provider: "dev" (default) or "clerk"
+NEXT_PUBLIC_CANOPY_AUTH_MODE=dev               # The edit page's copy; keep equal
 CANOPY_BOOTSTRAP_ADMIN_IDS=user_123,user_456   # Comma-separated user IDs that get auto-admin access
 CANOPY_AUTH_CACHE_PATH=/mnt/efs/.cache            # Override auth cache location (prod mode only)
 CANOPY_BUILD_ID=fd91b36c                       # Identifies the build artifact (see below)
 ```
 
-`CANOPY_BUILD_ID` makes a static export reproducible and is read in two places: `withCanopy(..., { staticBuild: true })` uses it as Next.js's build id (Next's default is random, so without it two builds of one source tree land in different `out/_next/static/<id>/` directories), and `canopycms generate-ai-content` records it as the AI manifest's `buildId`. Next's build id is deliberately left alone on non-static builds, so a dual-build site's two artifacts keep distinct ids.
+`CANOPY_BUILD_ID` makes a static export reproducible and is read in two places: `withCanopy()`'s static build uses it as Next.js's build id (Next's default is random, so without it two builds of one source tree land in different `out/_next/static/<id>/` directories), and `canopycms generate-ai-content` records it as the AI manifest's `buildId`. Next's build id is deliberately left alone on non-static builds, so a dual-build site's two artifacts keep distinct ids.
 
 The value must match `[A-Za-z0-9._-]+`, because Next splices it into `out/_next/static/<id>/` as a single path segment with no validation of its own — `git describe --all` returns `heads/main`, which would nest that directory one level deeper than every emitted URL expects. A content hash of your source tree is the usual choice; a commit SHA is not equivalent, since a rebase gives an identical tree a different commit. A blank or unusable value is ignored with a warning rather than silently producing a random id.
 

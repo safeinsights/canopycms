@@ -2,6 +2,7 @@
 
 import type { CanopyClientConfig } from 'canopycms/client'
 import { UserSwitcherButton } from './UserSwitcherButton'
+import { DevSessionObserver } from './DevSessionObserver'
 import { DevSignIn } from './DevSignIn'
 import { setDevSignedOutCookie } from './cookie-utils'
 
@@ -28,6 +29,7 @@ export function useDevAuthConfig(): Pick<CanopyClientConfig, 'editor'> {
     editor: {
       AccountComponent: UserSwitcherButton,
       SignInComponent: DevSignIn,
+      SessionObserver: DevSessionObserver,
       onLogoutClick: () => {
         // A real sign-out: clearing the cookie would only return to the default user.
         setDevSignedOutCookie()

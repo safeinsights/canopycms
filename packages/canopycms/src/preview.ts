@@ -20,6 +20,7 @@ export {
   usePreviewData,
   usePreviewFocusEmitter,
   usePreviewHighlight,
+  usePreviewNoViewSentence,
   usePreviewReveal,
 } from './editor/preview-bridge'
 export type {
@@ -29,5 +30,10 @@ export type {
   PreviewFocusMessage,
   PreviewLoadingState,
   PreviewRevealMessage,
+  ReportPreviewError,
 } from './editor/preview-bridge'
+export { PreviewBody, usePreviewBody } from './editor/preview-body'
+export type { PreviewBodyOptions, PreviewBodyResult } from './editor/preview-body'
+export { PreviewErrorBoundary } from './editor/preview-error-boundary'
+export type { PreviewErrorBoundaryProps } from './editor/preview-error-boundary'
 export type { CanopyPathSegment } from './editor/canopy-path'

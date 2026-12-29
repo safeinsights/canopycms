@@ -7,9 +7,18 @@ export {
 } from './context-wrapper'
 
 export {
+  createNextCanopy,
+  type CanopyReads,
+  type CreateNextCanopyOptions,
+  type NextCanopy,
+  type NextCanopyRouteHandlers,
+} from './next-canopy'
+
+export {
   previewView,
   type CreatePreviewPageOptions,
   type PreviewEntry,
+  type PreviewLayoutProps,
   type PreviewLoadContext,
   type PreviewPageProps,
   type PreviewViewWithLoader,

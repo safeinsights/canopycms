@@ -1,6 +1,6 @@
 'use client'
 
-export type { CanopyClientConfig, EditorSignInProps } from './config'
+export type { CanopyClientConfig, EditorSessionObserverProps, EditorSignInProps } from './config'
 export type { CustomFieldRenderers, CustomFieldRenderProps } from './editor/FormRenderer'
 export * from './editor/EntryNavigator'
 export * from './editor/Editor'

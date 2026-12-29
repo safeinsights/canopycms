@@ -31,13 +31,15 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import * as z from 'zod'
-import { atomicWriteFile } from '../utils/atomic-write'
 import { withLock } from '../utils/async-mutex'
+import { isUnlinkedWithin, readContainedFile } from '../utils/contained-file'
 import { createDebugLogger } from '../utils/debug'
 import {
   ContentWriteLockBusyError,
   DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS,
+  heldContentWriteLease,
   withContentWriteLock,
+  type ContentWriteLease,
 } from '../utils/content-write-lock'
 import { getErrorMessage, isNotFoundError } from '../utils/error'
 import { withOccFileLock, OccWriteConflictError } from '../utils/occ-json-write'
@@ -209,13 +211,13 @@ export class SchemaStoreBusyError extends Error {
  */
 export async function withBranchSchemaLock<T>(
   branchRoot: string,
-  fn: () => Promise<T>,
+  fn: (lease: ContentWriteLease) => Promise<T>,
   contentWriteLockWaitMs: number = DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS,
 ): Promise<T> {
   const schemaLockPath = path.join(path.resolve(branchRoot), '.canopy-meta', 'schema')
   return withContentWriteLock(
     branchRoot,
-    () => withLock(schemaLockPath, () => withOccFileLock(schemaLockPath, fn)),
+    (lease) => withLock(schemaLockPath, () => withOccFileLock(schemaLockPath, () => fn(lease))),
     contentWriteLockWaitMs,
   )
 }
@@ -299,6 +301,14 @@ export class SchemaOps {
         throw new SchemaStoreBusyError('Branch no longer exists')
       }
       throw err
+    }
+    // The state directory holds the locks below, and the content root every path a mutation
+    // writes; collection directories resolve through resolveCollectionPath, which skips links.
+    if (
+      !(await isUnlinkedWithin(this.branchRoot, path.join(this.branchRoot, '.canopy-meta'))) ||
+      !(await isUnlinkedWithin(this.branchRoot, this.contentRoot))
+    ) {
+      throw new Error('This branch has a symbolic link where its content or metadata belongs')
     }
 
     let landed = false
@@ -477,28 +487,14 @@ export class SchemaOps {
     }
 
     const metaPath = path.join(physicalPath, '.collection.json')
-    try {
-      const content = await fs.readFile(metaPath, 'utf-8')
-      return JSON.parse(content) as CollectionMetaFile
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        return null
-      }
-      throw err
-    }
+    const file = await readContainedFile(this.branchRoot, metaPath)
+    return file ? (JSON.parse(file.bytes.toString('utf8')) as CollectionMetaFile) : null
   }
 
   async readRootCollectionMeta(): Promise<RootCollectionMetaFile | null> {
     const metaPath = path.join(this.contentRoot, '.collection.json')
-    try {
-      const content = await fs.readFile(metaPath, 'utf-8')
-      return JSON.parse(content) as RootCollectionMetaFile
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        return null
-      }
-      throw err
-    }
+    const file = await readContainedFile(this.branchRoot, metaPath)
+    return file ? (JSON.parse(file.bytes.toString('utf8')) as RootCollectionMetaFile) : null
   }
 
   /**
@@ -546,13 +542,13 @@ export class SchemaOps {
   private async writeCollectionMeta(physicalPath: string, meta: CollectionMetaFile): Promise<void> {
     const metaPath = path.join(physicalPath, '.collection.json')
     const content = JSON.stringify(meta, null, 2) + '\n'
-    await atomicWriteFile(metaPath, content)
+    await heldContentWriteLease(this.branchRoot).writeFile(metaPath, content)
   }
 
   private async writeRootCollectionMeta(meta: RootCollectionMetaFile): Promise<void> {
     const metaPath = path.join(this.contentRoot, '.collection.json')
     const content = JSON.stringify(meta, null, 2) + '\n'
-    await atomicWriteFile(metaPath, content)
+    await heldContentWriteLease(this.branchRoot).writeFile(metaPath, content)
   }
 
   async createCollection(
@@ -770,6 +766,7 @@ export class SchemaOps {
         // Atomically rename the directory — this re-paths every entry beneath
         // it, so already-loaded ID indexes (here and in other processes) must
         // be told to rebuild.
+        await heldContentWriteLease(this.branchRoot).assertHeld()
         await fs.rename(physicalPath, newPhysicalPath)
         finalPhysicalPath = newPhysicalPath
         await this.invalidateContentIdIndexes()
@@ -813,6 +810,7 @@ export class SchemaOps {
       throw new Error(`Collection not found: ${collectionPath}`)
     }
 
+    await heldContentWriteLease(this.branchRoot).assertHeld()
     await fs.rm(physicalPath, { recursive: true })
     await this.invalidateContentIdIndexes()
   }
