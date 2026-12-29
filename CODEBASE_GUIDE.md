@@ -903,7 +903,7 @@ in `server.ts` and `client.ts`. See
 - `typed-filename.ts` — `parseTypedFilename`, the `{type}.{slug}.{id}.{ext}` grammar
 - `flatten-group-fields.ts` — `flattenGroupFields`, flattens inline groups
 - `git.ts` — `detectHeadBranch`, `readHeadBranch`, `resolveBaseBranch`, `isNonFastForwardRejection`, `workflowPushRefusalFile`, `isRebaseInProgress`, `readHeadCommitFromFiles`, `CANOPY_META_DIR`, `isCanopyInternalPath`, `stageAllExceptCanopyState`
-- `git-client.ts` — `createGit`, `createGitIn`, `gitChildEnv`
+- `git-client.ts` — `createGit`, `createGitIn`, `gitChildEnv`, `gitNetworkChildEnv`, `isGitKilled`
 - `base-branch.ts` — `baseBranchOf`, resolved base branch; prod throws `BaseBranchUnresolvedError`
 - `fs.ts` — `filePathExists`
 - `sanitize-href.ts` — `sanitizeHref` for content, `isHttpUrlOrSameOriginPath` for config, `neutralizeImplicitOffOrigin`
@@ -972,12 +972,11 @@ the split.
 
 - `api-test-helpers.ts` — mock factories: `createMockBranchContext`, `createMockUser`, `createMockServices`, `createMockApiContext`, `createMockSettingsMutation`
 - `console-spy.ts` — `mockConsole()` plus the `toHaveLogged` / `toHaveWarned` / `toHaveErrored` matchers
-- `git-helpers.ts` — `initTestRepo()`, a git repo with the CanopyCMS marker and user config
+- `git-helpers.ts` — `initTestRepo()`, a git repo with the CanopyCMS marker and user config; `pathWithGitKilledOnce()`
 - `https-git-server.ts` — `startHttpsGitServer()`
 - `worker-gateway.ts` — `useLocalGitHubGateway()`, `fixtureCredential()`
 - `render-errors.ts` — `silenceReportedRenderErrors()`
 - `branch-wire.ts` — `listedBranchPath()`, `plainBranchPath()`
-- `index.ts` — exports
 
 ## Example App
 
