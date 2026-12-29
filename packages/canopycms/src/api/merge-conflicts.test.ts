@@ -147,7 +147,7 @@ const recorded = async () => (await new MergeConflictStore(branchRoot).read())?.
  * built in a scratch index so the working tree is left alone. Resolves the merge and its blobs.
  */
 const mergeTaking = async (latest: Record<string, string>, removed: string[] = []) => {
-  const git = simpleGit({ baseDir: branchRoot }).env({
+  const env = {
     PATH: process.env.PATH ?? '',
     HOME: tmpDir,
     GIT_CONFIG_NOSYSTEM: '1',
@@ -156,7 +156,8 @@ const mergeTaking = async (latest: Record<string, string>, removed: string[] = [
     GIT_AUTHOR_EMAIL: 'test@example.com',
     GIT_COMMITTER_NAME: 'Test',
     GIT_COMMITTER_EMAIL: 'test@example.com',
-  })
+  }
+  const git = simpleGit({ baseDir: branchRoot, allowEnvironment: Object.keys(env) }).env(env)
   await git.raw(['read-tree', 'origin/main'])
   for (const file of removed) await git.raw(['update-index', '--force-remove', '--', file])
   const blobs: Record<string, string> = {}
