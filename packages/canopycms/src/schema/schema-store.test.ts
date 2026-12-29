@@ -1287,6 +1287,21 @@ describe('SchemaOps', () => {
       expect(await postsOrder()).toEqual(['a', 'b'])
     })
 
+    it('gives the ids of the entries there, not of child collections or metadata', async () => {
+      await seedPosts(['a'])
+      const { contentId: child } = await store.createCollection({
+        name: 'child',
+        parentPath: posts,
+        entries: [{ name: 'post', format: 'json', schema: 'postSchema' }],
+      })
+      const dir = (await fs.readdir(contentRoot)).find((name) => name.startsWith('posts.'))!
+      const id = 'a1b2c3d4e5f6'
+      await fs.writeFile(path.join(contentRoot, dir, `post.my.page.${id}.json`), '{}')
+      const change = vi.fn(() => undefined)
+      await store.changeOrder(posts, change)
+      expect(change).toHaveBeenCalledWith(['a', child], new Set([id]))
+    })
+
     it('leaves a collection alone when nothing changes or it has no order', async () => {
       await seedPosts(['a'])
       const invalidate = vi.spyOn(
@@ -1295,11 +1310,13 @@ describe('SchemaOps', () => {
       )
       const change = vi.fn(() => undefined)
       await store.changeOrder(posts, change)
-      expect(change).toHaveBeenCalledWith(['a'])
+      expect(change).toHaveBeenCalledWith(['a'], new Set())
       expect(await postsOrder()).toEqual(['a'])
       const never = vi.fn(() => ['b'])
       await store.changeOrder(root, never)
-      await store.changeOrder(unsafeAsLogicalPath('gone'), never)
+      await expect(store.changeOrder(unsafeAsLogicalPath('gone'), never)).rejects.toThrow(
+        'Collection not found: gone',
+      )
       expect(never).not.toHaveBeenCalled()
       expect(await store.readRootCollectionMeta()).toBeNull()
       expect(invalidate).not.toHaveBeenCalled()

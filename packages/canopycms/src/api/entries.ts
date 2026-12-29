@@ -466,6 +466,47 @@ const findReferencedBy = async (
 }
 
 /**
+ * Takes a deleted entry's id out of its collection's order, unless another editor has put the entry
+ * back. Best-effort (C6): the entry is already gone, so a failure is returned, not thrown.
+ */
+const removeFromOrder = async (
+  ctx: ApiContext,
+  branchContext: BranchContextWithSchema,
+  collectionPath: LogicalPath,
+  contentId: string,
+): Promise<string | undefined> => {
+  // Construct exactly like api/schema.ts's getSchemaOps (content root, registry, services,
+  // branch root) so changeOrder's write bumps the schema generation marker — without it, every
+  // host keeps serving the stale cached order (still containing the deleted entry) until the
+  // next unrelated schema mutation, since prod has no mtime backstop.
+  const schemaStore = new SchemaOps(
+    path.join(branchContext.branchRoot, ctx.services.config.contentRoot || 'content'),
+    ctx.services.entrySchemaRegistry,
+    ctx.services,
+    branchContext.branchRoot,
+  )
+  try {
+    await schemaStore.changeOrder(collectionPath, (order, entryIds) =>
+      order.includes(contentId) && !entryIds.has(contentId)
+        ? order.filter((id) => id !== contentId)
+        : undefined,
+    )
+    return undefined
+  } catch (err) {
+    // An `'unknown'` outcome means the update ran to completion.
+    if (err instanceof SchemaStoreBusyError && err.outcome === 'unknown') return undefined
+    log.warn('delete-entry', 'Skipped order cleanup', {
+      collectionPath,
+      contentId,
+      error: getErrorMessage(err),
+    })
+    return err instanceof SchemaStoreBusyError
+      ? 'schema is busy'
+      : sanitizeErrorMessage(getErrorMessage(err))
+  }
+}
+
+/**
  * Delete an entry and update the collection's order array. An entry other entries reference
  * is deleted only with `confirmReferenced`; without it the response is a 409 naming them.
  * DELETE /:branch/entries/...entryPath
@@ -604,43 +645,21 @@ const deleteEntryHandler = async (
       }
     }
 
-    await contentStore.delete(collectionLogicalPath, entrySlug)
-
-    // Construct exactly like api/schema.ts's getSchemaOps (content root, registry, services,
-    // branch root) so changeOrder's write bumps the schema generation marker — without it, every
-    // host keeps serving the stale cached order (still containing the deleted entry) until the
-    // next unrelated schema mutation, since prod has no mtime backstop.
-    if (contentId) {
-      const contentRootName = ctx.services.config.contentRoot || 'content'
-      const schemaStore = new SchemaOps(
-        path.join(branchContext.branchRoot, contentRootName),
-        ctx.services.entrySchemaRegistry,
-        ctx.services,
-        branchContext.branchRoot,
-      )
-      try {
-        await schemaStore.changeOrder(collectionLogicalPath, (order) =>
-          order.includes(contentId) ? order.filter((id) => id !== contentId) : undefined,
-        )
-      } catch (err) {
-        // C6: order cleanup is best-effort hygiene after the entry is already deleted, so no
-        // failure here may turn an otherwise-successful delete into an error (a retry would
-        // just 404). Surface it as a warning instead (mirrors content.ts's `validationWarnings`).
-        // An `'unknown'` outcome means the update ran to completion: nothing to warn of.
-        if (!(err instanceof SchemaStoreBusyError && err.outcome === 'unknown')) {
-          const reason =
-            err instanceof SchemaStoreBusyError ? 'schema is busy' : getErrorMessage(err)
-          log.warn('delete-entry', 'Skipped order cleanup', {
-            collectionPath,
-            contentId,
-            error: getErrorMessage(err),
-          })
-          // An order that never held the entry, as far as this request knows, needs no cleanup.
-          if (collection.type === 'collection' && collection.order?.includes(contentId)) {
-            orderCleanupWarning = `Entry deleted, but the collection order list could not be updated (${sanitizeErrorMessage(reason)}); it will still list this entry until the next schema change.`
-          }
-        }
+    try {
+      await contentStore.delete(collectionLogicalPath, entrySlug)
+    } catch (err) {
+      // The file is gone, and a retry finds no entry whose id to take out of the order.
+      if (contentId && err instanceof BranchSyncingError && err.outcome === 'unknown') {
+        await removeFromOrder(ctx, branchContext, collectionLogicalPath, contentId)
       }
+      throw err
+    }
+
+    const failure =
+      contentId && (await removeFromOrder(ctx, branchContext, collectionLogicalPath, contentId))
+    // An order that never held the entry, as far as this request knows, needs no cleanup.
+    if (failure && collection.type === 'collection' && collection.order?.includes(contentId)) {
+      orderCleanupWarning = `Entry deleted, but the collection order list could not be updated (${failure}); it will still list this entry until the next schema change.`
     }
 
     return {
