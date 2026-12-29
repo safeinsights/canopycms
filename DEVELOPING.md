@@ -31,7 +31,7 @@ try {
 
 ### Running Git
 
-Outside tests, make simple-git instances only with `createGit()` or `createGitIn()` (`src/utils/git-client.ts`), naming each config key and `GIT_*` variable needed. A failed git has answered nothing: before deleting or overwriting on its word, match the exact answer you need (see `repoExistsAt`).
+Outside tests, make simple-git instances only with `createGit()` or `createGitIn()` (`src/utils/git-client.ts`), naming each config key and `GIT_*` variable needed. Before deleting or overwriting because git failed, match the exact answer you need, as `repoExistsAt` does.
 
 ### Path Handling with Branded Types
 
