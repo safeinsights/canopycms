@@ -57,7 +57,10 @@ const devConfigSchema = z.object({
   contentSync: devContentSyncSchema.optional(),
 })
 
-// Strict, so a type name written beside `entryTypes` rather than in it fails the parse.
+const editorPreviewMessage =
+  'editor.preview must be true, false, or { default?: boolean, entryTypes?: { <entry type>: boolean } }'
+// Strict, so a type name written beside `entryTypes` rather than in it fails the parse. The message
+// is given to both: a union reports a stray key as the object's own error, not as its own.
 const editorPreviewSchema = z.union(
   [
     z.boolean(),
@@ -66,14 +69,9 @@ const editorPreviewSchema = z.union(
         default: z.boolean().optional(),
         entryTypes: z.record(z.boolean()).optional(),
       })
-      .strict(),
+      .strict(editorPreviewMessage),
   ],
-  {
-    errorMap: () => ({
-      message:
-        'editor.preview must be true, false, or { default?: boolean, entryTypes?: { <entry type>: boolean } }',
-    }),
-  },
+  { errorMap: () => ({ message: editorPreviewMessage }) },
 )
 
 const editorConfigSchema = z.object({
