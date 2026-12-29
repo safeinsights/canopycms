@@ -609,6 +609,7 @@ export function createCanopyContext(options: CanopyContextOptions) {
         extract: callerErrors.wrap(treeOptions.extract),
         filter: callerErrors.wrap(treeOptions.filter),
         sort: callerErrors.wrap(treeOptions.sort),
+        buildPath: callerErrors.wrap(treeOptions.buildPath),
       }
       const list = async () => {
         const source = await resolveListingSource(branch)
