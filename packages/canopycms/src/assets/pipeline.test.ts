@@ -283,6 +283,21 @@ describe('runFinalizePipeline - raster formats', () => {
     expect(result.meta.height).toBe(4)
   })
 
+  it('swaps width/height for a PNG carrying EXIF orientation 6, as its transforms come out', async () => {
+    const data = await sharp({
+      create: { width: 4, height: 8, channels: 3, background: { r: 10, g: 200, b: 30 } },
+    })
+      .png()
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+    const result = await runFinalizePipeline({ data: new Uint8Array(data), filename: 'photo.png' })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.meta.mime).toBe('image/png')
+    expect(result.meta.width).toBe(8)
+    expect(result.meta.height).toBe(4)
+  })
+
   it('rejects a header-valid but undecodable raster (422), the "accepted at upload, unrenderable forever" defect', async () => {
     // mockConsole even though this test doesn't assert on the log: rejecting
     // the upload deliberately warns with the real libvips reason, and the
