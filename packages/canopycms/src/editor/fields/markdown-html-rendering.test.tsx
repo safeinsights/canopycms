@@ -110,6 +110,9 @@ const REFUSED: Record<string, string> = {
   'an element inside emphasis': 'Some *text <iframe srcdoc="x" />* here.',
   'an element that parses once the body is trimmed':
     '\u00a0<div>\n\n<iframe srcdoc="x" />\n\n</div>',
+  'an element with a no-break space before its name':
+    '<\u00a0details open ontoggle="void 0">Text</\u00a0details>',
+  'an element with a form feed before its name': 'Text <\fiframe srcdoc="x" /> more.',
   'an element whose tag spans lines': '<iframe\n  title="x"\n  srcdoc="x"\n/>',
 }
 

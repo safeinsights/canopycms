@@ -271,7 +271,29 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
   ])('caps the reading of %s that never ends', (_label, source) => {
     const started = performance.now()
     expect(md(`${source}<b>x</b>`)[0]?.message).toMatch(/too complex to check/)
-    expect(performance.now() - started).toBeLessThan(10_000)
+    expect(performance.now() - started).toBeLessThan(20_000)
+  })
+
+  it.each([
+    ['a no-break space', '\u00a0'],
+    ['an em space', '\u2003'],
+    ['a form feed', '\f'],
+    ['a line separator', '\u2028'],
+  ])('refuses a tag with %s before its name', (_label, space) => {
+    expect(md(`<${space}iframe src="/x" />`)).toHaveLength(1)
+  })
+
+  it('accepts a long expression that ends, beside a tag', () => {
+    const rows = Array.from({ length: 400 }, (_, i) => `{ name: "item ${i}", size: 3 },`)
+    expect(md(`<b>x</b>\n\n{[\n${rows.join('\n')}\n]}`)).toEqual([])
+  })
+
+  it('keeps a stored field too complex to check, saved unchanged', () => {
+    const fields: EntrySchema = [{ name: 'notes', type: 'markdown' }]
+    const find = (notes: string) => findMarkdownSafetyIssues(fields, 'json', { notes })
+    const stored = '<b>'.repeat(20_000) + 'x' + '</b>'.repeat(20_000)
+    expect(splitByStored(find(stored), find(stored)).refused).toEqual([])
+    expect(splitByStored(find(`${stored}!`), find(stored)).refused).toHaveLength(1)
   })
 
   it('reads no code in a body without a tag', () => {

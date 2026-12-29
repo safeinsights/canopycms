@@ -319,13 +319,15 @@ const editorWrapperStyle: React.CSSProperties = {
  * dark mode its drop shadow vanishes over a subtle panel, so popups take a dropdown's border.
  * Its popups portal into `<body>` at z-index 2, under the editor shell; they take the layer between
  * the shell and Mantine's drawers and modals, so a drawer or modal still covers them.
- * An element keeps the `class` its markdown gives it; `contain` and the wrapper's `overflow` hold
- * whatever that class positions inside the content area. MDXEditor draws a tag it will not render as
+ * An element keeps the `class` its markdown gives it; in a read-only field, where a click follows a
+ * link, `contain` and the wrapper's `overflow` hold what that class positions inside the content
+ * area. An editable one is not contained: that would clip a code block's completion popup. MDXEditor draws a tag it will not render as
  * an empty placeholder, which is labelled here so that its reader can find it and remove it.
  */
 const EditorContentStyles: React.FC = () => (
   <style>{`
-    .canopy-mdx-content { min-height: 120px; padding: 8px 12px; contain: layout; }
+    .canopy-mdx-content { min-height: 120px; padding: 8px 12px; }
+    .canopy-mdx-content[contenteditable='false'] { contain: layout; }
     .mdxeditor .canopy-mdx-toolbar { flex-wrap: wrap; overflow-x: visible; }
     .mdxeditor { --basePageBg: var(--mantine-color-body); }
     .mdxeditor-popup-container { --basePageBg: var(--canopy-surface-subtle); }

@@ -593,7 +593,7 @@ const BASE_ALLOW = resolveMdxAllowlist(undefined, undefined)
  * Characters of `{…}` and `import`/`export` code one `editorHtmlIssues` parse may read, counting
  * each time the MDX syntax reads an unfinished one again from its start.
  */
-const MAX_CODE_READ = 2_000_000
+const MAX_CODE_READ = 10_000_000
 
 const JsxParser = Parser.extend(acornJsx())
 
@@ -638,7 +638,7 @@ const NO_FOOTNOTES = {
  * only where the editor's reading can differ: a trim or a footnote.
  */
 function editorHtmlIssues(source: string, dialect: MarkdownDialect): MarkdownSafetyIssue[] {
-  if (!/<[a-z]/.test(source)) return []
+  if (!source.includes('<')) return []
   const visit = (node: MdNode): MarkdownSafetyIssue[] => {
     const isTag = node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement'
     const own: MarkdownSafetyIssue[] = []
@@ -659,12 +659,14 @@ function editorHtmlIssues(source: string, dialect: MarkdownDialect): MarkdownSaf
   const lead = source.length - source.trimStart().length
   // Line endings around a body do not change how it parses.
   const trimMatters = /[^\n]/.test(source.slice(0, lead) + source.slice(lead + trimmed.length))
+  // `checkNode`'s parse of MDX has read its code already.
+  const limit = dialect === 'md' ? MAX_CODE_READ : Infinity
   const readAsGiven = dialect === 'md' || source.includes('[^')
   for (const text of [...(readAsGiven ? [source] : []), ...(trimMatters ? [trimmed] : [])]) {
     let tree: MdNode
     try {
       tree = fromMarkdown(text, {
-        extensions: [gfm(), NO_FOOTNOTES, boundedMdxjs(MAX_CODE_READ)],
+        extensions: [gfm(), NO_FOOTNOTES, boundedMdxjs(limit)],
         mdastExtensions: [gfmFromMarkdown(), mdxFromMarkdown()],
       })
     } catch (err: unknown) {
@@ -721,16 +723,16 @@ export function findUnsafeMarkdown(
     if (count > 0) unmatched.set(id(item), count - 1)
     else issues.push(item)
   }
+  // The same text runs differently as markdown and as MDX, and a field may hold only what its own
+  // allowlist accepts, so both are part of the key.
+  const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   if (dialect === 'md' || issues.length === 0) {
     try {
       issues.push(...editorHtmlIssues(field, dialect))
     } catch (err: unknown) {
-      return [{ message: `This body is too complex to check: ${getErrorMessage(err)}` }]
+      issues.push({ message: `This body is too complex to check: ${getErrorMessage(err)}` })
     }
   }
-  // The same text runs differently as markdown and as MDX, and a field may hold only what its own
-  // allowlist accepts, so both are part of the key.
-  const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   return issues.map((item) => ({ ...item, key }))
 }
 
