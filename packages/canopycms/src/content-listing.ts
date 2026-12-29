@@ -294,6 +294,11 @@ export interface ListEntriesOptions<T = Record<string, unknown>> {
    * Runs after extract, so data is the transformed value.
    */
   filter?: (entry: ListEntriesItem<T>) => boolean
+  /**
+   * Keep only entries of this type, or of any of these types. Applied before an entry's file is
+   * read, so `extract` and `filter` never see another type.
+   */
+  entryType?: string | readonly string[]
   /** Starting collection path. Defaults to content root.
    * Efficiency: skips loading entries outside this scope. */
   rootPath?: string
@@ -323,6 +328,10 @@ export interface ListEntriesOptions<T = Record<string, unknown>> {
    */
   resolveReferences?: boolean
 }
+
+/** Whether `entryType` is the one `wanted` names, or one of those it lists. */
+export const matchesEntryType = (entryType: string, wanted: string | readonly string[]): boolean =>
+  typeof wanted === 'string' ? entryType === wanted : wanted.includes(entryType)
 
 /**
  * Server-only path-ACL predicate, applied to raw entries before any of their data reaches a
@@ -453,6 +462,11 @@ export async function listEntries<T = Record<string, unknown>>(
   const extract = options?.extract
   const filter = options?.filter
   const customSort = options?.sort
+  const { entryType } = options ?? {}
+  const ofType =
+    entryType === undefined
+      ? undefined
+      : (entry: { type: string }) => matchesEntryType(entry.type, entryType)
 
   const collections = flatSchema.filter(
     (item): item is CollectionSchemaItem =>
@@ -473,7 +487,12 @@ export async function listEntries<T = Record<string, unknown>>(
   const collectionResults = await Promise.all(
     collections.map(async (collection) => {
       const entries = withoutUnavailableEntries(
-        await listCollectionEntries(branchRoot, collection, (file) => skippedFiles.push(file)),
+        await listCollectionEntries(
+          branchRoot,
+          collection,
+          (file) => skippedFiles.push(file),
+          ofType,
+        ),
         collection,
       )
       const visible = shouldInclude ? entries.filter((e) => shouldInclude(e.logicalPath)) : entries
@@ -644,14 +663,14 @@ const looksLikeMalformedEntry = (
  * `log.warn` and never passed to `onSkip`. Optional and purely diagnostic: `listEntries` uses
  * it to turn the skip into a hard build-time failure instead of a silent one.
  *
- * `readsId`, when given, leaves out every entry whose ContentId it rejects before its file is
- * read, so a caller wanting a few entries does not pay for the rest.
+ * `reads`, when given, leaves out every entry whose type or ContentId it rejects before its file
+ * is read, so a caller wanting a few entries does not pay for the rest.
  */
 export const listCollectionEntries = async (
   root: string,
   collection: FlatSchemaItem,
   onSkip?: (file: SkippedListingFile) => void,
-  readsId?: (id: ContentId) => boolean,
+  reads?: (entry: { type: string; id: ContentId }) => boolean,
 ): Promise<CollectionListItem[]> => {
   if (collection.type !== 'collection' || !collection.entries) {
     return []
@@ -710,7 +729,7 @@ export const listCollectionEntries = async (
       }
 
       const { type: entryTypeName, slug, id: contentId } = parsed
-      if (readsId && !readsId(contentId)) return null
+      if (reads && !reads({ type: entryTypeName, id: contentId })) return null
       const entryType = entryTypes.find((e) => e.name === entryTypeName)
       const format: ContentFormat = entryType?.format || 'json'
       const bodyField = entryType?.schema ? findBodyFieldName(entryType.schema) : 'body'

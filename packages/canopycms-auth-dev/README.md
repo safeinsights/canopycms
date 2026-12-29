@@ -24,20 +24,20 @@ npm install canopycms-auth-dev
 
 ### 1. Server-side Setup
 
-Replace your auth plugin in the API route:
+Pass the plugin in `app/lib/canopy.ts`:
 
 ```ts
 // app/lib/canopy.ts
-import { createNextCanopyContext } from 'canopycms-next'
+import { createNextCanopy } from 'canopycms-next'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import configBundle from '../../canopycms.config'
+import { entrySchemaRegistry } from '../schemas'
 
-const { handler } = createNextCanopyContext({
+export const { getCanopy, readByUrlPath, routeHandlers } = createNextCanopy({
   config: configBundle.server,
   authPlugin: createDevAuthPlugin(),
+  entrySchemaRegistry,
 })
-
-export { handler }
 ```
 
 ### 2. Client-side Setup
@@ -231,15 +231,20 @@ files.
 
 ```ts
 import { editorAuthMode } from 'canopycms'
+import { createNextCanopy } from 'canopycms-next'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
 import config from '../../canopycms.config'
+import { entrySchemaRegistry } from '../schemas'
 
-const authPlugin =
-  editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
-    ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
-    : createDevAuthPlugin()
-// pass authPlugin to createNextCanopyContext
+export const { getCanopy, readByUrlPath, routeHandlers } = createNextCanopy({
+  config: config.server,
+  authPlugin:
+    editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
+      ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
+      : createDevAuthPlugin(),
+  entrySchemaRegistry,
+})
 ```
 
 ### Client-side (app/edit/page.tsx)

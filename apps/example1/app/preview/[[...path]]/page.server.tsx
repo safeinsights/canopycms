@@ -2,7 +2,7 @@ import { DocPreview } from '../../components/DocView'
 import { HomePreview } from '../../components/HomeView'
 import { PostPreview } from '../../components/PostView'
 import { SiteChrome } from '../../components/SiteChrome'
-import { createPreviewPage, previewView } from '../../lib/canopy'
+import { createPreviewPage, onBranch, previewView } from '../../lib/canopy'
 import { loadHomeExtras } from '../../lib/home-extras'
 
 // The editor's preview pane loads every entry here (`editor.previewPrefix: '/preview'`). The
@@ -20,7 +20,7 @@ export default createPreviewPage({
   views: {
     home: previewView({
       view: HomePreview,
-      load: ({ canopy, branch }) => loadHomeExtras(canopy.listEntries, branch),
+      load: ({ branch }) => loadHomeExtras(onBranch(branch)),
     }),
     post: PostPreview,
     doc: DocPreview,

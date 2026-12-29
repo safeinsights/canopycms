@@ -24,6 +24,7 @@ const createCanopyContextMock = vi.fn((options: CanopyContextOptions) => {
       listEntries: vi.fn(),
       read: vi.fn(),
       readByUrlPath: vi.fn(),
+      onBranch: vi.fn(),
       services: options.services,
       user: await options.extractUser(),
     }),
@@ -68,6 +69,7 @@ describe('createBuildCanopy', () => {
     expect(result.listEntries).toBeTypeOf('function')
     expect(result.read).toBeTypeOf('function')
     expect(result.readByUrlPath).toBeTypeOf('function')
+    expect(result.onBranch).toBeTypeOf('function')
   })
 
   it('works with no options at all (entrySchemaRegistry is optional)', async () => {
