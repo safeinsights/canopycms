@@ -42,7 +42,7 @@ import { getTaskQueueDir } from './task-queue/task-queue-config'
 import { baseBranchOf } from './utils/base-branch'
 import type { BaseUpdateRun } from './base-update'
 import { shortNameOf } from './branch-param'
-import { detectHeadBranch, isCanopyInternalPath } from './utils/git'
+import { detectHeadBranch, isCanopyInternalPath, isRebaseInProgress } from './utils/git'
 import { readsFromCheckout } from './build-mode'
 import { timeRequestPhase } from './utils/request-timing'
 import {
@@ -56,7 +56,7 @@ import {
 import { getBranchMetadataFileManager, recordBranchEditor } from './branch-metadata'
 import { readBranchMetadataFile } from './branch-metadata-file'
 import { getErrorMessage, redactCredentials } from './utils/error'
-import { withContentWriteLock } from './utils/content-write-lock'
+import { ContentWriteLockBusyError, withContentWriteLock } from './utils/content-write-lock'
 import { assertNoOpenConflicts } from './merge-conflicts'
 import { ContentStore } from './content-store'
 import { entryLogicalPathOfFile } from './content-id-index'
@@ -447,10 +447,20 @@ async function _createCanopyServicesInternal(
     // lands on its detached head with the rebase's half-resolved index, and the
     // rebase's `--abort` discards it.
     await withContentWriteLock(options.context.branchRoot, async (lease) => {
+      await refuseDuringRebase(options.context.branchRoot)
       await lease.assertHeld()
       await git.add(options.files)
       await git.commit(options.message)
     })
+  }
+
+  /**
+   * Inside the content-write lock, before a commit: a rebase left by a worker that died holds no
+   * lock, and its recovery (`rebase --abort`, worker/rebase.ts) would reset the branch past the
+   * commit, silently. In prod the worker clears it on its next cycle, so this is a retry.
+   */
+  const refuseDuringRebase = async (branchRoot: string): Promise<void> => {
+    if (await isRebaseInProgress(branchRoot)) throw new ContentWriteLockBusyError()
   }
 
   /**
@@ -525,6 +535,7 @@ async function _createCanopyServicesInternal(
     // [SYNC-C1] Locked for the same reason as submitBranch: a commit landing while a rebase is
     // stopped on a conflict is discarded by its abort.
     const committed = await withContentWriteLock(options.context.branchRoot, async (lease) => {
+      await refuseDuringRebase(options.context.branchRoot)
       // A submit since the caller's read: a branch in review takes no commit until it is withdrawn.
       const branchStatus = (await readBranchMetadataFile(options.context.branchRoot))?.branch.status
       if (branchStatus !== undefined && branchStatus !== 'editing') return false
@@ -638,6 +649,7 @@ async function _createCanopyServicesInternal(
     let recorded: RecordedEditors = {}
     let stamped: StampedEntry[] = []
     const submitted = await withContentWriteLock(options.context.branchRoot, async (lease) => {
+      await refuseDuringRebase(options.context.branchRoot)
       // In the lock, as the worker records a merge's conflicts in it before the merge lands.
       await assertNoOpenConflicts(options.context.branchRoot)
       await lease.assertHeld()

@@ -1505,9 +1505,10 @@ async function rebaseOneBranch(
       //
       // NOT LOSSLESS. `git rebase --abort` hard-resets tracked files to the
       // pre-rebase head, and with them any working-tree modification (new,
-      // untracked entry files survive). canopycms's own writers are refused while a
-      // rebase is in progress (`withContentWriteLock`), so what is left to lose is
-      // a change made outside them, or by a version without that refusal.
+      // untracked entry files survive). Nothing held the content-write lock while the
+      // worker was down, so that can be a save already answered 200. Taking the lock
+      // here stops a further one; only commits are refused mid-rebase
+      // (`refuseDuringRebase`, services.ts).
       //
       // Aborting anyway is still right -- the alternative is a branch wedged
       // forever serving conflict-marker content to editors -- but it must not
@@ -1870,9 +1871,9 @@ async function rebaseOneBranch(
       // conflictStatus save. That turns a transient lock compromise into a
       // permanently wedged published branch.
       //
-      // Nor does bailing protect a racing writer: every one is refused while a rebase is in
-      // progress, whoever has the lock (`withContentWriteLock`), so none can have written since it
-      // started. So when it completed, log the lost exclusivity loudly and finish.
+      // Nor does bailing protect a racing save: a rebase replays committed history, and a
+      // save is uncommitted working-tree state. So when it completed, log the lost exclusivity
+      // loudly and finish.
       if (!completed && (await lockCompromised())) {
         workerLogWarn(
           `  Skipping ${branchDir}: a lock it held was compromised mid-rebase (retrying next cycle)`,
@@ -1962,9 +1963,8 @@ async function rebaseOneBranch(
       // would hard-reset a working tree an editor's save could already be
       // racing -- precisely the [SYNC-C1] hazard the lock exists to prevent.
       // Inside the finally the lock is still held, EXCEPT on the narrow path
-      // where it was lost mid-hold. A writer that has the lock by then is refused
-      // while the rebase is in progress (`withContentWriteLock`), so this abort
-      // discards nothing of its.
+      // where it was lost mid-hold: a writer may then have the lock, and this abort
+      // discards what it wrote to a tracked file. Leaving a clone wedged mid-rebase is worse.
       //
       // Guarded on actual rebase state, so the happy path and the early returns
       // cost one stat and do nothing.

@@ -170,16 +170,4 @@ describe('withContentWriteLock outcomes', () => {
     ).rejects.toMatchObject({ outcome: 'unknown' })
     consoleSpy.restore()
   })
-
-  it('refuses work while a rebase is in progress, and lets go of the lock', async () => {
-    const state = path.join(branchRoot, '.git', 'rebase-merge')
-    await fs.mkdir(state, { recursive: true })
-    const work = vi.fn()
-    await expect(withContentWriteLock(branchRoot, work)).rejects.toMatchObject({
-      outcome: 'not-run',
-    })
-    expect(work).not.toHaveBeenCalled()
-    await fs.rmdir(state)
-    await withContentWriteLock(branchRoot, async () => {})
-  })
 })
