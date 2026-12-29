@@ -1,6 +1,4 @@
 import type { ReactElement, ReactNode } from 'react'
-// With the extension, so plain Node resolves it; see context-wrapper.ts.
-import { notFound } from 'next/navigation.js'
 import type { CanopyConfig } from 'canopycms'
 import {
   authenticatedAssetBase,
@@ -153,24 +151,27 @@ export function createPreviewPageFor(
   config: Partial<Pick<CanopyConfig, 'deployedAs' | 'basePath'>> = {},
 ): (props: PreviewPageProps) => Promise<ReactElement> {
   return async function CanopyPreviewPage({ params, searchParams }) {
-    if (config.deployedAs === 'static') notFound()
+    // Imported here, and by this name: plain Node cannot resolve it at load, and Turbopack gives
+    // `next/navigation.js` the client build, which fails to compile in a route handler.
+    const { notFound } = await import('next/navigation')
+    if (config.deployedAs === 'static') return notFound()
     const [{ path = [] }, query] = await Promise.all([params, searchParams])
     const branch = query.branch
-    if (Array.isArray(branch)) notFound()
+    if (Array.isArray(branch)) return notFound()
     const Layout = options.layout
     const inLayout = (view: ReactElement): ReactElement =>
       Layout ? <Layout chrome={query.chrome === '1'}>{view}</Layout> : view
     const canopy = await getCanopy()
     // Branch ACLs can grant an anonymous user the base branch, and this route is deployed like the
     // editor's routes (canopycms-cdk's `attachTo` `previewPrefix`), outside any site-wide gate.
-    if (canopy.user.type === 'anonymous') notFound()
+    if (canopy.user.type === 'anonymous') return notFound()
     const result = await canopy.readByUrlPath<never>(`/${path.join('/')}`, { branch })
-    if (!result) notFound()
+    if (!result) return notFound()
     const { entryType } = result.meta
     const viewEntry = Object.prototype.hasOwnProperty.call(options.views, entryType)
       ? options.views[entryType]
       : undefined
-    if (!viewEntry) notFound()
+    if (!viewEntry) return notFound()
     // From here the response is a preview, so its `/assets/t/` URLs go behind the signed-in route:
     // server components (a `load`, `extras`) through the getter, the view through its prop.
     const previewAssetBase = readAssetBase(authenticatedAssetBase(config.basePath))

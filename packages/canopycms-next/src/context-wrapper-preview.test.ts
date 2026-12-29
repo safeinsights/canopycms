@@ -21,7 +21,7 @@ vi.mock('canopycms/server', async (importOriginal) => {
     startDevContentWatcher: vi.fn(),
   }
 })
-vi.mock('next/navigation.js', () => ({
+vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NEXT_NOT_FOUND')
   },

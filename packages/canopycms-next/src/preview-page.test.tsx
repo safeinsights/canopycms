@@ -2,12 +2,12 @@ import type { AsyncLocalStorage } from 'node:async_hooks'
 import type { ReactElement, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CanopyContext } from 'canopycms/server'
-import { notFound } from 'next/navigation.js'
+import { notFound } from 'next/navigation'
 import { ANONYMOUS_USER, assetUrl } from 'canopycms'
 import type { PreviewLoadContext } from './preview-page'
 
 const NOT_FOUND = 'NEXT_NOT_FOUND'
-vi.mock('next/navigation.js', () => ({
+vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error(NOT_FOUND)
   },
