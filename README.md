@@ -564,8 +564,8 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
-- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`), and `import`/`export`;
-- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
+- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
+- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, which site scripts may act on (Alpine's `x-init`); on components, event handlers (`onClick`, `onclick`), `is`, `srcdoc`, `innerHTML`, `outerHTML`, `dangerouslySetInnerHTML`, and `as`/`component` naming script-like tags; and framework ids (`__NEXT_DATA__`);
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
 
 Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data` under its field name.
@@ -596,6 +596,39 @@ mdxAllow: {
 ```
 
 The editor's toolbar writes no tag a field refuses.
+
+##### Rendering MDX without running it
+
+**Never render a draft with MDX's `evaluate` or `run`**: a draft has not passed the save check, so they would run whatever an editor typed, as whoever opens the preview. `renderMdx` builds React elements from the syntax tree instead, with your components, your plugins and the same `mdxAllow`:
+
+```tsx
+// lib/mdx.tsx: works in server and client components
+import { renderMdx, requireMdx, type RenderMdxOptions } from 'canopycms/mdx'
+
+const options: RenderMdxOptions = {
+  components: { Callout, a: SiteLink }, // <Callout>, and what markdown makes
+  allow: mdxAllow, // your config's object, from a module both import; add a field's own: { ...site, ...field }
+  remarkPlugins: [remarkGfm],
+  rehypePlugins: [rehypeSlug],
+}
+
+// A draft: { content, issues, failed }. Each refusal is a placeholder in `content` and an issue.
+export const renderDraft = (body: string) => renderMdx(body, options)
+
+// A published page: throws, listing the issues, so a refused body fails the build.
+export const PublishedBody = ({ body }: { body: string }) => (
+  <>{requireMdx(renderMdx(body, options))}</>
+)
+```
+
+- Literal props (`matches={[1, 2, 3]}`) reach your component as the values written.
+- An asynchronous plugin, such as a syntax highlighter, needs `await renderMdxAsync(body, options)`. For instant plain code, preview with a second options object without it.
+- `components` may be an `MDXComponents` map (`wrapper` is ignored). A missing component is refused, as is an object used as text.
+- A wrong-typed prop can still make your component throw; `withCanopyPreview` contains that.
+- `failed` means the body could not be parsed or converted; keep the last good render.
+- `placeholder` replaces the default `<span role="note">`.
+- Plugins are your code, but what they produce is checked again: script URLs, handlers written as text, `srcdoc`, `<script>` and raw HTML are refused, and elements named after your components must pass `mdxAllow`.
+- About 120 KB gzipped: load it only where MDX renders.
 
 ### Field Groups
 
@@ -1695,9 +1728,9 @@ With highlighting on, the toggle counts marks that name no schema field, and the
 ```tsx
 import { PreviewBody, type PreviewBodyResult } from 'canopycms-next/preview'
 
-// At module scope. `parseBody` stands for your site's non-executing renderer.
+// At module scope. `renderDraft` is your `canopycms/mdx` call, linked below.
 const renderBody = (body: string): PreviewBodyResult => {
-  const { content, issues, failed } = parseBody(body)
+  const { content, issues, failed } = renderDraft(body)
   return { content, issues: issues.map((issue) => issue.message), failed }
 }
 
@@ -1705,7 +1738,7 @@ const renderBody = (body: string): PreviewBodyResult => {
 const body = <PreviewBody body={data.body} render={renderBody} reportError={reportError} />
 ```
 
-**The renderer must never execute the draft.** MDX's `evaluate` would run whatever an editor typed, as whoever opens the preview; see [MDX content cannot run code](#mdx-content-cannot-run-code). For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error you reported yourself. Pair it with [`validateEntry`](#save-time-validation-validateentry) to refuse such saves too.
+**The renderer must never execute the draft.** MDX's `evaluate` would run whatever an editor typed, as whoever opens the preview; [`canopycms/mdx`](#rendering-mdx-without-running-it) does not. For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error you reported yourself. Pair it with [`validateEntry`](#save-time-validation-validateentry) to refuse such saves too.
 
 **Previewing a static export.** A prerendered page cannot render a content branch, so set `editor.previewPrefix: '/preview'` and serve that route from your CMS build only:
 

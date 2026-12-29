@@ -58,6 +58,7 @@ Core modules, each with its own `AGENTS.md` where one exists — the invariants 
 - `packages/canopycms/src/config/` — configuration types, Zod schemas, validation
 - `packages/canopycms/src/editor/` — React editor UI — [AGENTS.md](packages/canopycms/src/editor/AGENTS.md)
 - `packages/canopycms/src/http/` — framework-neutral request router and handler factory
+- `packages/canopycms/src/mdx/` — `canopycms/mdx`: MDX to React without running it
 - `packages/canopycms/src/operating-mode/` — prod and dev strategies — [AGENTS.md](packages/canopycms/src/operating-mode/AGENTS.md)
 - `packages/canopycms/src/paths/` — path utilities with branded types
 - `packages/canopycms/src/schema/` — schema loading, resolution, and CRUD
@@ -846,8 +847,17 @@ parse-versus-create-versus-cast conventions.
 - `entry-link-validator.ts` — `validateEntryLinks`, warns on broken `entry:ID` links at save time
 - `markdown-safety.ts` — `findMarkdownSafetyIssues`/`splitByStored`: refuse markdown/MDX that runs code
 - `mdx-allowlist.ts` — `resolveMdxAllowlist` for `mdxAllow`; dependency-free
+- `mdx-node-policy.ts` — `nodeIssues`, the per-node rules save and `mdx/` share; `programLiteral`
 - `deletion-checker.ts` — `findReferencingEntries`, the entries a delete would orphan
 - `block-structural-keys.ts` — which keys of a block item are structure rather than content
+
+## MDX Module
+
+**Location**: `packages/canopycms/src/mdx/`
+
+- `render-mdx.tsx` — `renderMdx`, `renderMdxAsync`, `requireMdx`
+- `apply-policy.ts` — `refuseInMarkdown` before site plugins, `prepareHtml` after
+- `tree.ts` — `TreeNode`, placeholder nodes, size and depth limits
 
 ## Merge Module
 
