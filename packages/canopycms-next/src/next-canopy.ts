@@ -24,6 +24,10 @@ import {
 
 type EntryTypeName<TEntryTypes> = keyof TEntryTypes & string
 
+/** A registry annotated with an index signature names no entry type, so its reads are untyped. */
+type EntryTypesOf<TRegistry extends Record<string, readonly FieldConfig[]>> =
+  string extends keyof TRegistry ? object : EntryTypesFromRegistry<TRegistry>
+
 /** One entry type's listing items: `entryType` is the literal, so a union of them narrows on it. */
 type TypedListItem<TEntryTypes, K extends EntryTypeName<TEntryTypes>> = {
   [P in K]: ListEntriesItem<TEntryTypes[P]> & { entryType: P }
@@ -135,7 +139,7 @@ export interface NextCanopy<TEntryTypes extends object = object> extends CanopyR
  */
 export function createNextCanopy<TRegistry extends Record<string, readonly FieldConfig[]>>(
   options: CreateNextCanopyOptions<TRegistry>,
-): NextCanopy<EntryTypesFromRegistry<TRegistry>> {
+): NextCanopy<EntryTypesOf<TRegistry>> {
   const context = createNextCanopyContext(options)
 
   const reads: Pick<NextCanopyContextResult, keyof BranchReads> = {

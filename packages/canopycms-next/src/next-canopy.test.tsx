@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { NextRequest } from 'next/server'
-import { defineEntrySchema, type CanopyConfig, type EntryTypesFromRegistry } from 'canopycms'
+import {
+  defineEntrySchema,
+  type CanopyConfig,
+  type EntryTypesFromRegistry,
+  type FieldConfig,
+} from 'canopycms'
 import type { CanopyContextOptions, ListEntriesItem } from 'canopycms/server'
 import type { AuthPlugin } from 'canopycms/auth'
 
@@ -230,6 +235,11 @@ describe('CanopyReads types', () => {
     expectTypeOf<Data<Of<'untyped'>>>().toEqualTypeOf<unknown>()
     expectTypeOf<Of<'listExtract'>>().toEqualTypeOf<ListEntriesItem<string>[]>()
     expectTypeOf<Of<'listUntyped'>>().toEqualTypeOf<ListEntriesItem[]>()
+  })
+
+  it('reads untyped when the registry is annotated as a plain record', () => {
+    type Loose = ReturnType<typeof createNextCanopy<Record<string, readonly FieldConfig[]>>>
+    expectTypeOf<ReturnType<Loose['onBranch']>>().toEqualTypeOf<Reads>()
   })
 
   it('lets one loader take the unbound reads and the bound ones, but not a branch', () => {
