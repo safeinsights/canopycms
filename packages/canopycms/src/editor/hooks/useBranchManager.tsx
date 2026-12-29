@@ -746,6 +746,15 @@ export function useBranchManager(options: UseBranchManagerOptions): UseBranchMan
     })
   }, [branches, branchesData?.ownerNames, currentBranchName, options.comments])
 
+  // False once this editor closed: what then answers must not show, or load, in the next user's.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   // Explicit reload: always issues a fresh, independent fetch (raw call, not
   // SWR's `mutate()` revalidate path) so callers requesting a reload right
   // after mount aren't coalesced against the still-in-flight automatic load
@@ -755,6 +764,8 @@ export function useBranchManager(options: UseBranchManagerOptions): UseBranchMan
   // driven by the effects above, which react to that same cache write.
   // Resolves to the fresh listing, or undefined when the fetch failed.
   const reloadBranches = async (): Promise<BranchesData | undefined> => {
+    // The branch list's cache goes with the editor.
+    if (!mountedRef.current) return undefined
     options.setBusy(true)
     try {
       const fresh = await fetchBranches(apiClient, { cache, mutate: globalMutate })
@@ -988,6 +999,7 @@ export function useBranchManager(options: UseBranchManagerOptions): UseBranchMan
       afterUnanswered?: (fresh: BranchesData | undefined) => void
     },
   ) => {
+    if (!mountedRef.current) return
     if (err instanceof BranchMovedError) {
       // A listing that fails, or leaves the branch out, pins none for now.
       void pinThenReread(branch, await reloadBranches()).catch(console.error)
@@ -1332,7 +1344,7 @@ export function useBranchManager(options: UseBranchManagerOptions): UseBranchMan
                 // The note is saved apart from the status change, so it can fail on its own;
                 // the warning stays up, with the note to copy, because the words are not saved.
                 const warning = result.data?.warning
-                if (warning) {
+                if (warning && mountedRef.current) {
                   notifications.show({
                     message: <NoteNotSavedMessage message={warning} note={note.trim()} />,
                     color: 'yellow',

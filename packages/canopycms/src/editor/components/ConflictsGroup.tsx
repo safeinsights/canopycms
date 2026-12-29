@@ -764,8 +764,6 @@ interface ConflictsForm {
   value: FormValue
   saved: FormValue
   update: (update: (value: FormValue) => FormValue) => void
-  /** The schema's body field on an md/mdx entry. */
-  bodyField?: string
 }
 
 export interface ConflictsGroupProps {
@@ -831,7 +829,7 @@ export const ConflictsGroup: React.FC<ConflictsGroupProps> = ({
       const held =
         !!lockedReason ||
         chosen.choice.how === 'edited' ||
-        holdsChoice(form.value, form.saved, field, chosen.choice, form.bodyField)
+        holdsChoice(form.value, form.saved, field, chosen.choice)
       if (placed && held) {
         standing.set(field.key, chosen.choice)
       } else if (placed && isDecided(field, chosen.choice)) {
@@ -857,12 +855,10 @@ export const ConflictsGroup: React.FC<ConflictsGroupProps> = ({
   const actionsFor = (field: FieldConflict): CardActions | undefined => {
     if (!form || !editable || !onChoose) return undefined
     const choice = standing.get(field.key)
-    const held = holdsChoice(form.value, form.saved, field, choice, form.bodyField)
+    const held = holdsChoice(form.value, form.saved, field, choice)
     const record = (next: FieldChoice | undefined) => onChoose(field, next, isDecided(field, next))
     const latestReason =
-      withLatest(form.value, field, form.bodyField) !== undefined
-        ? undefined
-        : LATEST_UNPLACEABLE_REASON
+      withLatest(form.value, field) !== undefined ? undefined : LATEST_UNPLACEABLE_REASON
     return {
       reason: lockedReason,
       latestReason,
@@ -871,7 +867,7 @@ export const ConflictsGroup: React.FC<ConflictsGroupProps> = ({
       held,
       choose: (next) => {
         if (next?.how === 'latest') {
-          form.update((v) => withLatest(v, field, form.bodyField) ?? v)
+          form.update((v) => withLatest(v, field) ?? v)
         } else if (
           next === undefined &&
           held &&
@@ -879,7 +875,7 @@ export const ConflictsGroup: React.FC<ConflictsGroupProps> = ({
         ) {
           // Choosing again takes back what a choice wrote, unless the form was edited since; an
           // edit marked resolved stays.
-          form.update((v) => withYours(v, form.saved, field, form.bodyField) ?? v)
+          form.update((v) => withYours(v, form.saved, field) ?? v)
         }
         record(next)
       },
@@ -888,7 +884,7 @@ export const ConflictsGroup: React.FC<ConflictsGroupProps> = ({
           ...(choice?.how === 'regions' ? choice.regions : {}),
           [region]: regionChoice,
         }
-        form.update((v) => withRegions(v, field, regions, form.bodyField) ?? v)
+        form.update((v) => withRegions(v, field, regions) ?? v)
         record({ how: 'regions', regions })
         // A join almost always needs tidying, so it opens for editing.
         if (regionChoice === 'both') onEdit?.(field)
@@ -896,7 +892,7 @@ export const ConflictsGroup: React.FC<ConflictsGroupProps> = ({
       clearRegion: (region) => {
         if (choice?.how !== 'regions') return
         const { [region]: _cleared, ...regions } = choice.regions
-        if (held) form.update((v) => withRegions(v, field, regions, form.bodyField) ?? v)
+        if (held) form.update((v) => withRegions(v, field, regions) ?? v)
         record(Object.keys(regions).length > 0 ? { how: 'regions', regions } : undefined)
       },
       edit: () => onEdit?.(field),

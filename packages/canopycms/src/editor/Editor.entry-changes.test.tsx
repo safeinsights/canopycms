@@ -7,6 +7,7 @@ import React from 'react'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { notifications, notificationsStore } from '@mantine/notifications'
 import { SWRConfig } from 'swr'
 
 import type { EntrySchema } from '../config'
@@ -565,6 +566,34 @@ describe('Show changes', () => {
       expect(
         (await within(dialog).findByTestId('entry-changes-restore-refused')).textContent,
       ).toContain('may have gone through')
+    })
+
+    it('raises no toast for a restore answered after its editor has gone', async () => {
+      const fetch = stubDeleted(
+        {
+          status: 200,
+          body: {
+            ok: true,
+            status: 200,
+            data: { logicalPath: 'content/posts/gone', contentId: 'zzz999ZZZ999', warning: 'Last' },
+          },
+        },
+        { listFails: true },
+      )
+      const answer = fetch.getMockImplementation()!
+      let release: (() => void) | undefined
+      fetch.mockImplementation((input, init) => {
+        if (!String(input).includes('/restore-entry/')) return answer(input, init)
+        return new Promise((resolve) => (release = () => resolve(answer(input, init))))
+      })
+      const dialog = await openDeleted()
+      await userEvent.click(await within(dialog).findByRole('button', { name: 'Restore entry' }))
+      await waitFor(() => expect(release).toBeDefined())
+      cleanup()
+      notifications.clean()
+      release!()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(notificationsStore.getState().notifications).toEqual([])
     })
 
     it('takes an answered restore as done when the list can’t be refreshed', async () => {

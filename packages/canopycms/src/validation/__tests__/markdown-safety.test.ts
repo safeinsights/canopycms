@@ -425,7 +425,7 @@ describe('findMarkdownSafetyIssues', () => {
   it('is left to the server: the editor does not block a save on it', () => {
     // A save may keep code the stored entry already holds, which only the server can tell.
     const fields: EntrySchema = [{ name: 'content', type: 'mdx', isBody: true }]
-    expect(validateEntryFormValue(fields, 'mdx', { body: '<script>x</script>' })).toEqual([])
+    expect(validateEntryFormValue(fields, 'mdx', { content: '<script>x</script>' })).toEqual([])
   })
 })
 

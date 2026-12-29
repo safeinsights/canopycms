@@ -9,6 +9,7 @@ import { RESERVED_GROUPS } from '../authorization'
 import { Editor } from './Editor'
 import { ApiClientProvider } from './context'
 import { mockConsole, type MockConsole } from '../test-utils/console-spy'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 const renderWithProviders = (ui: React.ReactElement) =>
   render(
@@ -436,7 +437,7 @@ describe('Editor: an entry of an unavailable type', () => {
   describe('with a stored draft for the entry', () => {
     const seedDraft = () =>
       window.localStorage.setItem(
-        'canopycms:drafts:main',
+        draftStorageKey('admin-1', 'main'),
         JSON.stringify({
           v: 2,
           drafts: { widget000001: { size: 'draft size' } },
@@ -460,7 +461,9 @@ describe('Editor: an entry of an unavailable type', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(screen.getByTestId('save-button').getAttribute('aria-disabled')).toBe('true')
       expect(writeCalls(fetchMock)).toHaveLength(0)
-      expect(window.localStorage.getItem('canopycms:drafts:main')).toContain('draft size')
+      expect(window.localStorage.getItem(draftStorageKey('admin-1', 'main'))).toContain(
+        'draft size',
+      )
       // The draft would otherwise frame a page the site cannot read.
       expect(document.querySelector('iframe')).toBeNull()
       // Its value is never read: the server would refuse it.
@@ -478,7 +481,9 @@ describe('Editor: an entry of an unavailable type', () => {
       await waitFor(() => expect(readCalls(fetchMock, '/content/posts/hello')).toHaveLength(1))
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(readCalls(fetchMock, '/content/widgets/first')).toHaveLength(0)
-      expect(window.localStorage.getItem('canopycms:drafts:main')).toContain('draft size')
+      expect(window.localStorage.getItem(draftStorageKey('admin-1', 'main'))).toContain(
+        'draft size',
+      )
     })
 
     it('keeps Save disabled for an entry whose read the API refused', async () => {
@@ -493,7 +498,9 @@ describe('Editor: an entry of an unavailable type', () => {
       await screen.findByTestId('unavailable-entry-notice')
       expect(screen.getByTestId('save-button').getAttribute('aria-disabled')).toBe('true')
       expect(writeCalls(fetchMock)).toHaveLength(0)
-      expect(window.localStorage.getItem('canopycms:drafts:main')).toContain('draft size')
+      expect(window.localStorage.getItem(draftStorageKey('admin-1', 'main'))).toContain(
+        'draft size',
+      )
     })
   })
 

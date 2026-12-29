@@ -18,6 +18,7 @@ import { ApiClientProvider } from './context'
 import { RESERVED_GROUPS } from '../authorization'
 import { unsafeAsLogicalPath, unsafeAsContentId } from '../paths/test-utils'
 import { mockConsole, type MockConsole } from '../test-utils/console-spy'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 vi.mock('@mantine/modals', () => ({
   ModalsProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -239,7 +240,7 @@ const openNavigator = async () => {
 }
 
 const persistedDraft = (contentId: string): Record<string, unknown> | undefined => {
-  const raw = window.localStorage.getItem('canopycms:drafts:main')
+  const raw = window.localStorage.getItem(draftStorageKey('user-1', 'main'))
   return raw
     ? (JSON.parse(raw) as { drafts: Record<string, Record<string, unknown>> }).drafts[contentId]
     : undefined

@@ -44,7 +44,6 @@ import type { EntryChangeState } from '../hooks/useBranchChangesData'
 import type { ConflictsState } from '../hooks/useConflictsData'
 import { buildEntryConflicts } from '../conflict-cards'
 import type { EntryConflictData } from '../../api/merge-conflicts'
-import { findBodyFieldName } from '../../utils/body-field'
 import { OverlayDrawer } from '../shell/OverlayHeader'
 import { movedThreadsNote } from '../undo-removal'
 import {
@@ -543,18 +542,11 @@ const ConflictsSection: React.FC<{
   onEntryDone: (done: EntryChoiceDone) => void
 }> = ({ conflicts, subject, referenceTitle, undo, noEditReason, lockedReason, onEntryDone }) => {
   const { data, error, isValidating, reload } = conflicts.state
-  const bodyField = useMemo(() => {
-    const side =
-      data && Object.values(data.versions).find((v) => 'body' in v && v.body !== undefined)
-    return side && 'data' in side
-      ? (side.bodyFieldName ?? findBodyFieldName(subject.fields))
-      : undefined
-  }, [data, subject.fields])
   // Regions apply only to the text your saved value holds, so the cards are built against it.
   const saved = noEditReason ? undefined : undo?.saved
   const built = useMemo(
-    () => data && buildEntryConflicts(data, subject.fields, bodyField, referenceTitle, saved),
-    [data, subject.fields, bodyField, referenceTitle, saved],
+    () => data && buildEntryConflicts(data, subject.fields, referenceTitle, saved),
+    [data, subject.fields, referenceTitle, saved],
   )
   if (data === null) return null
   if (error && !data) {
@@ -588,7 +580,7 @@ const ConflictsSection: React.FC<{
       choices={conflicts.choices}
       form={
         !noEditReason && undo?.saved
-          ? { value: undo.value, saved: undo.saved, update: undo.update, bodyField }
+          ? { value: undo.value, saved: undo.saved, update: undo.update }
           : undefined
       }
       onChoose={conflicts.onChoose}
@@ -687,6 +679,12 @@ export const EntryChangesView: React.FC<EntryChangesViewProps> = (props) => {
   )
 }
 
+/** The base's body under the saved side's field: a moved entry's type can name it otherwise. */
+const withOneBodyField = <T extends EntryChangeState['data']>(data: T): T =>
+  data?.before && data.after?.bodyFieldName && data.before.entryType === data.after.entryType
+    ? { ...data, before: { ...data.before, bodyFieldName: data.after.bodyFieldName } }
+    : data
+
 /** The changes: their states, then the summary and one card per change. */
 const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
   base,
@@ -701,7 +699,8 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
   onDeleteEntry,
   onRestoreEntry,
 }) => {
-  const { data, error } = state
+  const { error } = state
+  const data = useMemo(() => withOneBodyField(state.data), [state.data])
   const diff = useMemo(
     () =>
       data &&
@@ -834,12 +833,6 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
   const typeChanged = diff.changes.some((change) => !canSetBack(change))
   const undoable =
     !!undo && !!heldKeys && !!data.before && !!data.after && count > 0 && !typeChanged
-  // The field the diff keys an md/mdx body under, as `computeEntryDiff` picks it.
-  const bodySide = data.after ?? data.before
-  const bodyField =
-    bodySide?.body === undefined
-      ? undefined
-      : (bodySide.bodyFieldName ?? findBodyFieldName(subject.fields))
   const baseValue = data.before && formValueOfSide(data.before)
   const savedValue = data.after && (undo?.saved ?? formValueOfSide(data.after))
   const isUndone = (change: EntryChange) => !!heldKeys && !heldKeys.has(change.key)
@@ -850,12 +843,12 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
     !!undo &&
     !!savedValue &&
     !!baseValue &&
-    !holdsAs(undo.value, isUndone(change) ? baseValue : savedValue, change, bodyField)
+    !holdsAs(undo.value, isUndone(change) ? baseValue : savedValue, change)
   const cardUndo = (change: EntryChange): CardUndo | undefined => {
     if (!undoable || !undo || !baseValue || !savedValue) return undefined
     const held = isUndone(change)
     const source = held ? savedValue : baseValue
-    const placeable = !!setChangeBack(undo.value, source, change, bodyField)
+    const placeable = !!setChangeBack(undo.value, source, change)
     // A change the form can't take back, such as one inside an item it no longer has, isn't
     // offered as undone.
     const undone = held && placeable
@@ -869,7 +862,7 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
         // Taking out an item the branch added moves its threads to the entry, as a Remove does.
         const path =
           !undone && change.item && change.kind === 'added'
-            ? canopyPathOf(undo.value, change, bodyField)
+            ? canopyPathOf(undo.value, change)
             : undefined
         const note = path && undo.threadsWithin && movedThreadsNote(undo.threadsWithin(path))
         setNotes(({ [change.key]: _dropped, ...rest }) =>
@@ -881,7 +874,7 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
             ? `Redone: ${where}.`
             : [`Undone: ${where}. Save to keep it.`, note].filter(Boolean).join(' '),
         )
-        undo.update((value) => setChangeBack(value, source, change, bodyField) ?? value)
+        undo.update((value) => setChangeBack(value, source, change) ?? value)
       },
     }
   }
@@ -967,13 +960,13 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
                 if (allUndone) {
                   setNotes({})
                   announce('All changes redone in the form.')
-                  undo.update((value) => setAllBack(value, savedValue, diff.changes, bodyField))
+                  undo.update((value) => setAllBack(value, savedValue, diff.changes))
                   return
                 }
                 // Taking out the items the branch added moves their threads, as a Remove does.
                 const moved = diff.changes.flatMap((change) => {
                   if (isUndone(change) || !change.item || change.kind !== 'added') return []
-                  const path = canopyPathOf(undo.value, change, bodyField)
+                  const path = canopyPathOf(undo.value, change)
                   const count = path && undo.threadsWithin ? undo.threadsWithin(path) : 0
                   return count > 0 ? [{ key: change.key, count }] : []
                 })
@@ -984,7 +977,7 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
                 )
                 const total = moved.reduce((sum, { count }) => sum + count, 0)
                 announce([ALL_UNDONE_IN_FORM, movedThreadsNote(total)].filter(Boolean).join(' '))
-                undo.update((value) => setAllBack(value, baseValue, diff.changes, bodyField))
+                undo.update((value) => setAllBack(value, baseValue, diff.changes))
               }}
               data-testid="entry-changes-undo-all"
             >

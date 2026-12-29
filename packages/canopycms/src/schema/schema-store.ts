@@ -46,7 +46,7 @@ import { withOccFileLock, OccWriteConflictError } from '../utils/occ-json-write'
 
 import type { ContentFormat } from '../config'
 import type { EntrySchemaRegistry } from './types'
-import { resolveCollectionPath } from '../content-id-index'
+import { extractIdFromFilename, resolveCollectionPath } from '../content-id-index'
 import { findIndexEntryIn, findEntryBySlugIn } from '../url-collision'
 import { isIndexSlug } from '../utils/entry-url'
 import { invalidateBranchContentCaches } from '../content-index-generation'
@@ -1046,6 +1046,43 @@ export class SchemaOps {
     await this.withSchemaLock(() => this.updateOrderInner(normalizedPath, order))
     // Outside the lock -- see invalidateSchemaCache.
     await this.invalidateSchemaCache()
+  }
+
+  /**
+   * Applies `change` to the collection's `order` as it stands under the schema lock, so a change
+   * to one id keeps what other editors did to the rest. A caller outside this
+   * class that changes part of an order uses this; {@link updateOrder} is for one whose list is
+   * itself the edit. `entryIds` are the
+   * entries in the collection's directory now, so a change can tell that another editor put back
+   * or deleted the entry it is for. `change` answers undefined to leave the order alone, and is
+   * not called for a collection that has none.
+   */
+  async changeOrder(
+    collectionPath: LogicalPath,
+    change: (order: readonly string[], entryIds: ReadonlySet<string>) => string[] | undefined,
+  ): Promise<void> {
+    const normalizedPath = this.normalizeCollectionPath(collectionPath)
+    const changed = await this.withSchemaLock(async () => {
+      const isRoot = normalizedPath === this.contentRootName
+      const directory = isRoot
+        ? this.contentRoot
+        : await resolveCollectionPath(this.contentRoot, normalizedPath)
+      if (!directory) throw new Error(`Collection not found: ${collectionPath}`)
+      const meta = isRoot
+        ? await this.readRootCollectionMeta()
+        : await this.readCollectionMeta(normalizedPath)
+      if (!meta?.order) return false
+      const files = await fs.readdir(directory, { withFileTypes: true })
+      const entryIds = files.flatMap((file) =>
+        file.isFile() ? (extractIdFromFilename(file.name) ?? []) : [],
+      )
+      const next = change(meta.order, new Set(entryIds))
+      if (!next) return false
+      await this.updateOrderInner(normalizedPath, next)
+      return true
+    })
+    // Outside the lock -- see invalidateSchemaCache.
+    if (changed) await this.invalidateSchemaCache()
   }
 
   private async updateOrderInner(collectionPath: LogicalPath, order: string[]): Promise<void> {
