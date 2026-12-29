@@ -3183,10 +3183,6 @@ const EditorContent: React.FC<EditorProps> = ({
                   lastSaved.contentId === currentEntry?.contentId
                 }
               />
-              {/* Always mounted, so screen readers hear a preview give way after the entry opened. */}
-              <VisuallyHidden role="status" data-testid="no-view-status">
-                {noViewSrc !== undefined && noViewSrc === entrySrc && NO_PREVIEW}
-              </VisuallyHidden>
               {/* A maximized preview covers the panes only, so the entry header stays above it. */}
               <Box style={{ flex: '1 1 0%', minHeight: 0 }}>
                 <PaneLayout
@@ -3348,6 +3344,10 @@ const EditorContent: React.FC<EditorProps> = ({
                   }
                 />
               </Box>
+              {/* Always mounted, so screen readers hear a preview give way after the entry opened. */}
+              <VisuallyHidden role="status" data-testid="no-view-status">
+                {noViewSrc !== undefined && noViewSrc === entrySrc && NO_PREVIEW}
+              </VisuallyHidden>
             </Box>
           }
           overlays={
