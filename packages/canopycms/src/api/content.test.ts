@@ -1147,7 +1147,7 @@ describe('content api', () => {
 
       expect(res.status).toBe(422)
       expect(res.fieldErrors).toEqual([
-        { fieldPath: 'content', message: expect.stringMatching(/is the entry's body/) },
+        { fieldPath: 'content', message: expect.stringMatching(/two different values/) },
       ])
       expect(writeSpy).not.toHaveBeenCalled()
     })

@@ -439,11 +439,12 @@ const writeContentHandler = async (
     bodyFieldName in body.data &&
     body.data[bodyFieldName] !== (body.body ?? '')
   ) {
-    const message = `This field is the entry's body, but the save sent another value for it than its body. Reload the page, then save again.`
+    const message =
+      'The body was sent with two different values, so nothing was saved. Copy what you want to keep, reload the page, and check the body before saving again.'
     return {
       ok: false,
       status: 422,
-      error: `${bodyFieldName}: ${message}`,
+      error: message,
       fieldErrors: [{ fieldPath: bodyFieldName, message }],
     }
   }

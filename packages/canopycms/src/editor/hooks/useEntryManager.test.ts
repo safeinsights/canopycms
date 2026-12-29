@@ -424,9 +424,9 @@ describe('useEntryManager', () => {
     const { result } = renderHook(() => useEntryManager(defaultOptions), { wrapper })
     await loadForSave(result)
 
-    await expect(result.current.saveEntry(mockEntry, { title: 'T' })).rejects.toBeInstanceOf(
-      UnansweredError,
-    )
+    await expect(
+      result.current.saveEntry(mockEntry, { title: 'T', body: '' }),
+    ).rejects.toBeInstanceOf(UnansweredError)
   })
 
   it('saves entry successfully', async () => {
@@ -474,7 +474,7 @@ describe('useEntryManager', () => {
       { wrapper },
     )
     await loadForSave(result)
-    await result.current.saveEntry(mockEntry, { title: 'T' })
+    await result.current.saveEntry(mockEntry, { title: 'T', body: '' })
 
     expect(pending).toHaveBeenCalledWith('main', mockEntry.contentId)
     expect(mockClient.content.write).toHaveBeenCalledWith(
@@ -496,7 +496,7 @@ describe('useEntryManager', () => {
       { wrapper },
     )
     await loadForSave(result)
-    await result.current.saveEntry(mockEntry, { title: 'T' })
+    await result.current.saveEntry(mockEntry, { title: 'T', body: '' })
 
     const body = mockClient.content.write.mock.calls[0][1]
     expect('resolvedConflicts' in body).toBe(false)
@@ -522,7 +522,7 @@ describe('useEntryManager', () => {
       { wrapper },
     )
     await loadForSave(result)
-    await expect(result.current.saveEntry(mockEntry, { title: 'T' })).rejects.toBeTruthy()
+    await expect(result.current.saveEntry(mockEntry, { title: 'T', body: '' })).rejects.toBeTruthy()
     expect(onSaved).not.toHaveBeenCalled()
   })
 
@@ -532,7 +532,7 @@ describe('useEntryManager', () => {
     await loadForSave(result)
 
     result.current.adoptEntryVersion(mockEntry.contentId, LOADED_VERSION + 7)
-    await result.current.saveEntry(mockEntry, { title: 'T' })
+    await result.current.saveEntry(mockEntry, { title: 'T', body: '' })
 
     expect(result.current.getEntryVersion(mockEntry.contentId)).toBe(LOADED_VERSION + 7)
     expect(mockClient.content.write).toHaveBeenCalledWith(
@@ -557,7 +557,7 @@ describe('useEntryManager', () => {
     })
 
     await loadForSave(result, entryWithType)
-    await result.current.saveEntry(entryWithType, { siteName: 'Test' })
+    await result.current.saveEntry(entryWithType, { siteName: 'Test', body: '' })
 
     expect(mockClient.content.write).toHaveBeenCalledWith(
       { branch: 'main', path: 'posts/test', entryType: 'settings' },
@@ -581,7 +581,7 @@ describe('useEntryManager', () => {
 
     const { result } = renderHook(() => useEntryManager(defaultOptions), { wrapper })
     await loadForSave(result)
-    await result.current.saveEntry(mockEntry, { title: 'Saved' })
+    await result.current.saveEntry(mockEntry, { title: 'Saved', body: '' })
 
     // Notifications collapse newlines, so issues must be '; '-joined (not '\n') to stay
     // legible — matches the save-rejection path. Locks the separator against regression.
@@ -611,9 +611,9 @@ describe('useEntryManager', () => {
     // save. Without a stable `id`, Mantine appends a new toast each time --
     // five saves would leave five identical sticky notifications on screen.
     await loadForSave(result)
-    await result.current.saveEntry(mockEntry, { title: 'Saved' })
-    await result.current.saveEntry(mockEntry, { title: 'Saved' })
-    await result.current.saveEntry(mockEntry, { title: 'Saved' })
+    await result.current.saveEntry(mockEntry, { title: 'Saved', body: '' })
+    await result.current.saveEntry(mockEntry, { title: 'Saved', body: '' })
+    await result.current.saveEntry(mockEntry, { title: 'Saved', body: '' })
 
     expect(notifications.show).toHaveBeenCalledTimes(3)
     const ids = (notifications.show as ReturnType<typeof vi.fn>).mock.calls.map(
@@ -635,7 +635,9 @@ describe('useEntryManager', () => {
     })
 
     await loadForSave(result)
-    await expect(result.current.saveEntry(mockEntry, {})).rejects.toThrow('Save failed: 500')
+    await expect(result.current.saveEntry(mockEntry, { body: '' })).rejects.toThrow(
+      'Save failed: 500',
+    )
   })
 
   it('carries the response code on a refused save', async () => {
@@ -651,7 +653,7 @@ describe('useEntryManager', () => {
     })
 
     await loadForSave(result)
-    await expect(result.current.saveEntry(mockEntry, {})).rejects.toMatchObject({
+    await expect(result.current.saveEntry(mockEntry, { body: '' })).rejects.toMatchObject({
       status: 503,
       code: 'SCHEMA_UNAVAILABLE',
       message: 'not known yet',
@@ -1399,7 +1401,7 @@ describe('useEntryManager', () => {
 
     // Saving on the new branch before loading there must not borrow main's token: with no
     // token of its own the save is refused and nothing is written.
-    await expect(result.current.saveEntry(mockEntry, { v: 2 })).rejects.toMatchObject({
+    await expect(result.current.saveEntry(mockEntry, { v: 2, body: '' })).rejects.toMatchObject({
       status: 409,
     })
     expect(mockClient.content.write).not.toHaveBeenCalled()
@@ -1417,7 +1419,7 @@ describe('useEntryManager', () => {
     })
     await act(async () => {
       await result.current.loadEntry(mockEntry)
-      await result.current.saveEntry(mockEntry, { v: 2 })
+      await result.current.saveEntry(mockEntry, { v: 2, body: '' })
     })
 
     expect(mockClient.content.write).toHaveBeenCalledWith(
@@ -2121,7 +2123,7 @@ describe('useEntryManager', () => {
           code: 'WRITE_OUTCOME_UNKNOWN',
         })
 
-        const attempt = result.current.recreateEntry(gone, { title: 'Mine' })
+        const attempt = result.current.recreateEntry(gone, { title: 'Mine', body: '' })
 
         await expect(attempt).rejects.toBeInstanceOf(SaveApiError)
         await expect(attempt).rejects.toMatchObject({
@@ -2138,9 +2140,9 @@ describe('useEntryManager', () => {
         const { result } = await mountWithOpenedEntry()
         mockClient.content.write.mockResolvedValueOnce(await gatewayPage(504))
 
-        await expect(result.current.recreateEntry(gone, { title: 'Mine' })).rejects.toBeInstanceOf(
-          UnansweredError,
-        )
+        await expect(
+          result.current.recreateEntry(gone, { title: 'Mine', body: '' }),
+        ).rejects.toBeInstanceOf(UnansweredError)
         expect(mockClient.content.write).toHaveBeenCalledTimes(1)
       })
     })

@@ -83,7 +83,7 @@ const stored = {
 }
 let saves: Array<Record<string, unknown>> = []
 
-const stubApi = () => {
+const stubApi = (doc: Record<string, unknown> = stored) => {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -158,7 +158,7 @@ const stubApi = () => {
       )
     }
     if (plainBranchPath(url) === entryApiPath && (!init?.method || init.method === 'GET')) {
-      return Promise.resolve(okJson({ ...stored, version: 100 }))
+      return Promise.resolve(okJson({ ...doc, version: 100 }))
     }
     if (plainBranchPath(url).startsWith(entryApiPath) && init?.method === 'PUT') {
       const sent = JSON.parse(init.body as string)
@@ -225,16 +225,35 @@ describe('Editor: a body field not named body', () => {
     await waitFor(() => expect(input.value).toBe('Edited body'))
   })
 
-  it('refuses to save a restored draft that lacks the body field, rather than emptying it', async () => {
-    mockConsole()
+  const restoreDraft = (draft: Record<string, unknown>) =>
     window.localStorage.setItem(
       'canopycms:drafts:main',
       JSON.stringify({
         v: 2,
-        drafts: { [entry.contentId]: { title: 'Drafted', body: 'Loaded body' } },
+        drafts: { [entry.contentId]: draft },
         baseVersions: { [entry.contentId]: 100 },
       }),
     )
+
+  it('sends the body of a restored draft that holds it under body', async () => {
+    restoreDraft({ title: 'Drafted', body: 'Loaded body' })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Loaded body' })
+    expect(saves[0].data).not.toHaveProperty('body')
+  })
+
+  it.each([
+    ['holds no body', { title: 'Drafted' }],
+    [
+      'typed over a body it did not show',
+      { title: 'Drafted', content: 'Typed', body: 'Loaded body' },
+    ],
+  ])('refuses to save a restored draft that %s', async (_, draft) => {
+    mockConsole()
+    restoreDraft(draft)
     renderEditor()
     await screen.findByDisplayValue('Drafted')
     await save()
@@ -245,5 +264,19 @@ describe('Editor: a body field not named body', () => {
       ),
     )
     expect(saves).toEqual([])
+  })
+
+  it('keeps a frontmatter key named body that the file itself has', async () => {
+    stubApi({ ...stored, data: { title: 'Hello', body: 'Stray' } })
+    renderEditor()
+    const input = await bodyInput()
+    await waitFor(() => expect(input.value).toBe('Loaded body'))
+    fireEvent.change(input, { target: { value: 'Edited body' } })
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({
+      data: { title: 'Hello', body: 'Stray' },
+      body: 'Edited body',
+    })
   })
 })
