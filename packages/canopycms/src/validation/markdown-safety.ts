@@ -222,6 +222,20 @@ export function findMarkdownSafetyIssues(
   return findings
 }
 
+/** As many fields as an author can act on at once. */
+const MAX_REPORTED = 20
+
+/** The first of `errors`, the last of which says how many more there are. */
+function reported(errors: EntryFieldError[]): EntryFieldError[] {
+  const last = errors[MAX_REPORTED - 1]
+  if (errors.length <= MAX_REPORTED || last === undefined) return errors
+  const more = (errors.length - MAX_REPORTED).toLocaleString('en')
+  return [
+    ...errors.slice(0, MAX_REPORTED - 1),
+    { ...last, message: `${last.message} (and ${more} more fields)` },
+  ]
+}
+
 /** A field with list and block positions dropped, so reordering items keeps a match. */
 const site = (fieldPath: string) => fieldPath.replace(/\[\d+\]/g, '')
 
@@ -238,7 +252,7 @@ function occurrenceOf(finding: MarkdownSafetyFinding): string | undefined {
  * Splits a save's findings into those it adds, which refuse it, and those of a field saved exactly
  * as the stored entry held it, which it keeps. Fields are matched by site and key, one stored field
  * for one saved field, so a second copy of a stored field is refused, as is one moved to a field of
- * another name or allowlist. A finding with an unkeyed issue is never kept.
+ * another name or allowlist. A finding with an unkeyed issue is never kept. Each list is cut short.
  */
 export function splitByStored(
   found: readonly MarkdownSafetyFinding[],
@@ -270,5 +284,5 @@ export function splitByStored(
         : error,
     )
   }
-  return { refused, kept }
+  return { refused: reported(refused), kept: reported(kept) }
 }

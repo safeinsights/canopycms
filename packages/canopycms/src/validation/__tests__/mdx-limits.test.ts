@@ -316,6 +316,11 @@ describe('fields of one entry', () => {
     const started = performance.now()
     const found = findMarkdownSafetyIssues(list, 'json', { n: Array<string>(150_000).fill('a') })
     expect(found.length).toBeGreaterThan(140_000)
+    const { refused } = splitByStored(found, [])
+    expect(refused).toHaveLength(20)
+    expect(refused[19]?.message).toMatch(/\(and 14\d,\d{3} more fields\)$/)
+    expect(splitByStored(found.slice(0, 20), []).refused[19]?.message).not.toMatch(/more fields/)
+    expect(splitByStored(found, found)).toMatchObject({ refused: [], kept: { length: 20 } })
     expect(performance.now() - started).toBeLessThan(5_000)
     expect(
       findMarkdownSafetyIssues(list, 'json', { n: Array<string>(1_000).fill('A tag.') }),
