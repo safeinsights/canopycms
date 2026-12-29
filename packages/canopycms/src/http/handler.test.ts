@@ -1,3 +1,4 @@
+import { editorUserHeaderValue } from '../auth/editor-user-check'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createCanopyRequestHandler } from './handler'
 import type { CanopyRequest } from './types'
@@ -850,6 +851,58 @@ describe('createCanopyRequestHandler', () => {
       expect(error).not.toContain('/mnt/efs')
       expect(error).toContain('***@github.com')
       expect(error).toContain('<path>')
+    })
+  })
+
+  describe('editor user check', () => {
+    const from = (editorUser: string | null, method = 'GET') =>
+      createMockRequest({
+        method,
+        header: (name) => (name.toLowerCase() === 'x-canopy-editor-user' ? editorUser : null),
+      })
+    const handlerFor = (userId: string) => {
+      const authPlugin = createMockAuthPlugin()
+      vi.spyOn(authPlugin, 'authenticate').mockResolvedValue({ success: true, user: { userId } })
+      return createCanopyRequestHandler({
+        services: createMockServices() as unknown as CanopyServices,
+        authPlugin,
+        getBranchContext: async () => null,
+      })
+    }
+
+    it.each(['GET', 'PUT', 'DELETE'])(
+      "refuses a %s from another user's editor, whatever it asks for",
+      async (method) => {
+        const path =
+          method === 'GET' ? ['branches'] : ['main', ...(method === 'PUT' ? ['content', 'a'] : [])]
+        const response = await handlerFor('bob')(from('alice', method), path)
+        expect(response.status).toBe(412)
+        expect(response.body).toMatchObject({
+          ok: false,
+          status: 412,
+          code: 'EDITOR_USER_MISMATCH',
+        })
+      },
+    )
+
+    it('still answers whoami, which is how the editor learns the new user', async () => {
+      const response = await handlerFor('bob')(from('alice'), ['whoami'])
+      expect(response.body).toMatchObject({ ok: true, data: { userId: 'bob' } })
+    })
+
+    it('refuses a request on a branch named whoami', async () => {
+      const path = ['whoami', 'content', 'a']
+      const response = await handlerFor('bob')(from('alice', 'PUT'), path)
+      expect(response.status).toBe(412)
+    })
+
+    it.each([
+      ['the same user', 'bob', 'bob'],
+      ['the same user, encoded', 'auth0|zoë b', editorUserHeaderValue('auth0|zoë b')],
+      ['no header', 'bob', null],
+    ])('serves a request from %s', async (_name, userId, header) => {
+      const response = await handlerFor(userId)(from(header), ['branches'])
+      expect(response.status).not.toBe(412)
     })
   })
 

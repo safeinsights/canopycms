@@ -18,7 +18,7 @@ import {
 } from './components/__test__/conflict-fixtures'
 
 const build = (...only: Parameters<typeof fieldsConflictData>[0][]) =>
-  buildEntryConflicts(fieldsConflictData(...only), conflictFields, 'body')
+  buildEntryConflicts(fieldsConflictData(...only), conflictFields)
 
 const onlyCard = (cards: ConflictCard[]): ConflictCard => {
   expect(cards).toHaveLength(1)
@@ -133,7 +133,7 @@ describe('buildEntryConflicts', () => {
         sides: data.sides,
       },
     ]
-    const card = onlyCard(buildEntryConflicts(data, conflictFields, 'body').fields[0].cards)
+    const card = onlyCard(buildEntryConflicts(data, conflictFields).fields[0].cards)
     expect(card).toMatchObject({ type: 'value', path: ['Steps'] })
     if (card.type !== 'value') throw new Error('value card expected')
     expect(card.latest.kind).toBe('list')
@@ -167,7 +167,7 @@ describe('buildEntryConflicts', () => {
   it('still builds cards, saying so, when a version could not be read', () => {
     const data = fieldsConflictData(['summary'])
     data.versions[BASE_SHA] = { unavailable: 'too-large' }
-    const built = buildEntryConflicts(data, conflictFields, 'body')
+    const built = buildEntryConflicts(data, conflictFields)
     expect(built.incomplete).toBe(true)
     expect(onlyCard(built.fields[0].cards)).toMatchObject({
       path: ['Summary'],
@@ -179,40 +179,31 @@ describe('buildEntryConflicts', () => {
   it('shows long text whole once your saved text is no longer the text the merge left', () => {
     const data = fieldsConflictData(['body'])
     const saved = { ...savedValue, body: `${String(savedValue.body)}Typed since.\n` }
-    const field = buildEntryConflicts(data, conflictFields, 'body', undefined, saved).fields[0]
+    const field = buildEntryConflicts(data, conflictFields, undefined, saved).fields[0]
     expect(field.text).toBeUndefined()
     expect(field.cards.map((c) => c.type)).toEqual(['value'])
     // While your saved text is the merge's, the regions stand.
-    const same = buildEntryConflicts(data, conflictFields, 'body', undefined, savedValue)
+    const same = buildEntryConflicts(data, conflictFields, undefined, savedValue)
     expect(same.fields[0].cards.map((c) => c.type)).toEqual(['region', 'region'])
   })
 
   it('shows your saved value as yours once a save since the merge changed it', () => {
     const saved = { ...savedValue, summary: 'Saved after the merge.' }
     const card = onlyCard(
-      buildEntryConflicts(fieldsConflictData(['summary']), conflictFields, 'body', undefined, saved)
+      buildEntryConflicts(fieldsConflictData(['summary']), conflictFields, undefined, saved)
         .fields[0].cards,
     )
     expect(card).toMatchObject({ yours: { kind: 'text', text: 'Saved after the merge.' } })
     // Unchanged since the merge, yours is the branch's version as before.
     const same = onlyCard(
-      buildEntryConflicts(
-        fieldsConflictData(['summary']),
-        conflictFields,
-        'body',
-        undefined,
-        savedValue,
-      ).fields[0].cards,
+      buildEntryConflicts(fieldsConflictData(['summary']), conflictFields, undefined, savedValue)
+        .fields[0].cards,
     )
     expect(same).toMatchObject({ yours: { kind: 'text', text: 'A guide to your first edit.' } })
   })
 
   it('shows each version at its own place, for an item the latest version keyed apart', () => {
-    const { fields, incomplete } = buildEntryConflicts(
-      keylessConflictData(),
-      conflictFields,
-      'body',
-    )
+    const { fields, incomplete } = buildEntryConflicts(keylessConflictData(), conflictFields)
     expect(incomplete).toBe(false)
     expect(fields[0].latestPlaceable).toBe(true)
     expect(fields[0].cards[0]).toMatchObject({
@@ -239,7 +230,7 @@ describe('buildEntryConflicts', () => {
         ],
       },
     }
-    const { fields, incomplete } = buildEntryConflicts(data, conflictFields, 'body')
+    const { fields, incomplete } = buildEntryConflicts(data, conflictFields)
     expect(incomplete).toBe(true)
     expect(fields[0].latestPlaceable).toBe(false)
     expect(fields[0].cards[0]).toMatchObject({ latestUnavailable: true })
@@ -333,10 +324,10 @@ describe('buildEntryConflicts', () => {
     // The merge re-keys the outer item as the base's version reads: the form holds it there.
     const saved = entryAsRead(schema, merged.data)
     const baseOuterKey = itemKeysAsRead(versions.base.items)[0]
-    const built = buildEntryConflicts(data, schema, undefined, undefined, saved)
+    const built = buildEntryConflicts(data, schema, undefined, saved)
     const removed = built.fields.find((f) => f.key === `items.${baseOuterKey}.rows.${k1}`)
     expect(removed?.latestPlaceable).toBe(true)
-    const placed = withLatest(saved, removed!, undefined)
+    const placed = withLatest(saved, removed!)
     const rows = (placed?.items as Array<{ rows: Array<{ _key: string }> }>)[0].rows
     expect(rows.map((r) => r._key)).toEqual([k2])
   })
@@ -384,7 +375,7 @@ describe('buildEntryConflicts', () => {
       },
     }
     const saved = entryAsRead(schema, structuredClone(merged.data))
-    return { built: buildEntryConflicts(data, schema, undefined, undefined, saved), saved }
+    return { built: buildEntryConflicts(data, schema, undefined, saved), saved }
   }
   const titled: FieldConfig[] = [
     {
@@ -416,7 +407,7 @@ describe('buildEntryConflicts', () => {
     )
     const removed = built.fields.find((f) => f.item)!
     expect(removed.cards[0]).not.toMatchObject({ latest: { kind: 'text', text: 'C' } })
-    expect(titles(withLatest(saved, removed, undefined))).toEqual(['D', 'C'])
+    expect(titles(withLatest(saved, removed))).toEqual(['D', 'C'])
   })
 
   it('acts on no other item a save keyed as the one you removed (issue 1264)', () => {
@@ -439,7 +430,7 @@ describe('buildEntryConflicts', () => {
     const removed = built.fields.find((f) => f.key === `items.${key}`)!
     expect(removed.item).toBe(true)
     expect(removed.latestPlaceable).toBe(false)
-    expect(withLatest(saved, removed, undefined)).toBeUndefined()
+    expect(withLatest(saved, removed)).toBeUndefined()
     expect(removed.cards[0]).toMatchObject({ yours: { kind: 'empty' } })
     // The latest version is still shown: only placing it would land on the other item.
     expect(removed.cards[0]).not.toHaveProperty('latestUnavailable')
@@ -466,6 +457,6 @@ describe('buildEntryConflicts', () => {
     const branch = { items: [{ ...read.items[0], title: 'A3' }, read.items[2]] }
     const { built, saved } = throughCards(titled, ancestor, base, branch)
     const removed = built.fields.find((f) => f.item && f.cards[0]?.type === 'value')!
-    expect(titles(withLatest(saved, removed, undefined))).toEqual(['A3', 'X2', 'C'])
+    expect(titles(withLatest(saved, removed))).toEqual(['A3', 'X2', 'C'])
   })
 })

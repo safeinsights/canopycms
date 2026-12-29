@@ -3617,6 +3617,34 @@ describe('useBranchManager', () => {
       expect(shown.getByRole('button', { name: 'Copy note' })).toBeTruthy()
     })
 
+    it.each([
+      ['refused', { ok: false, status: 403, error: 'Reviewer access required.' }],
+      [
+        'taken without the note',
+        {
+          ok: true,
+          status: 200,
+          data: { branch: mockBranches[1] as BranchListItem, warning: 'w' },
+        },
+      ],
+    ])('shows no note once its editor has closed, when %s', async (_name, answer) => {
+      const { notifications } = await import('@mantine/notifications')
+      let release = () => {}
+      mockClient.workflow.requestChanges.mockReturnValueOnce(
+        new Promise((resolve) => (release = () => resolve(answer))),
+      )
+      await confirmAfter(typeNote('Private words.'))
+      const { result, unmount } = await loaded()
+      const pending = result.current.handleRequestChanges('feature')
+      await waitFor(() => expect(mockClient.workflow.requestChanges).toHaveBeenCalled())
+      unmount()
+      release()
+      await pending
+      expect(notifications.show).not.toHaveBeenCalledWith(
+        expect.objectContaining({ autoClose: false }),
+      )
+    })
+
     describe('a typed note', () => {
       it('is prefilled when the dialog is cancelled and opened again', async () => {
         await confirmAfter(typeNote('Fix the intro.'), 'cancel')

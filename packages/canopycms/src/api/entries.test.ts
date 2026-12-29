@@ -1794,12 +1794,12 @@ describe('deleteEntry', () => {
       },
     })
 
-    const realUpdateOrder = SchemaOps.prototype.updateOrder
-    const updateOrderSpy = vi
-      .spyOn(SchemaOps.prototype, 'updateOrder')
+    const realChangeOrder = SchemaOps.prototype.changeOrder
+    const changeOrderSpy = vi
+      .spyOn(SchemaOps.prototype, 'changeOrder')
       .mockImplementation(async function (this: SchemaOps, ...args) {
         // 'unknown' is reported after the mutation completed, so it lands first.
-        if (outcome === 'unknown') await realUpdateOrder.apply(this, args)
+        if (outcome === 'unknown') await realChangeOrder.apply(this, args)
         throw new SchemaStoreBusyError('busy', outcome)
       })
 
@@ -1816,7 +1816,7 @@ describe('deleteEntry', () => {
 
     expect(res.ok).toBe(true)
     expect(res.data?.deleted).toBe(true)
-    expect(updateOrderSpy).toHaveBeenCalled()
+    expect(changeOrderSpy).toHaveBeenCalled()
 
     // The entry file is still gone — the delete itself completed
     // successfully; only the best-effort order cleanup was skipped.
@@ -1835,7 +1835,7 @@ describe('deleteEntry', () => {
       expect(res.data?.warning).toBeUndefined()
     }
 
-    updateOrderSpy.mockRestore()
+    changeOrderSpy.mockRestore()
   }
 
   // C6 (August 2026 baseline review): a NON-busy order-cleanup failure used
@@ -1914,8 +1914,8 @@ describe('deleteEntry', () => {
       },
     })
 
-    const updateOrderSpy = vi
-      .spyOn(SchemaOps.prototype, 'updateOrder')
+    const changeOrderSpy = vi
+      .spyOn(SchemaOps.prototype, 'changeOrder')
       .mockRejectedValue(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }))
 
     const { deleteEntry } = await import('./entries')
@@ -1933,7 +1933,7 @@ describe('deleteEntry', () => {
     expect(res.status).toBe(200)
     expect(res.data?.deleted).toBe(true)
     expect(res.data?.warning).toBeTruthy()
-    expect(updateOrderSpy).toHaveBeenCalled()
+    expect(changeOrderSpy).toHaveBeenCalled()
 
     // The entry file is still gone — the delete itself completed
     // successfully; only the best-effort order cleanup was skipped.
@@ -1946,7 +1946,7 @@ describe('deleteEntry', () => {
     ) as { order?: string[] }
     expect(meta.order).toEqual([entryId, otherEntryId])
 
-    updateOrderSpy.mockRestore()
+    changeOrderSpy.mockRestore()
   })
 
   // C2 (August 2026 baseline review): deleteEntryHandler's early

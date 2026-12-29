@@ -43,7 +43,7 @@ const Harness: React.FC<HarnessProps> = ({
   ...rest
 }) => {
   const data = React.useMemo(() => given ?? fieldsConflictData(only), [given, only])
-  const conflicts = React.useMemo(() => buildEntryConflicts(data, conflictFields, 'body'), [data])
+  const conflicts = React.useMemo(() => buildEntryConflicts(data, conflictFields), [data])
   const [value, setValue] = useState<FormValue>(initial ?? savedValue)
   const [choices, setChoices] = useState<EntryChoices>({})
   const [last, setLast] = useState<EntryConflictChoice>()
@@ -51,9 +51,7 @@ const Harness: React.FC<HarnessProps> = ({
     data,
     conflicts,
     choices,
-    form: noForm
-      ? undefined
-      : { value, saved: savedValue, update: (update) => setValue(update), bodyField: 'body' },
+    form: noForm ? undefined : { value, saved: savedValue, update: (update) => setValue(update) },
     onChoose: (field: FieldConflict, choice: FieldChoice | undefined) =>
       setChoices((prev) => {
         const { [field.key]: _gone, ...others } = prev
