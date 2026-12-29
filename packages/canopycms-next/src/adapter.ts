@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import {
   createCanopyRequestHandler,
   isCanopyBinaryResponse,
@@ -64,12 +62,12 @@ function toNextResponse(response: CanopyResponse<unknown> | CanopyBinaryResponse
     // typed-array constructor yields a plain ArrayBuffer-backed view that type-checks without an
     // unsafe cast; ReadableStream bodies pass through unchanged.
     const body = response.body instanceof Uint8Array ? new Uint8Array(response.body) : response.body
-    return new NextResponse(body, {
+    return new Response(body, {
       status: response.status,
       headers: toBinaryHeaders(response.headers),
     })
   }
-  return NextResponse.json(response.body, {
+  return Response.json(response.body, {
     status: response.status,
     headers: response.headers,
   })

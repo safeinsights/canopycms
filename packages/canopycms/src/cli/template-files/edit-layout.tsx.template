@@ -1,0 +1,26 @@
+import type { ReactNode } from 'react'
+import { ClerkProvider } from '@clerk/nextjs'
+
+// The editor's Clerk provider. It lives here, in a `.server.tsx` file, because `@clerk/nextjs`
+// contains Server Actions, which `output: 'export'` rejects: never import it from the root layout
+// or anything else the static export can reach.
+
+// Render per request. Without this, Next prerenders /edit at `next build`, which bakes in
+// whatever the key held then. It has to be in this file: the edit page is a client component.
+export const dynamic = 'force-dynamic'
+
+export default function EditLayout({ children }: { children: ReactNode }) {
+  // Read at run time, so one image serves every Clerk instance.
+  const publishableKey =
+    process.env.CLERK_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+
+  // No key, no provider: ClerkProvider throws without one, and dev auth needs neither.
+  if (!publishableKey) return <>{children}</>
+
+  // Clerk's default after sign-out is '/', which is the public site.
+  return (
+    <ClerkProvider publishableKey={publishableKey} afterSignOutUrl="/edit">
+      {children}
+    </ClerkProvider>
+  )
+}

@@ -53,7 +53,8 @@ import type { MarkdownPolicy, ResolvedMdxAllowlist } from './mdx-allowlist'
 
 type MarkdownDialect = 'md' | 'mdx'
 
-interface MarkdownSafetyIssue {
+/** One construct the policy refuses. */
+export interface MarkdownSafetyIssue {
   message: string
   /** 1-based line in the checked source, when known. */
   line?: number

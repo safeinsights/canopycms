@@ -36,6 +36,29 @@ export function setDevUserCookie(userId: string): void {
   if (typeof document === 'undefined') return
 
   document.cookie = `${DEV_USER_COOKIE_NAME}=${userId}; path=/; max-age=${DEV_USER_COOKIE_MAX_AGE}; SameSite=Lax`
+  window.dispatchEvent(new Event(DEV_USER_CHANGE_EVENT))
+}
+
+const DEV_USER_CHANGE_EVENT = 'canopy-dev-user-change'
+
+/**
+ * Client-side: who the cookie says is signed in, null when signed out, or undefined with no cookie,
+ * when the server's configurable default user applies and the browser cannot name it.
+ */
+export function getDevSessionUser(): string | null | undefined {
+  const cookie = getDevUserCookie()
+  return cookie === DEV_SIGNED_OUT ? null : (cookie ?? undefined)
+}
+
+/**
+ * Client-side: reports who is signed in now and after each switch in this tab. A cookie changed
+ * elsewhere is not reported: the editor learns of it from a 401, and keeps unsaved edits.
+ */
+export function observeDevUser(report: (userId: string | null | undefined) => void): () => void {
+  const reportNow = () => report(getDevSessionUser())
+  reportNow()
+  window.addEventListener(DEV_USER_CHANGE_EVENT, reportNow)
+  return () => window.removeEventListener(DEV_USER_CHANGE_EVENT, reportNow)
 }
 
 /** Client-side: sign out (clearing the cookie would only return to the default user). */
