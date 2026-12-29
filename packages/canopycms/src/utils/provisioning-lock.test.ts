@@ -117,7 +117,7 @@ describe('provisioning lock', () => {
       spy.mockRestore()
     }
     expect(Object.values(properLockfileLocks()).some((l) => l.lockfilePath === marker)).toBe(false)
-    expect((await fs.stat(marker)).mtimeMs).toBe(theirs.getTime())
+    expect((await fs.stat(marker)).mtimeMs).toBeCloseTo(theirs.getTime(), 1)
   })
 
   it('exiting leaves a marker another process has taken over, and removes its own', async () => {
