@@ -110,6 +110,11 @@ const SAFE_HTML_ATTRIBUTES = new Set([
   'width',
 ])
 
+/** True for an attribute, in HTML's or React's spelling, a tag may carry and nobody reads as a URL. */
+export function isPlainAttribute(name: string): boolean {
+  return SAFE_HTML_ATTRIBUTES.has(name.toLowerCase()) || /^(?:aria|data)/i.test(name)
+}
+
 /** The mdast and hast shape this module reads. */
 export interface MdNode {
   readonly type: string
@@ -277,9 +282,10 @@ function literalParts(value: LiteralValue): {
 /** Props by which a component commonly picks the tag it renders. */
 const TAG_PROPS = new Set(['as', 'component'])
 
-/** `Link` or `Object` as such a prop is more likely a component's name than a tag's. */
+/** A tag such a prop may not name, in any case. Spelt so, these are more likely components. */
 const isRefusedTagValue = (value: string) =>
-  /^(?:script|iframe)$/i.test(value) || value === 'style' || REFUSED_TAGS.has(value)
+  !['Link', 'Object', 'Style'].includes(value) &&
+  (REFUSED_TAGS.has(value.toLowerCase()) || /^(?:iframe|style)$/i.test(value))
 
 /** What an attribute, a prop, or a key inside one may not be set to because of its name. */
 export function namedValueProblem(name: string, value: unknown): string | undefined {

@@ -6,6 +6,7 @@
  * what reaches React.
  */
 
+import { find, hastToReact, html } from 'property-information'
 import styleToJs from 'style-to-js'
 
 import {
@@ -19,6 +20,7 @@ import {
   collectDefinitions,
   estreeOf,
   isRecord,
+  isPlainAttribute,
   isUrlAttribute,
   namedValueProblem,
   nodeIssues,
@@ -86,12 +88,17 @@ const held = (name: string, value: unknown) => ({
 function asJsx(node: TreeNode, name: string): TreeNode {
   const attributes = Object.entries(node.properties ?? {}).flatMap(([prop, value]): unknown[] => {
     if (value === null || value === undefined || typeof value === 'function') return []
-    if (typeof value === 'string' || Array.isArray(value)) {
-      return [{ type: 'mdxJsxAttribute', name: prop, value: [value].flat().join(' ') }]
+    // The name the component receives, which is the one an allowlist lists.
+    const info = find(html, prop)
+    const name = info.space ? (hastToReact[info.property] ?? info.property) : info.attribute
+    // `readStyle` judges a style object.
+    const text = name === 'style' && isRecord(value) ? '' : value
+    if (typeof text === 'string' || Array.isArray(text)) {
+      return [{ type: 'mdxJsxAttribute', name, value: [text].flat().join(' ') }]
     }
-    const expression = { type: 'Literal', value }
+    const expression = { type: 'Literal', value: text }
     const estree = { type: 'Program', body: [{ type: 'ExpressionStatement', expression }] }
-    return [{ type: 'mdxJsxAttribute', name: prop, value: { data: { estree } } }]
+    return [{ type: 'mdxJsxAttribute', name, value: { data: { estree } } }]
   })
   return { ...node, type: 'mdxJsxTextElement', name, attributes }
 }
@@ -160,6 +167,9 @@ const VOID_TAGS = new Set([
   'wbr',
 ])
 
+/** `script` for `svg:script`, which a browser runs as one inside an `<svg>`. */
+const localName = (tag: string) => tag.slice(tag.lastIndexOf(':') + 1)
+
 /** What is refused on an element that markdown or a plugin made. */
 function elementProblem(
   node: TreeNode,
@@ -167,14 +177,13 @@ function elementProblem(
 ): string | undefined {
   const tag = node.tagName ?? ''
   if (
-    REFUSED_TAGS.has(tag.toLowerCase()) ||
-    !/^[a-z][\w:.-]*$/i.test(tag) ||
+    REFUSED_TAGS.has(localName(tag).toLowerCase()) ||
+    !/^[a-z][\w.-]*(?::[a-z][\w.-]*)?$/i.test(tag) ||
     tag in Object.prototype
   ) {
     return `<${tag}> is not allowed`
   }
-  // A site component under a name of its own may use any prop as a URL.
-  const anyUrl = hasComponent(tag) && !SAFE_HTML_TAGS.has(tag)
+  const mapped = hasComponent(tag)
   for (const [name, value] of Object.entries(node.properties ?? {})) {
     const lower = name.toLowerCase()
     // A plugin's own function came from the site's code; anything else could be the author's text.
@@ -186,8 +195,13 @@ function elementProblem(
       return `Animating ${String(value)} is not allowed`
     }
     const text = Array.isArray(value) ? value.join(' ') : value
-    const scheme =
-      (anyUrl || isUrlAttribute(name)) && typeof text === 'string' ? scriptScheme(text) : undefined
+    if (typeof text === 'object' && text !== null && lower !== 'style') {
+      return `${name} on <${tag}> must be a plain value`
+    }
+    // A site component may use any prop as a URL; on a tag's own name, all but the usual text ones.
+    const mayBeUrl =
+      isUrlAttribute(name) || (mapped && !(SAFE_HTML_TAGS.has(tag) && isPlainAttribute(name)))
+    const scheme = mayBeUrl && typeof text === 'string' ? scriptScheme(text) : undefined
     if (scheme !== undefined) {
       return `The URL scheme "${scheme}:" is not allowed in ${name} on <${tag}>`
     }
@@ -198,14 +212,14 @@ function elementProblem(
 }
 
 /**
- * Rewrites the HTML tree so that all it holds is elements, text and component elements whose
+ * Rebuilds the HTML tree, whose top a plugin may have replaced, so that all it holds is elements, text and component elements whose
  * attributes are held values, and lists the issues.
  */
 export function prepareHtml(
   root: TreeNode,
   allow: ResolvedMdxAllowlist,
   hasComponent: (name: string) => boolean,
-): MdxIssue[] {
+): { tree: TreeNode; issues: MdxIssue[] } {
   const issues: MdxIssue[] = []
   const noDefinitions = new Map<string, string>()
 
@@ -311,7 +325,7 @@ export function prepareHtml(
           })
           if (broken.length > 0) return refuse(broken)
         }
-        return elementOf(node, tag, tag, node.properties ?? {})
+        return elementOf(node, localName(tag), tag, node.properties ?? {})
       }
       case 'mdxFlowExpression':
       case 'mdxTextExpression': {
@@ -332,6 +346,5 @@ export function prepareHtml(
     }
   }
 
-  root.children = childrenOf(root)
-  return issues
+  return { tree: { type: 'root', children: prepare(root) }, issues }
 }

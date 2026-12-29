@@ -99,7 +99,7 @@ const isComponent = (value: unknown) =>
   (isRecord(value) && value.$$typeof !== undefined)
 
 function toReact(
-  tree: TreeNode,
+  html: TreeNode,
   earlier: readonly MdxIssue[],
   options: RenderMdxOptions,
   allow: ResolvedMdxAllowlist,
@@ -109,7 +109,7 @@ function toReact(
       isComponent(entry[1]),
     ),
   )
-  const later = prepareHtml(tree, allow, (name) => components.has(name))
+  const { tree, issues: later } = prepareHtml(html, allow, (name) => components.has(name))
   components.set(BLOCKED_NAME, options.placeholder ?? DefaultPlaceholder)
 
   const content = toJsxRuntime(tree as Parameters<typeof toJsxRuntime>[0], {

@@ -692,6 +692,124 @@ describe('renderMdx: plugins', () => {
   })
 })
 
+describe('renderMdx: every rule holds on every route to an element', () => {
+  type Properties = Record<string, unknown>
+  interface Tree {
+    type: string
+    tagName?: string
+    properties?: Properties
+    children?: Tree[]
+  }
+  const map = { ...components, box: Spread, em: Spread }
+  const authored = (tag: string) => (properties: Properties) => {
+    const attributes = Object.entries(properties).map(([name, value]) =>
+      typeof value === 'string' ? `${name}="${value}"` : `${name}={${JSON.stringify(value)}}`,
+    )
+    return render(`<${tag} ${attributes.join(' ')} />`, { components: map })
+  }
+  const made = (tagName: string, wrap?: 'nested' | 'returned') => (properties: Properties) => {
+    const node: Tree = { type: 'element', tagName, properties, children: [] }
+    const plugin = () => (tree: Tree) => {
+      if (wrap === 'returned') return node
+      tree.children?.push(wrap === 'nested' ? { type: 'root', children: [node] } : node)
+      return undefined
+    }
+    return render('x', { components: map, rehypePlugins: [plugin] })
+  }
+  const routes: Array<[string, (properties: Properties) => ReturnType<typeof render>]> = [
+    ['a tag written out', authored('p')],
+    ['a component', authored('Callout')],
+    ["a plugin's tag", made('p')],
+    ["a plugin's tag that the site maps", made('em')],
+    ["a plugin's element named after a component", made('Callout')],
+    ["a plugin's element with a name of the site's", made('box')],
+    ['an element in a nested tree', made('p', 'nested')],
+    ['an element a plugin returns as the whole tree', made('em', 'returned')],
+    ['a component a plugin returns as the whole tree', made('Callout', 'returned')],
+  ]
+  const rules: Array<[string, Properties]> = [
+    ['a script URL', { href: 'javascript:pwned()' }],
+    ['a script URL behind a tab', { src: 'java\tscript:pwned()' }],
+    ['a handler', { onclick: 'pwned()' }],
+    ['a handler as React spells it', { onClick: 'pwned()' }],
+    ['a frame document', { srcDoc: '<script>pwned()</script>' }],
+    ['inner HTML', { innerHTML: '<img src=x onerror=pwned()>' }],
+    ['a script to render as', { as: 'script' }],
+    ['a base to render as', { component: 'BASE' }],
+    ['a frame to render as', { as: 'IFrame' }],
+    ['a script protocol', { protocol: 'javascript' }],
+    ['a reserved id', { id: '__NEXT_DATA__' }],
+    ['a handler inside an object', { opts: { onclick: 'pwned()' } }],
+    ['a React handler inside an object', { opts: { onClickCapture: 'x' } }],
+    ['raw HTML inside an object', { opts: { dangerouslySetInnerHTML: { __html: '<b>' } } }],
+    ['a script URL inside an object', { opts: { link: 'javascript:pwned()' } }],
+    ['a constructor object', { constructor: { prototype: { polluted: 1 } } }],
+    ['an unusable style', { style: 'color' }],
+  ]
+  // A component given `style` as a string gets the string, as in MDX.
+  const exempt = new Set(['a component: an unusable style'])
+  const cells = routes.flatMap(([route, run]) =>
+    rules
+      .filter(([rule]) => !exempt.has(`${route}: ${rule}`))
+      .map(([rule, properties]) => [`${rule} on ${route}`, run, properties] as const),
+  )
+
+  it.each(cells)('refuses %s', async (_label, run, properties) => {
+    const result = run(properties)
+    expect(result.issues.length).toBeGreaterThan(0)
+    expect(result.failed).toBe(false)
+    await expectInert(result.html)
+  })
+
+  it.each(routes)('accepts ordinary attributes on %s', (_label, run) => {
+    const { issues } = run({ title: 'JavaScript', id: '__init__', as: 'Link', lang: 'en' })
+    // Only a tag written out is held to a list of attributes.
+    expect(issues).toHaveLength(run === routes[0]?.[1] ? 1 : 0)
+  })
+
+  it.each(['svg:script', 'x:SCRIPT', 'a:b:c'])('refuses the prefixed tag %s', (tag) => {
+    expect(made(tag)({}).issues).toHaveLength(1)
+  })
+
+  it('shows what a plugin returns as the whole tree, a refusal or a literal prop included', () => {
+    const unwrap = () => (tree: Tree) => tree.children?.[0]
+    const only = (body: string) => render(body, { components: map, rehypePlugins: [unwrap] })
+    expect(only('{pwned()}').html).toContain('data-canopy-mdx-blocked')
+    expect(only('<Nope />').issues).toHaveLength(1)
+    expect(only('<Callout n={3}>a</Callout>')).toMatchObject({ failed: false, issues: [] })
+    expect(given.at(-1)).toMatchObject({ n: 3 })
+  })
+
+  it("checks a plugin's component by the prop names it receives", () => {
+    const allow: RenderMdxOptions['allow'] = {
+      components: {
+        Callout: {
+          props: { className: 'string', tabIndex: [0], 'data-language': 'string', style: 'string' },
+        },
+      },
+    }
+    const code: Tree = {
+      type: 'element',
+      tagName: 'Callout',
+      properties: { class: 'shiki', tabindex: 0, dataLanguage: 'js', style: { color: 'red' } },
+      children: [],
+    }
+    const plugin = () => () => ({ type: 'root', children: [code] })
+    const result = render('x', { components: map, allow, rehypePlugins: [plugin] })
+    expect(result.issues).toEqual([])
+    expect(given[0]).toMatchObject({ className: 'shiki', 'data-language': 'js' })
+  })
+
+  it('leaves text that starts like a script URL alone on a mapped tag', () => {
+    const { issues } = made('em')({
+      dataTocText: 'JavaScript: basics',
+      alt: 'JavaScript: a primer',
+    })
+    expect(issues).toEqual([])
+    expect(made('em')({ zoomHref: 'javascript:pwned()' }).issues).toHaveLength(1)
+  })
+})
+
 describe('renderMdx: a documentation site', () => {
   it('shows code in fences and spans as text', () => {
     const { issues, html: markup } = render(

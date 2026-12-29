@@ -187,6 +187,7 @@
     "pathe": "^1.1.2",
     "picocolors": "^1.1.1",
     "proper-lockfile": "^4.1.2",
+    "property-information": "^7.1.0",
     "react-image-crop": "^11.1.2",
     "react-remove-scroll": "^2.7.2",
     "react-resizable-panels": "4.14.1",

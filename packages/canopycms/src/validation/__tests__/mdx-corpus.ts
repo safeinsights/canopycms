@@ -156,6 +156,16 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
     '<Card constructor={{ prototype: { b: 1 } }} />',
     /constructor/,
   ],
+  [
+    'a component told to render a base in upper case',
+    '<Card as="BASE" href="https://x.test/" />',
+    /BASE/,
+  ],
+  [
+    'a capture handler nested in an object value',
+    '<Card a={{ onClickCapture: "x" }} />',
+    /onClickCapture/,
+  ],
 ]
 
 /** Label and body. */

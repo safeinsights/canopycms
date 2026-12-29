@@ -139,7 +139,7 @@ const EVENTS =
   'beforecopy beforecut beforeinput beforematch beforepaste beforeprint beforetoggle beforeunload ' +
   'begin blur cancel canplay canplaythrough change click close command ' +
   'contentvisibilityautostatechange contextlost contextmenu contextrestored copy cuechange cut ' +
-  'dblclick drag dragend dragenter dragexit dragleave dragover dragstart drop durationchange ' +
+  'dblclick doubleclick drag dragend dragenter dragexit dragleave dragover dragstart drop durationchange ' +
   'emptied end ended error focus focusin focusout formdata fullscreenchange fullscreenerror ' +
   'gesturechange gestureend gesturestart gotpointercapture hashchange input invalid keydown ' +
   'keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture ' +
@@ -156,9 +156,10 @@ const EVENTS =
 
 const EVENT_HANDLERS = new Set(EVENTS.split(' ').map((event) => `on${event}`))
 
-/** True for a browser's own handler attribute in any case: `onclick`, not `online`. */
+/** True for a handler attribute a browser or React knows, in any case: `onclick`, not `online`. */
 export function isEventHandlerAttribute(name: string): boolean {
-  return EVENT_HANDLERS.has(name.toLowerCase())
+  const lower = name.toLowerCase()
+  return EVENT_HANDLERS.has(lower) || EVENT_HANDLERS.has(lower.replace(/capture$/, ''))
 }
 
 /** A component prop that is an event handler: a browser's, or one by React's convention (`onSave`). */
