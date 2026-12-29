@@ -99,6 +99,7 @@ export async function init(options: InitOptions): Promise<void> {
     schemasTemplate,
     apiRoute,
     editPage,
+    editLayout,
     aiConfig,
     aiRoute,
     nextConfig,
@@ -172,6 +173,14 @@ export async function init(options: InitOptions): Promise<void> {
     await editPage({ configImport: configImportPath(appDir, 1), authProvider }),
     writeOpts,
   )
+  // Only for dual-build: a single-build site can put its ClerkProvider in the root layout.
+  if (authProvider === 'clerk' && staticBuild) {
+    await writeFile(
+      path.join(projectDir, appDir, 'edit/layout.server.tsx'),
+      await editLayout(),
+      writeOpts,
+    )
+  }
   if (ai) {
     await writeFile(path.join(projectDir, appDir, 'ai/config.ts'), await aiConfig(), writeOpts)
     // Use serverRouteExt: a dynamic route handler in the static export build breaks output:'export'
@@ -252,7 +261,7 @@ export async function init(options: InitOptions): Promise<void> {
 
   const packages =
     authProvider === 'clerk'
-      ? 'canopycms canopycms-next canopycms-auth-clerk canopycms-auth-dev'
+      ? 'canopycms canopycms-next canopycms-auth-clerk canopycms-auth-dev @clerk/nextjs @clerk/backend'
       : 'canopycms canopycms-next canopycms-auth-dev'
 
   p.note(

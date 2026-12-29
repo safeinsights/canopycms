@@ -92,6 +92,11 @@ export async function editPage(options: {
   return template.replace('{{CONFIG_IMPORT}}', options.configImport)
 }
 
+/** The Clerk provider for the editor subtree of a dual-build site. */
+export async function editLayout(): Promise<string> {
+  return readTemplate('edit-layout.tsx.template')
+}
+
 export async function aiConfig(): Promise<string> {
   return readTemplate('ai-config.ts.template')
 }

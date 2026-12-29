@@ -3,6 +3,9 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import vm from 'node:vm'
+import ts from 'typescript'
 import { init, initDeployAws, workerRunOnce } from './init'
 import { CDK_DEPENDENCIES } from './project-detect'
 import { mockConsole } from '../test-utils/console-spy'
@@ -36,6 +39,35 @@ function defaultOpts(tmpDir: string, overrides?: Partial<Parameters<typeof init>
     nonInteractive: true,
     ...overrides,
   }
+}
+
+interface RenderedElement {
+  type: unknown
+  props: { children?: unknown; publishableKey?: string; afterSignOutUrl?: string }
+}
+
+/** Run a generated `layout.server.tsx` with `env`, a stub ClerkProvider, and the real JSX runtime. */
+function runEditLayout(source: string, env: Record<string, string>) {
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  })
+  const nodeRequire = createRequire(import.meta.url)
+  const exports: {
+    dynamic?: string
+    default?: (props: { children: string }) => RenderedElement
+  } = {}
+  vm.runInNewContext(outputText, {
+    exports,
+    process: { env },
+    require: (id: string) =>
+      id === '@clerk/nextjs' ? { ClerkProvider: 'ClerkProvider' } : nodeRequire(id),
+  })
+  if (!exports.default) throw new Error('the layout has no default export')
+  return { dynamic: exports.dynamic, element: exports.default({ children: 'editor' }) }
 }
 
 describe('canopycms init', () => {
@@ -262,6 +294,53 @@ describe('canopycms init', () => {
     await expect(
       fs.stat(path.join(tmpDir, 'app/api/canopycms/[...canopycms]/route.ts')),
     ).rejects.toThrow()
+  })
+
+  describe('the editor layout', () => {
+    const layoutPath = () => path.join(tmpDir, 'app/edit/layout.server.tsx')
+
+    it.each([
+      { authProvider: 'dev' as const, staticBuild: true },
+      { authProvider: 'clerk' as const, staticBuild: false },
+    ])('is not written for %o', async (choice) => {
+      await init(defaultOpts(tmpDir, choice))
+
+      await expect(fs.stat(layoutPath())).rejects.toThrow()
+      await expect(fs.stat(path.join(tmpDir, 'app/edit/layout.tsx'))).rejects.toThrow()
+    })
+
+    it('mounts the provider per request with the run-time key, returning to /edit on sign-out', async () => {
+      await init(defaultOpts(tmpDir, { authProvider: 'clerk', staticBuild: true }))
+      const source = await fs.readFile(layoutPath(), 'utf-8')
+
+      const { dynamic, element } = runEditLayout(source, {
+        CLERK_PUBLISHABLE_KEY: 'pk_runtime',
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_build',
+      })
+      expect(dynamic).toBe('force-dynamic')
+      expect(element.type).toBe('ClerkProvider')
+      expect(element.props).toEqual({
+        publishableKey: 'pk_runtime',
+        afterSignOutUrl: '/edit',
+        children: 'editor',
+      })
+
+      // An empty run-time value counts as unset.
+      const fallback = runEditLayout(source, {
+        CLERK_PUBLISHABLE_KEY: '',
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_build',
+      })
+      expect(fallback.element.props.publishableKey).toBe('pk_build')
+    })
+
+    it('mounts no provider without a key, so a dev-auth /edit renders', async () => {
+      await init(defaultOpts(tmpDir, { authProvider: 'clerk', staticBuild: true }))
+      const source = await fs.readFile(layoutPath(), 'utf-8')
+
+      const { element } = runEditLayout(source, {})
+      expect(element.type).not.toBe('ClerkProvider')
+      expect(element.props.children).toBe('editor')
+    })
   })
 
   it('uses .server extension for the AI route when staticBuild is true', async () => {
