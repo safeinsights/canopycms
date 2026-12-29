@@ -298,6 +298,10 @@ describe('createGit', () => {
     }
   })
 
+  it('refuses an empty git directory, which would mean the working directory', () => {
+    expect(() => createGitIn('')).toThrow(/needs a git directory/)
+  })
+
   it('reads the git directory named, whatever repository surrounds the working directory', async () => {
     vi.stubEnv('GIT_DIR', path.join(repo, '.git'))
     expect((await createGitIn(bare).raw(['rev-parse', '--absolute-git-dir'])).trim()).toBe(bare)

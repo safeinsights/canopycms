@@ -149,5 +149,7 @@ export function createGitIn(
   gitDir: string,
   options: Omit<GitClientOptions, 'env'> = {},
 ): SimpleGit {
+  // Resolved, an empty path would be the working directory: some other repository.
+  if (gitDir === '') throw new Error('createGitIn needs a git directory')
   return createGit({ ...options, env: gitChildEnv({ GIT_DIR: path.resolve(gitDir) }) })
 }
