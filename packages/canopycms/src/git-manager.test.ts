@@ -12,8 +12,6 @@ import {
   GitConflictError,
   GitRemoteRefMissingError,
   RemoteNotReadyError,
-  gitChildEnv,
-  gitNetworkChildEnv,
   GITHUB_TRACKING_REF_PREFIX,
   REMOTE_GIT_CONFIG,
 } from './git-manager'
@@ -65,8 +63,8 @@ describe('GitManager.ensureLocalSimulatedRemote', () => {
     await git.commit('initial commit')
     const configOf = async (remotePath: string, key: string): Promise<string> =>
       (
-        await simpleGit()
-          .raw(['--git-dir', remotePath, 'config', '--get', key])
+        await openBareRepo(remotePath)
+          .raw(['config', '--get', key])
           .catch(() => '')
       ).trim()
 
@@ -1445,6 +1443,107 @@ describe('GitManager branch name argument safety (SEC-H2)', () => {
   })
 })
 
+describe('the base branch as a git argument', () => {
+  let tmpDir: string
+  let source: string
+  let remotePath: string
+  let localPath: string
+  let git: ReturnType<typeof simpleGit>
+
+  const commit = async (content: string) => {
+    await fs.writeFile(path.join(source, 'marker.txt'), content, 'utf8')
+    await git.add(['.'])
+    await git.commit(content)
+  }
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canopy-git-test-'))
+    source = path.join(tmpDir, 'source')
+    remotePath = path.join(tmpDir, 'remote.git')
+    localPath = path.join(tmpDir, 'local')
+    await fs.mkdir(source)
+    git = await initTestRepo(source)
+    await git.raw(['symbolic-ref', 'HEAD', 'refs/heads/main'])
+    await commit('old')
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  const operations: Array<[string, (manager: GitManager) => Promise<unknown>]> = [
+    ['checkoutBranch', (manager) => manager.checkoutBranch('feature')],
+    ['pullBase', (manager) => manager.pullBase()],
+    ['rebaseOntoBase', (manager) => manager.rebaseOntoBase()],
+    ['listBaseFiles', (manager) => manager.listBaseFiles()],
+  ]
+
+  /** A clone one commit behind `remotePath`, whose base branch is `base`. */
+  const behind = async (base: string) => {
+    await simpleGit().raw(['clone', '-q', '--bare', source, remotePath])
+    const remote = openBareRepo(remotePath)
+    if (base !== 'main') await remote.raw(['update-ref', `refs/heads/${base}`, 'main'])
+    await simpleGit().clone(remotePath, localPath)
+    const local = await initTestRepo(localPath)
+    await commit('new')
+    await git.raw(['push', '-q', '--end-of-options', remotePath, `main:refs/heads/${base}`])
+    return { local, remote, manager: new GitManager({ repoPath: localPath, baseBranch: base }) }
+  }
+
+  // Every one is a name git itself accepts for a ref. checkoutBranch is the one production calls.
+  const optionLike = [
+    ...operations.map(([name, run]) => ({ name, run, base: '--upload-p=x' })),
+    ...['--upload-pack=x', '-c', '--all'].map((base) => ({
+      name: 'checkoutBranch',
+      run: (manager: GitManager) => manager.checkoutBranch('feature'),
+      base,
+    })),
+  ]
+
+  it.each(optionLike)(
+    '$name fetches a base branch named $base as a branch',
+    async ({ run, base }) => {
+      const { local, manager } = await behind(base)
+      await run(manager)
+      const fetched = (await local.raw(['show', 'FETCH_HEAD:marker.txt'])).trim()
+      expect(fetched).toBe('new')
+      expect(await fs.readFile(path.join(localPath, '.git', 'FETCH_HEAD'), 'utf8')).toContain(
+        `branch '${base}'`,
+      )
+    },
+  )
+
+  it.each(operations)('%s fetches the branch, not a tag of the same name', async (_name, run) => {
+    const { local, remote, manager } = await behind('main')
+    await remote.raw(['update-ref', 'refs/tags/main', 'refs/heads/main~1'])
+    await run(manager)
+    expect((await local.raw(['show', 'FETCH_HEAD:marker.txt'])).trim()).toBe('new')
+  })
+
+  it.each([undefined, 'content'])(
+    'seeds the simulated remote from the branch, not a tag of the same name (subdirectory %s)',
+    async (subdirectory) => {
+      await fs.mkdir(path.join(source, 'content'))
+      await fs.writeFile(path.join(source, 'content', 'page.txt'), 'old', 'utf8')
+      await commit('older')
+      await git.raw(['tag', 'main'])
+      await fs.writeFile(path.join(source, 'content', 'page.txt'), 'new', 'utf8')
+      await commit('newest')
+
+      await GitManager.ensureLocalSimulatedRemote({
+        remotePath,
+        sourcePath: source,
+        baseBranch: 'main',
+        subdirectory,
+      })
+
+      const page = subdirectory ? 'page.txt' : 'content/page.txt'
+      const seeded = await openBareRepo(remotePath).raw(['show', `refs/heads/main:${page}`])
+      expect(seeded).toBe('new')
+    },
+  )
+})
+
 describe('GitManager.hasUnpushedCommits', () => {
   let tmpDir: string
   let remotePath: string
@@ -2301,112 +2400,5 @@ describe('GitManager: spawned git receives allowlisted process.env (deploy-prove
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
-  })
-})
-
-describe('gitChildEnv', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
-
-  it('passes through allowlisted basics (PATH, HOME) and author/tracing families', () => {
-    vi.stubEnv('PATH', '/usr/bin:/bin')
-    vi.stubEnv('HOME', '/home/probe')
-    vi.stubEnv('GIT_AUTHOR_NAME', 'Env Probe')
-    vi.stubEnv('GIT_TRACE2', '1')
-
-    const env = gitChildEnv({})
-
-    expect(env.PATH).toBe('/usr/bin:/bin')
-    expect(env.HOME).toBe('/home/probe')
-    expect(env.GIT_AUTHOR_NAME).toBe('Env Probe')
-    expect(env.GIT_TRACE2).toBe('1')
-  })
-
-  it('drops non-allowlisted vars (GIT_SSH_COMMAND, HTTPS_PROXY, GIT_CONFIG_COUNT, GIT_EDITOR)', () => {
-    vi.stubEnv('GIT_SSH_COMMAND', 'ssh -oStrictHostKeyChecking=no')
-    vi.stubEnv('HTTPS_PROXY', 'http://proxy.example:8080')
-    vi.stubEnv('GIT_CONFIG_COUNT', '1')
-    vi.stubEnv('GIT_EDITOR', 'vim')
-
-    const env = gitChildEnv({})
-
-    expect(env.GIT_SSH_COMMAND).toBeUndefined()
-    expect(env.HTTPS_PROXY).toBeUndefined()
-    expect(env.GIT_CONFIG_COUNT).toBeUndefined()
-    expect(env.GIT_EDITOR).toBeUndefined()
-  })
-
-  it('gitNetworkChildEnv keeps proxy/TLS vars that the local-ops allowlist drops', () => {
-    // Regression guard: routing the worker's GitHub fetch/push through
-    // gitChildEnv would have silently broken every adopter reaching GitHub
-    // through a corporate proxy or custom CA bundle.
-    vi.stubEnv('HTTPS_PROXY', 'http://proxy.example:8080')
-    vi.stubEnv('NO_PROXY', 'internal.example')
-    vi.stubEnv('GIT_SSL_CAINFO', '/etc/ssl/corp.pem')
-    vi.stubEnv('NODE_EXTRA_CA_CERTS', '/etc/ssl/extra.pem')
-
-    const env = gitNetworkChildEnv()
-
-    expect(env.HTTPS_PROXY).toBe('http://proxy.example:8080')
-    expect(env.NO_PROXY).toBe('internal.example')
-    expect(env.GIT_SSL_CAINFO).toBe('/etc/ssl/corp.pem')
-    expect(env.NODE_EXTRA_CA_CERTS).toBe('/etc/ssl/extra.pem')
-  })
-
-  it('gitNetworkChildEnv still drops GIT_SSH_COMMAND (simple-git blocks it; GitHub is reached over https)', () => {
-    vi.stubEnv('GIT_SSH_COMMAND', 'ssh -i /keys/id')
-
-    expect(gitNetworkChildEnv().GIT_SSH_COMMAND).toBeUndefined()
-  })
-
-  it('gitNetworkChildEnv still forces the C locale so rejection text stays matchable', () => {
-    vi.stubEnv('LANG', 'fr_FR.UTF-8')
-    vi.stubEnv('LC_ALL', 'fr_FR.UTF-8')
-
-    const env = gitNetworkChildEnv()
-
-    expect(env.LC_ALL).toBe('C')
-    expect(env.LANG).toBe('C')
-  })
-
-  it('gitNetworkChildEnv drops editor and GIT_CONFIG_* vars simple-git refuses to spawn with', () => {
-    vi.stubEnv('GIT_EDITOR', 'vim')
-    vi.stubEnv('EDITOR', 'vim')
-    vi.stubEnv('GIT_CONFIG_COUNT', '1')
-
-    const env = gitNetworkChildEnv()
-
-    expect(env.GIT_EDITOR).toBeUndefined()
-    expect(env.EDITOR).toBeUndefined()
-    expect(env.GIT_CONFIG_COUNT).toBeUndefined()
-  })
-
-  it('overrides win over process.env values', () => {
-    vi.stubEnv('PATH', '/usr/bin:/bin')
-
-    const env = gitChildEnv({ PATH: '/overridden/path' })
-
-    expect(env.PATH).toBe('/overridden/path')
-  })
-
-  it('forces LC_ALL/LANG to C regardless of ambient locale (push-rejection classification depends on stable English git output)', () => {
-    vi.stubEnv('LC_ALL', 'de_DE.UTF-8')
-    vi.stubEnv('LANG', 'de_DE.UTF-8')
-
-    const env = gitChildEnv({})
-
-    expect(env.LC_ALL).toBe('C')
-    expect(env.LANG).toBe('C')
-  })
-
-  it('forces LC_ALL/LANG to C even when no ambient locale is set', () => {
-    vi.stubEnv('LC_ALL', undefined)
-    vi.stubEnv('LANG', undefined)
-
-    const env = gitChildEnv({})
-
-    expect(env.LC_ALL).toBe('C')
-    expect(env.LANG).toBe('C')
   })
 })

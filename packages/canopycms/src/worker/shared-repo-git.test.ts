@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { GitManager, REMOTE_GIT_CONFIG, ensureRemoteGitConfig } from '../git-manager'
 import { readHeadBranch } from '../utils/git'
+import { createGit, gitChildEnv } from '../utils/git-client'
 import { initTestRepo } from '../test-utils'
 import {
   SHARED_REPO_STATUS_ARGS,
@@ -26,7 +27,7 @@ import {
   assertNoIncomingSubmodules,
   assertSharedRepoConfig,
   fetchFromRemoteGit,
-  mirrorGitOptions,
+  mirrorPins,
   pinnedReceivePack,
   pinnedUploadPack,
   sharedRepoGit,
@@ -517,7 +518,7 @@ describe('the pins, with the check skipped (a key planted after it ran)', () => 
       `${path.join(remote, 'objects')}\n`,
     )
 
-    const cloneGit = simpleGit({ baseDir: clone, ...sharedRepoGitOptions('worktree') })
+    const cloneGit = createGit({ baseDir: clone, ...sharedRepoGitOptions('worktree') })
     await cloneGit.status()
     // Fails on the ext pin, which is the point; the alternate and transport never ran.
     await expect(fetchFromRemoteGit(cloneGit, remote, 'main')).rejects.toThrow(
@@ -547,24 +548,31 @@ describe('the pins, with the check skipped (a key planted after it ran)', () => 
       'merged:merged',
     ])
 
-    const remoteGit = simpleGit({ baseDir: remote, ...sharedRepoGitOptions('bare') })
-    const tip = (await remoteGit.raw(['--git-dir', remote, 'rev-parse', 'main'])).trim()
-    await remoteGit.raw(['--git-dir', remote, 'update-ref', 'refs/heads/moved', tip])
-    await remoteGit.raw(['--git-dir', remote, 'repack', '-a', '-d', '-q'])
+    const remoteGit = createGit({
+      baseDir: remote,
+      ...sharedRepoGitOptions('bare'),
+      env: gitChildEnv({ GIT_DIR: remote }),
+    })
+    const tip = (await remoteGit.raw(['rev-parse', 'main'])).trim()
+    await remoteGit.raw(['update-ref', 'refs/heads/moved', tip])
+    await remoteGit.raw(['repack', '-a', '-d', '-q'])
 
     // The mirror's side of a transfer: upload-pack in remote.git, under its own pins.
     const mirror = path.join(root, 'mirror.git')
     await simpleGit().raw(['init', '-q', '--bare', mirror])
-    await simpleGit({ baseDir: mirror, ...mirrorGitOptions() })
-      .env({ PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', GIT_DIR: mirror })
-      .raw([
-        'fetch',
-        '--no-write-fetch-head',
-        `--upload-pack=${pinnedUploadPack()}`,
-        '--end-of-options',
-        remote,
-        `+${tip}:refs/staged`,
-      ])
+    await createGit({
+      baseDir: mirror,
+      config: mirrorPins(),
+      packCommands: true,
+      env: gitChildEnv({ GIT_DIR: mirror }),
+    }).raw([
+      'fetch',
+      '--no-write-fetch-head',
+      `--upload-pack=${pinnedUploadPack()}`,
+      '--end-of-options',
+      remote,
+      `+${tip}:refs/staged`,
+    ])
 
     expect(await sentinelLines()).toEqual([])
   })
@@ -677,7 +685,7 @@ describe('the pins, with the check skipped (a key planted after it ran)', () => 
       `sh -c '${record('smudge')}; cat'`,
     )
 
-    const cloneGit = simpleGit({ baseDir: clone, ...sharedRepoGitOptions('worktree') })
+    const cloneGit = createGit({ baseDir: clone, ...sharedRepoGitOptions('worktree') })
     await fetchFromRemoteGit(cloneGit, remote, 'main')
     await cloneGit.raw(['merge', '--ff-only', 'FETCH_HEAD'])
 
@@ -691,7 +699,7 @@ describe('the pins, with the check skipped (a key planted after it ran)', () => 
     const configs = [
       ...(sharedRepoGitOptions('bare').config ?? []),
       ...(sharedRepoGitOptions('worktree').config ?? []),
-      ...(mirrorGitOptions().config ?? []),
+      ...mirrorPins(),
     ]
     for (const pin of configs) expect(pin).toMatch(/^[A-Za-z0-9._/-]+=[A-Za-z0-9._/-]*$/)
     for (const [command, program] of [

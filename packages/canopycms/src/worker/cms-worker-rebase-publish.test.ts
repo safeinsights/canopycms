@@ -35,7 +35,7 @@ import { simpleGit, type SimpleGit } from 'simple-git'
 
 import { BranchMetadataFileManager } from '../branch-metadata'
 import { listTasks } from '../task-queue/cms-task-queue'
-import { initTestRepo, mockConsole } from '../test-utils'
+import { openBareRepo, initTestRepo, mockConsole } from '../test-utils'
 import type { BranchPolicyDescription } from './branch-policy'
 import { CmsWorker } from './cms-worker'
 
@@ -139,16 +139,13 @@ async function createPublishSetup(tmpDir: string, branchName: string): Promise<P
 
   const remoteSha = async (ref: string): Promise<string | null> => {
     try {
-      return (
-        await simpleGit().raw(['--git-dir', remoteGitPath, 'rev-parse', '--verify', ref])
-      ).trim()
+      return (await openBareRepo(remoteGitPath).raw(['rev-parse', '--verify', ref])).trim()
     } catch {
       return null
     }
   }
 
-  const remoteLog = (ref: string) =>
-    simpleGit().raw(['--git-dir', remoteGitPath, 'log', ref, '--format=%s'])
+  const remoteLog = (ref: string) => openBareRepo(remoteGitPath).raw(['log', ref, '--format=%s'])
 
   return {
     workspacePath,

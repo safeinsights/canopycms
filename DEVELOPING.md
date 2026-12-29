@@ -753,7 +753,7 @@ Filter on `file.working_dir` (simple-git's name for the working-tree column), **
 
 `setProvisioningTestHooks({ beforePublish, inspectBlocked })` (`@internal`, module-level; call it with no argument to clear) injects behaviour around the publish step in-process.
 
-A simple-git instance that clones or checks out must fail on a signal exit: in `git-manager.ts` pass `errors: failOnSignalExit`. It is not exported yet; see safeinsights/canopycms#845.
+Make every simple-git instance outside tests with `createGit()` or `createGitIn()` (`src/utils/git-client.ts`). It fails when a signal kills git, and refuses any config key or `GIT_*` variable you do not name for it.
 
 ### Extracting from a Class Whose Tests Reach Through the Instance
 

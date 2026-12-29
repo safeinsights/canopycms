@@ -8,6 +8,7 @@ import type { AuthPlugin } from '../../auth/plugin'
 import type { EntryLinkUrlResolver } from '../../entry-link-resolver'
 import type { SeoFields } from '../../static/seo'
 import type { EditorSignInProps, ValidateEntryHook } from '../types'
+import { parseBranchRef } from '../../paths/validation'
 import { relativePathSchema } from './collection'
 import { mdxAllowlistSchema } from './field'
 import { mediaSchema } from './media'
@@ -28,7 +29,18 @@ const defaultPathAccessLevelsSchema = z
 const defaultPathAccessSchema = z
   .union([defaultPathAccessLevelSchema, defaultPathAccessLevelsSchema])
   .default('deny')
-const defaultBaseBranchSchema = z.string().default('main')
+// The name reaches git as an argument, so it must be one git takes as a branch. An empty string
+// stays legal and means unset, as `resolveBaseBranch` (utils/git.ts) reads it.
+const defaultBaseBranchSchema = z
+  .string()
+  .superRefine((name, ctx) => {
+    if (name === '') return
+    const parsed = parseBranchRef(name)
+    if (!parsed.ok) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `defaultBaseBranch: ${parsed.error}` })
+    }
+  })
+  .default('main')
 const defaultRemoteNameSchema = z.string().default('origin')
 const defaultRemoteUrlSchema = z.string().min(1)
 const gitBotAuthorNameSchema = z.string().min(1)

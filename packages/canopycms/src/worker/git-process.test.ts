@@ -4,7 +4,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { gitChildEnv } from '../git-manager'
+import { gitChildEnv } from '../utils/git-client'
 import { GitProcessError, STDERR_CAP_BYTES, runGit, spawnGit } from './git-process'
 
 let cwd: string

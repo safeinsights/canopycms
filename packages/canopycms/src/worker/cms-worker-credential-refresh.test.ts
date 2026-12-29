@@ -20,6 +20,7 @@ import { simpleGit, type SimpleGit } from 'simple-git'
 import { CmsWorker } from './cms-worker'
 import { enqueueTask } from '../task-queue/cms-task-queue'
 import {
+  openBareRepo,
   initTestRepo,
   mockConsole,
   startHttpsGitServer,
@@ -347,9 +348,7 @@ describe('CmsWorker credential refresh', () => {
       // Refused once on the revoked token, then accepted on the first retry.
       expect(push).toHaveBeenCalledTimes(2)
       expect(refreshGitHubToken).toHaveBeenCalledTimes(1)
-      const pushed = await simpleGit().raw([
-        '--git-dir',
-        githubFixture,
+      const pushed = await openBareRepo(githubFixture).raw([
         'rev-parse',
         'canopycms/prod/feature-1',
       ])

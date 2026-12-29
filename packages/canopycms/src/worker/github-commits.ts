@@ -762,8 +762,8 @@ export async function mergeIntoBranch(
 }
 
 /**
- * Whether this clone holds `sha`, on git's word for it. A killed `git` answers nothing at all,
- * which simple-git resolves empty, and that throws. Git says the same of a commit in a pack it
+ * Whether this clone holds `sha`, on git's word for it. A git that exits non-zero in silence
+ * answers nothing at all, which simple-git resolves empty, and that throws. Git says the same of a commit in a pack it
  * can't read, so a caller that acts on "no" reads the history too, as `rewrittenFrom` does.
  */
 async function holdsCommit(git: SimpleGit, sha: string): Promise<boolean> {

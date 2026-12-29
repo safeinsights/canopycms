@@ -2,10 +2,10 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
-import { simpleGit, type SimpleGit } from 'simple-git'
+import type { SimpleGit } from 'simple-git'
 
-import { gitNetworkChildEnv } from '../git-manager'
 import { getErrorMessage } from '../utils/error'
+import { createGit, gitNetworkChildEnv } from '../utils/git-client'
 import {
   BundleHeaderError,
   BundleHeaderReader,
@@ -33,7 +33,7 @@ import {
   type PushPolicyRefusal,
 } from './branch-policy'
 import { gatewayLog, gatewayLogError, gatewayLogWarn, redactEgress } from './gateway-egress'
-import { mirrorGitOptions, mirrorPins, quarantinePins } from './shared-repo-git'
+import { mirrorPins, quarantinePins } from './shared-repo-git'
 
 /**
  * The worker's private bare mirror of the GitHub repository, in a state directory the CMS Lambda
@@ -402,7 +402,7 @@ export class GitHubMirror {
    */
   async checkGit(): Promise<SimpleGit> {
     await this.ensureTransferDirs()
-    return simpleGit({ baseDir: this.stateDirectory }).env(mirrorEnv(this.gitDir))
+    return createGit({ baseDir: this.stateDirectory, env: mirrorEnv(this.gitDir) })
   }
 
   /** Where a session writes a new outgoing bundle: a fresh name, never a caller's. */
@@ -711,7 +711,7 @@ export class RefusedPushError extends GatewayRefusalError {
  */
 export async function assertPlainBranchName(
   branch: string,
-  git: SimpleGit = simpleGit(),
+  git: SimpleGit = createGit(),
   operation: 'push' | 'delete' | 'pull-request' = 'push',
   /** False for a name the gateway only passes on, never acts on: git's rules, its length, no leading `-`. */
   shape = true,
@@ -759,12 +759,13 @@ export class MirrorSession {
 
   /** simple-git in `repo`: the mirror, or a quarantine of this session's. */
   private git(signal?: AbortSignal, repo = this.gitDir): SimpleGit {
-    return simpleGit({
+    return createGit({
       baseDir: repo,
-      ...mirrorGitOptions(),
+      env: mirrorEnv(repo),
+      config: mirrorPins(),
       timeout: { block: this.timeoutMs },
       abort: signal,
-    }).env(mirrorEnv(repo))
+    })
   }
 
   /** git with `stdin` fed to it, in `repo` under `config` (the mirror's pins by default). */
@@ -1277,9 +1278,11 @@ async function isBareRepository(gitDir: string): Promise<boolean> {
   try {
     await fs.access(gitDir)
     // rev-parse echoes `--end-of-options`, so only the first line is the answer.
-    const out = await simpleGit({ baseDir: gitDir })
-      .env(mirrorEnv(gitDir))
-      .raw(['rev-parse', '--is-bare-repository', '--end-of-options'])
+    const out = await createGit({ baseDir: gitDir, env: mirrorEnv(gitDir) }).raw([
+      'rev-parse',
+      '--is-bare-repository',
+      '--end-of-options',
+    ])
     return out.split('\n')[0] === 'true'
   } catch {
     return false
@@ -1292,9 +1295,12 @@ async function isBareRepository(gitDir: string): Promise<boolean> {
  */
 async function initMirror(gitDir: string): Promise<void> {
   await fs.mkdir(gitDir, { mode: 0o700 })
-  await simpleGit({ baseDir: gitDir, ...mirrorGitOptions() })
-    .env(mirrorEnv(gitDir))
-    .raw(['-c', 'init.defaultRefFormat=files', 'init', '--quiet', '--bare', '--end-of-options'])
+  await createGit({
+    baseDir: gitDir,
+    env: mirrorEnv(gitDir),
+    config: mirrorPins(),
+    configKeys: ['init.defaultRefFormat'],
+  }).raw(['-c', 'init.defaultRefFormat=files', 'init', '--quiet', '--bare', '--end-of-options'])
 }
 
 /** git in `repo`, one of the gateway's own, under `config` (the mirror's pins by default). */

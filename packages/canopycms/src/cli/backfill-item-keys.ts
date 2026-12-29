@@ -21,7 +21,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { diffArrays } from 'diff'
-import { simpleGit } from 'simple-git'
 
 import type { FieldConfig, FlatSchemaItem } from '../config'
 import { flattenSchema } from '../config'
@@ -40,6 +39,7 @@ import { serializeEntry, type SerializableEntry } from '../utils/content-seriali
 import { getErrorMessage, isNodeError } from '../utils/error'
 import { filePathExists } from '../utils/fs'
 import { CANOPY_META_DIR } from '../utils/git'
+import { createGit } from '../utils/git-client'
 import { isPlainRecord } from '../validation/field-traversal'
 import { importSiteEntrySchemaRegistry, importSiteServerConfig } from './site-config'
 
@@ -306,7 +306,7 @@ async function uncommittedContent(
 ): Promise<string | null> {
   let status: string
   try {
-    status = await simpleGit({ baseDir: projectDir }).raw([
+    status = await createGit({ baseDir: projectDir }).raw([
       'status',
       '--porcelain',
       '--untracked-files=all',

@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
+import type { SimpleGit } from 'simple-git'
 
-import { gitChildEnv } from '../git-manager'
+import { REMOTE_GIT_CONFIG } from '../git-manager'
 import { getErrorMessage } from '../utils/error'
+import { createGit, gitChildEnv, type GitClientOptions } from '../utils/git-client'
 
 /**
  * How the worker runs git in a repository the CMS Lambda can also write: `remote.git` and every
@@ -22,6 +23,9 @@ import { getErrorMessage } from '../utils/error'
  * worker has stopped at a conflict (an `exec` line in `git-rebase-todo`, the `strategy` file). Only
  * moving that git into a process without the credential closes those:
  * .claude/future-tasks/resolved/worker-shared-repo-git-process-split.md.
+ *
+ * simple-git's own refusals (utils/git-client.ts) are not one of the layers: they read the
+ * arguments and environment this package gives git, never the repository's config.
  */
 
 /**
@@ -125,18 +129,6 @@ const MIRROR_PINS: readonly string[] = [
   ...BARE_PINS,
 ]
 
-/** simple-git refuses each of these pinned keys, and the pack-command options, unless opted in. */
-const PIN_OPT_INS = {
-  allowUnsafeHooksPath: true,
-  allowUnsafeFsMonitor: true,
-  allowUnsafeEditor: true,
-  allowUnsafeCredentialHelper: true,
-  allowUnsafeAskPass: true,
-  allowUnsafeProtocolOverride: true,
-  allowUnsafeGpgProgram: true,
-  allowUnsafePack: true,
-} as const
-
 export type SharedRepoKind = 'bare' | 'worktree'
 
 function pinsFor(kind: SharedRepoKind): string[] {
@@ -144,14 +136,18 @@ function pinsFor(kind: SharedRepoKind): string[] {
 }
 
 /**
- * The pins alone, without the environment {@link sharedRepoGit} adds (an explicit `GIT_DIR`, no
- * lazy fetches), which every worker git in a shared repository needs too.
+ * The pins, and what the worker's git may do beyond them: write {@link REMOTE_GIT_CONFIG} into
+ * `remote.git`, and name the pinned pack commands of a transfer between it and a clone, which
+ * always runs in the clone. Without the environment {@link sharedRepoGit} adds (an explicit
+ * `GIT_DIR`, no lazy fetches), which every worker git in a shared repository needs too.
  * @internal Exported for tests.
  */
 export function sharedRepoGitOptions(
   kind: SharedRepoKind,
-): Pick<SimpleGitOptions, 'config' | 'unsafe'> {
-  return { config: pinsFor(kind), unsafe: { ...PIN_OPT_INS } }
+): Pick<GitClientOptions, 'config' | 'configKeys' | 'packCommands'> {
+  return kind === 'bare'
+    ? { config: pinsFor(kind), configKeys: REMOTE_GIT_CONFIG.map(([key]) => key) }
+    : { config: pinsFor(kind), packCommands: true }
 }
 
 /** The git directory of a shared repository: itself when bare, its `.git` otherwise. */
@@ -172,20 +168,18 @@ function gitDirOf(repoPath: string, kind: SharedRepoKind): string {
 export function sharedRepoGit(
   repoPath: string,
   kind: SharedRepoKind,
-  options: Partial<SimpleGitOptions> = {},
+  options: Pick<GitClientOptions, 'timeout' | 'abort'> = {},
 ): SimpleGit {
   const absolute = path.resolve(repoPath)
-  return simpleGit({ ...options, baseDir: absolute, ...sharedRepoGitOptions(kind) }).env(
-    sharedRepoEnv(absolute, kind),
-  )
+  return createGit({
+    ...options,
+    ...sharedRepoGitOptions(kind),
+    baseDir: absolute,
+    env: sharedRepoEnv(absolute, kind),
+  })
 }
 
-/** simple-git options for the worker's private GitHub mirror. */
-export function mirrorGitOptions(): Pick<SimpleGitOptions, 'config' | 'unsafe'> {
-  return { config: [...MIRROR_PINS], unsafe: { ...PIN_OPT_INS } }
-}
-
-/** {@link mirrorGitOptions}'s pins, for a git the mirror runs without simple-git (worker/git-process.ts). */
+/** The `-c` settings of every git in the worker's private GitHub mirror, through simple-git or worker/git-process.ts. */
 export function mirrorPins(): string[] {
   return [...MIRROR_PINS]
 }
@@ -413,7 +407,7 @@ export async function assertSharedRepoConfig(
   kind: SharedRepoKind,
   options: { timeoutMs?: number } = {},
 ): Promise<void> {
-  const timeout: Partial<SimpleGitOptions> = {
+  const timeout: Pick<GitClientOptions, 'timeout'> = {
     timeout: { block: options.timeoutMs ?? CHECK_TIMEOUT_MS },
   }
   const absolute = path.resolve(repoPath)
@@ -473,7 +467,7 @@ export async function assertSharedRepoConfig(
  */
 async function assertNoSubmodules(
   clone: string,
-  timeout: Partial<SimpleGitOptions>,
+  timeout: Pick<GitClientOptions, 'timeout'>,
 ): Promise<void> {
   let listing: string
   try {

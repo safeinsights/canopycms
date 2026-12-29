@@ -7,11 +7,11 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simpleGit } from 'simple-git'
 
 import { GitManager, type InitializeWorkspaceOptions } from './git-manager'
-import { initTestRepo } from './test-utils'
+import { initTestRepo, openBareRepo, pathWithGitKilledOnce } from './test-utils'
 
 let tmpDir: string
 let savedTrace: string | undefined
@@ -157,6 +157,27 @@ describe('GitManager.initializeWorkspace provisioning', () => {
   })
 })
 
+describe('a workspace whose repository probe is killed', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('keeps its .git and the commits only it holds, and opens on the next try', async () => {
+    const options = workspaceOptions(await makeRemote(), 'feature-x')
+    await GitManager.initializeWorkspace(options)
+    const wsGit = simpleGit({ baseDir: options.workspacePath })
+    await wsGit.raw(['commit', '-q', '--allow-empty', '-m', 'unpushed'])
+    const head = (await wsGit.revparse(['HEAD'])).trim()
+
+    vi.stubEnv('PATH', await pathWithGitKilledOnce(tmpDir, 'rev-parse --git-dir'))
+    await expect(GitManager.initializeWorkspace(options)).rejects.toThrow(/killed by a signal/)
+    expect((await wsGit.revparse(['HEAD'])).trim()).toBe(head)
+
+    await GitManager.initializeWorkspace(options)
+    expect((await wsGit.revparse(['HEAD'])).trim()).toBe(head)
+  })
+})
+
 describe('auto-gc around a GitManager', () => {
   it("never runs gc or auto-maintenance in the GitManager's own repo", async () => {
     const repo = path.join(tmpDir, 'repo')
@@ -192,7 +213,7 @@ describe('auto-gc around a GitManager', () => {
   // worker's remote.git config has to (cms-worker-remote-git-upkeep.test.ts).
   it("does not reach receive-pack: a push still runs the remote's own auto-gc", async () => {
     const remotePath = await makeRemote()
-    const remote = simpleGit()
+    const remote = openBareRepo(remotePath)
     for (const [key, value] of [
       ['receive.autogc', 'true'],
       ['gc.auto', '1'],
@@ -200,9 +221,9 @@ describe('auto-gc around a GitManager', () => {
       ['gc.autoDetach', 'false'],
       ['transfer.unpackLimit', '1'],
     ]) {
-      await remote.raw(['--git-dir', remotePath, 'config', key, value])
+      await remote.raw(['config', key, value])
     }
-    await remote.raw(['--git-dir', remotePath, 'repack', '-a', '-d', '-q'])
+    await remote.raw(['repack', '-a', '-d', '-q'])
     const options = workspaceOptions(remotePath, 'feature-x')
     const trace = traceGit('push')
     const manager = await GitManager.initializeWorkspace(options)

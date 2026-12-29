@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { simpleGit } from 'simple-git'
+import type { SimpleGit } from 'simple-git'
 
 import { readSchemaRegistryRecord, type SchemaRegistryRecord } from '../schema-registry-record'
 import { WORKER_STATUS_FILE } from '../task-queue/worker-status'
@@ -15,7 +15,7 @@ export const DEFAULT_SCHEMA_HOLD_MAX_MS = 30 * 60_000
 const COLLECTION_META_FILE = '.collection.json'
 const SYMLINK_MODE = '120000'
 
-type Git = ReturnType<typeof simpleGit>
+type Git = SimpleGit
 
 export type SchemaGateDecision =
   | { kind: 'advance' }
