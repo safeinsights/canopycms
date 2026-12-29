@@ -14,7 +14,7 @@ row: The editor edits a body field of any name
 `isBody: true`, whatever its name. Before, a field not named `body` opened empty, the live
 preview got the body as `body`, and a save dropped what was typed there without an error. A
 content write whose `data` holds the body field with another value than `body` is now refused with
-a 422 instead of dropping it.
+a 422 instead of dropping it, unless it is the file's own key sent back unchanged.
 
 **To adopt.** Nothing. A draft typed into the empty field before the upgrade is refused on save
 when the entry already has a body, since it would replace one its author never saw: copy the text,

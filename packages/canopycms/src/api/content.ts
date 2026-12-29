@@ -306,6 +306,22 @@ const storedMarkdownSafetyIssues = async (
   return findMarkdownSafetyIssues(fields, doc.format, data, siteAllow)
 }
 
+/** Whether the stored entry's data holds `value` under `key`, as a read sends it. */
+const storesValue = async (
+  store: ContentStore,
+  collectionPath: LogicalPath,
+  slug: Slug,
+  key: string,
+  value: unknown,
+): Promise<boolean> => {
+  const doc = await store
+    .read(collectionPath, slug, { resolveReferences: false })
+    .catch(() => undefined)
+  return (
+    doc !== undefined && key in doc.data && JSON.stringify(doc.data[key]) === JSON.stringify(value)
+  )
+}
+
 const entryGoneResponse = (): ApiResponse<never> => ({
   ok: false,
   status: 409,
@@ -431,13 +447,24 @@ const writeContentHandler = async (
   const isDataOnly = isDataOnlyFormat(body.format)
   // An md/mdx file's body field is its body, so a frontmatter key of that name is never stored: no
   // check would see it, and a read or a resolved reference would serve it as the body. One that
-  // disagrees with `body` is an edit this save would lose, so it is refused.
+  // disagrees with `body` is an edit this save would lose, so it is refused, unless it is the
+  // file's own stray key sent back as read.
   const bodyFieldName = isDataOnly ? undefined : findBodyFieldName(fields)
   if (
     bodyFieldName !== undefined &&
     body.data !== undefined &&
     bodyFieldName in body.data &&
-    body.data[bodyFieldName] !== (body.body ?? '')
+    body.data[bodyFieldName] !== (body.body ?? '') &&
+    !(
+      exists &&
+      (await storesValue(
+        store,
+        schemaItem.logicalPath,
+        slug,
+        bodyFieldName,
+        body.data[bodyFieldName],
+      ))
+    )
   ) {
     const message =
       'The body was sent with two different values, so nothing was saved. Copy what you want to keep, reload the page, and check the body before saving again.'
