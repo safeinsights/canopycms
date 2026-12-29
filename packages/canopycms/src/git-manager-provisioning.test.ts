@@ -175,14 +175,16 @@ describe('a workspace whose repository git cannot open', () => {
         vi.stubEnv('PATH', path.join(tmpDir, 'nothing-here'))
       },
     ],
-    ...(
-      [
-        ['HEAD', 0o000],
-        ['objects', 0o000],
-        ['objects', 0o644],
-        ['refs', 0o000],
-        ['refs', 0o644],
-      ] as const
+    // Root may read anything, so these are no obstacle to it.
+    ...(process.getuid?.() === 0
+      ? []
+      : ([
+          ['HEAD', 0o000],
+          ['objects', 0o000],
+          ['objects', 0o644],
+          ['refs', 0o000],
+          ['refs', 0o644],
+        ] as const)
     ).map(([entry, mode]): [string, (gitDir: string) => Promise<void>] => [
       `${entry} has mode ${mode.toString(8)}`,
       (gitDir) => fs.chmod(path.join(gitDir, entry), mode),
