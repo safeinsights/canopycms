@@ -13,7 +13,7 @@ extends: mdx-safe-render
 an author wrote it or a plugin made it. They now also refuse:
 
 - a component's value, list item or key that is `script`, `style` or `iframe`, and one such as `form`,
-  `embed` or `base` beside anything like an address;
+  `embed` or `base` beside an address it could load or send to;
 - SVG animation of links, handlers, styles and targets;
 - `target` other than `_blank` and `_self`, `rel` types not meant for a link, `position: fixed` and
   `sticky`, and `data:` addresses except images a plugin draws;
@@ -23,7 +23,8 @@ an author wrote it or a plugin made it. They now also refuse:
 - `<style>` and `<iframe>` elements made by a plugin.
 
 `mdxAllow.propValues` closes one prop to the values it lists, or says with `'text'` that the prop is only
-shown, and narrows nothing else. It applies on top of `components`, and a field's adds to the site's.
+shown, and narrows nothing else. It applies on top of `components`. A field's merge into the site's by
+prop, and replace the site's entry for the same prop.
 `renderMdx` takes a field's own allowlist as `fieldAllow`. A field already holding something now refused
 saves while unchanged.
 

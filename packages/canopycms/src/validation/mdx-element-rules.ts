@@ -297,7 +297,8 @@ const ACTIVE_TAGS = new Set(['iframe', 'plaintext', 'script', 'style'])
 /**
  * Tags that do nothing alone, and are common words: `variant="base"` passes. What makes one act is an
  * address, or for a form its action. A component may give that any name, repeat it or nest it, so the
- * word is refused beside anything like an address, wherever on the element that is.
+ * word is refused beside anything that can lead off the site, wherever on the element that is. What
+ * is between the tags is not read, nor an address a component puts together from parts.
  */
 const TAGS_THAT_LOAD = new Set([
   'base',
@@ -319,21 +320,30 @@ const TAGS_THAT_LOAD = new Set([
 const LOADING_RELS =
   /(?:^|\s)(?:stylesheet|(?:module)?preload|prefetch|prerender|preconnect|dns-prefetch|compression-dictionary)(?:\s|$)/i
 
+/** A host or file name in any script, or an IP address, and what may follow it. */
+const HOST =
+  /^\s*(?:[^\s./\\]+(?:\.[^\s./\\]+)*\.(?:\p{L}{2,}|xn--[a-z\d-]+)\.?|\d+(?:\.\d+){3}|\[[\da-f:.]+\])(?:[:/?#\\]\S*)?\s*$/iu
+
+/** The other dots a browser reads in a host name. */
+const DOTS = /[。．｡]|%2e/gi
+
 /**
- * A path, a host or file name, or text with a scheme anywhere in it, as a refresh has after its
- * delay. `Note: this` is prose, and one plain word leads nowhere else. A browser drops control
- * characters before it reads an address, and React joins a list, so a scheme may end an item.
+ * True for text that can lead a browser off the site, by a scheme, two slashes or a host name. One
+ * plain word or a path cannot, and `Note: this` is prose. The scheme may follow a refresh's delay,
+ * or end an item of a list, which React joins. A browser drops control characters first.
  */
-function isAddress(text: string): boolean {
+function leavesSite(text: string): boolean {
   // eslint-disable-next-line no-control-regex
   const read = text.replace(/[\u0000-\u001f]/g, '')
   return (
-    /[\\/]|[a-z+.-]:[^ ]/i.test(read) ||
-    /^ *[^\s.]+(?:\.[^\s.]+)*\.\p{L}{2,}(?:[:?#]\S*)? *$/u.test(read) ||
-    /(?:^|[^a-z])(?:https?|ftp|data|blob): *$/i.test(read) ||
-    /^ *(?:\.|%2e){1,2} *$/i.test(read)
+    /[\\/]{2}|[a-z+.-]:[^ ]|(?:^|[^a-z])(?:https?|wss?|ftp|file):/i.test(read) ||
+    /^\s*(?:data|blob|filesystem|about):/i.test(read) ||
+    HOST.test(read.replace(DOTS, '.'))
   )
 }
+
+/** The same, or a path. */
+const isAddress = (text: string) => /[\\/]/.test(text) || leavesSite(text)
 
 /** Names that say a prop is a tag. */
 const TAG_LIKE_NAME = /^(?:as|component|el|element|renderas)$|tag(?:name)?$/i
@@ -370,6 +380,33 @@ function once(element: ElementFacts, question: string, answer: () => boolean): b
   return found
 }
 
+/** True when some text on the element fits, asked once for each question. A class list never does. */
+const someAddress = (
+  element: ElementFacts,
+  question: string,
+  fits: (text: string, key: string) => boolean,
+) =>
+  once(element, question, () =>
+    namedTexts(element).some(({ key, text }) => !/^class(?:name)?$/i.test(key) && fits(text, key)),
+  )
+
+/** Each text on the element with the name it is under, and each key of an object as one. */
+function namedTexts({ attributes }: ElementFacts): Array<{ key: string; text: string }> {
+  const texts: Array<{ key: string; text: string }> = []
+  const pending: Array<readonly [string, unknown]> = [...attributes]
+  for (const [key, value] of pending) {
+    if (typeof value === 'string') texts.push({ key, text: value })
+    else if (Array.isArray(value)) for (const item of value) pending.push([key, item])
+    else if (isRecord(value)) {
+      for (const entry of Object.entries(value)) {
+        texts.push({ key: '', text: entry[0] })
+        pending.push(entry)
+      }
+    }
+  }
+  return texts
+}
+
 /** True when an attribute, or a key at any depth inside one, has this name. */
 const hasName = (element: ElementFacts, name: string) =>
   once(element, `the name ${name}`, () => findName(element, name))
@@ -384,12 +421,23 @@ function findName({ attributes }: ElementFacts, name: string): boolean {
   return false
 }
 
+const hasHost = (element: ElementFacts) => hasName(element, 'host') || hasName(element, 'hostname')
+
 const hasAddress = (element: ElementFacts) =>
-  once(
-    element,
-    'an address',
-    () => someText(element, isAddress) || hasName(element, 'host') || hasName(element, 'hostname'),
-  )
+  someAddress(element, 'an address', isAddress) || hasHost(element)
+
+const canLeave = (element: ElementFacts) =>
+  someAddress(element, 'a way out', leavesSite) || hasHost(element)
+
+/** Where each of these takes its address: there, a path on the site is enough to act. */
+const OWN_ADDRESS: Partial<Record<string, string>> = {
+  embed: 'src',
+  fencedframe: 'src',
+  form: 'action',
+  frame: 'src',
+  object: 'data',
+  portal: 'src',
+}
 
 /** What a `<meta>` may set for the page without an address. */
 const PAGE_RULES =
@@ -404,7 +452,10 @@ function actsAs(element: ElementFacts, word: string): boolean {
   if (word === 'meta' && someText(element, (text) => PAGE_RULES.test(text))) return true
   // These two act on words alone: a window for every link, and a rule for the whole page.
   const wordy = word === 'base' ? 'target' : word === 'meta' ? 'content' : undefined
-  return hasAddress(element) || (wordy !== undefined && hasName(element, wordy))
+  if (wordy !== undefined && hasName(element, wordy)) return true
+  const own = OWN_ADDRESS[word]
+  const ownPath = (text: string, key: string) => key.toLowerCase() === own && isAddress(text)
+  return canLeave(element) || (own !== undefined && someAddress(element, `a ${own}`, ownPath))
 }
 
 /**
@@ -683,7 +734,7 @@ function isRefusedWindow(element: ElementFacts, value: string): boolean {
 }
 
 /** Names a browser's style object has that are not CSS, on some of which assigning throws. */
-const NOT_CSS = /^(?:length|item|cssText|parentRule|(?:get|set|remove)Property.*)$/
+const NOT_CSS = /^(?:length|item|cssRules|cssText|parentRule|(?:get|set|remove)Property.*)$/
 
 /** The CSS parser's time grows with the square of this, and no style needs as much. */
 const MAX_STYLE = 5_000

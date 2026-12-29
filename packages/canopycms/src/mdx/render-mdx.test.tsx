@@ -970,11 +970,15 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a javascript: URL after a byte order mark',
     'a script URL later in a value of any name',
   ]
+  // These name the tag in a prop that says it is one.
+  const byTag = REFUSED_MDX.filter(([, body]) => body.startsWith('<Card tag=')).map(
+    ([rule]) => rule,
+  )
   const anyTag = [
+    ...byTag,
     'a script by a prop of any name',
     'a style by a prop of any name',
     'a frame by a prop of any name',
-    'a component told to render a script by another prop',
     'a component told so in another case',
     'a script by a prop that is usually text',
     'a script by a title',
@@ -984,30 +988,14 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a base tag with an address off the site',
     'a base beside a repeated address',
     'a base beside an address in an object',
-    'a base beside an address of any name',
-    'a base beside an address with no slash',
-    'a refresh of any name',
-    'a stylesheet of any name',
     'the top window under any name',
     'a named window beside an address of any name',
     'an object with a renamed address',
     'an embed with a renamed address',
     'a frame with a renamed address',
-    'a base beside an address behind a control character',
-    'a refresh of any name, to an address with no slash',
-    'a referrer rule of any name',
     'the page itself by a size',
     'a picture named as a member of the document',
     'another named so',
-    'a base beside a host name',
-    'a base beside a host name in an object',
-    'a base beside an address in parts',
-    'a base beside a data: address',
-    'a base beside a scheme that ends a list item',
-    'a base beside a blob: address',
-    'a base beside the folder above',
-    'a refresh with no address',
-    'a content policy for the page',
     'a picture named so, beside a file',
     'an embed with an address',
     'a frame with an address',
@@ -1015,10 +1003,7 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a form elsewhere on the page',
     'a window by name, beside a link',
     'a named window on a component that links',
-    'the page itself by a tag prop',
     'the page itself by a list component',
-    'a window for every link',
-    'a referrer rule for the page',
     'a control elsewhere on the page',
     'a tag name that is none',
     'a list as a tag name',
@@ -1042,9 +1027,9 @@ describe('renderMdx: every rule holds on every route to an element', () => {
   const slug = 'the id gtag'
   const styleKey = 'a handler in a style object'
   // Under these names a component for a tag reads an ordinary word.
-  const tagProps =
-    /any name|another prop|control character|beside a (?:host|data|blob|scheme)|in parts|folder above|with no address|content policy/
-  const anyWord = anyTag.filter((rule) => !tagProps.test(rule))
+  const anyWord = anyTag.filter(
+    (rule) => !byTag.includes(rule) && !/any name|another prop/.test(rule),
+  )
   const inertOn: Record<string, string[]> = {
     'a tag written out': [...anyTag, otherStyle, styleKey],
     "a plugin's tag": [...anyProp, ...anyTag, otherStyle, styleKey, slug],

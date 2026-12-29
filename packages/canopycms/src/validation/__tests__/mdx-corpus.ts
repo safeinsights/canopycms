@@ -337,7 +337,44 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
   ],
   ['a base beside a data: address', '<Card tag="base" at="data:x" />', /tag="base"/],
   ['a base beside a blob: address', '<Card tag="base" at="blob:x" />', /tag="base"/],
-  ['a base beside the folder above', '<Card tag="base" at="%2E." />', /tag="base"/],
+  ['a style name WebKit cannot set', '<p style="cssRules:x">x</p>', /valid CSS/],
+  ['another spelling of it', '<p style="css-rules:x">x</p>', /valid CSS/],
+  ...['\t', '\n', '\u00a0', '   ', ''].flatMap(
+    (gap): Array<[string, string, RegExp]> => [
+      [
+        `a base beside a scheme, then ${JSON.stringify(gap)}`,
+        `<Card tag="base" at={${JSON.stringify(` https:${gap}x.test`)}} />`,
+        /tag="base"/,
+      ],
+      [
+        `a form beside a scheme, then ${JSON.stringify(gap)}`,
+        `<Card tag="form" at={${JSON.stringify(`http:${gap}x`)}} />`,
+        /tag="form"/,
+      ],
+    ],
+  ),
+  ...[
+    '127.0.0.1',
+    '127.0.0.1:80/x',
+    '[::1]',
+    'x.xn--p1ai',
+    'x。test',
+    'x.test.',
+    'x%2etest',
+    'x.test/a',
+    '/\\x',
+    '\\/x',
+    'data: x',
+  ].map((at): [string, string, RegExp] => [
+    `a base beside ${at}`,
+    `<Card tag="base" at={${JSON.stringify(at)}} />`,
+    /tag="base"/,
+  ]),
+  [
+    'a base beside an address as a key',
+    '<Card tag="base" at={{ "https://x.test/": 1 }} />',
+    /tag="base"/,
+  ],
   ['a refresh with no address', '<Card tag="meta" kind="Refresh" value="0" />', /tag="meta"/],
   [
     'a content policy for the page',
@@ -551,6 +588,12 @@ export const ORDINARY_MDX: string[] = [
   '<Callout variant="base" note="e.g. this. And v1.2" />',
   '<td align="center">x</td>',
   '<Input variant="base" label="Name:" />',
+  '<Button size="base" href="/docs">x</Button>',
+  '<Text size="base" className="w-1/2 bg-[url(https://x.test/a.png)]" />',
+  '<Card type="object" title="and/or" />',
+  '<Card kind="form" title="Sign in/out" />',
+  '<Card variant="form" image="/a.png" />',
+  '<Card variant="base" image="/images/a.png" note="Data and more: see below" />',
 ]
 
 /** Bodies as ordinary, refused all the same: each could run, load or reach outside the preview. */

@@ -175,6 +175,70 @@ describe('findUnsafeMarkdown: words and names that only look refused', () => {
 })
 
 describe('elementProblems', () => {
+  it('accepts no address beside a base, frame or form that a browser would follow off the site', () => {
+    const gaps = [
+      '',
+      ' ',
+      '\t',
+      '\n',
+      '\u0001',
+      '/',
+      '\\',
+      '//',
+      '\\\\',
+      '/\\',
+      '/ /',
+      './/',
+      '..//',
+    ]
+    const hosts = ['x.test', 'x.test.', 'x', '127.0.0.1', '[::1]', 'é.test', 'x。test', 'x%2etest']
+    const starts = [
+      '',
+      'http:',
+      'https:',
+      'HTTPS:',
+      'ht\ttps:',
+      'ftp:',
+      'ws:',
+      'file:',
+      'data:',
+      '?',
+      '#',
+      '..',
+    ]
+    const texts = starts.flatMap((start) =>
+      gaps.flatMap((gap) => hosts.map((host) => `${start}${gap}${host}`)),
+    )
+    const stays = (text: string, page: string) => {
+      try {
+        return new URL(text, page).origin === new URL(page).origin
+      } catch {
+        return true
+      }
+    }
+    const accepted = texts.filter((text) =>
+      ['base', 'embed', 'form', 'frame', 'meta', 'object', 'portal'].some(
+        (tag) =>
+          elementProblems({
+            tag: 'Card',
+            by: 'component',
+            authored: true,
+            filled: false,
+            attributes: [
+              ['kind', tag],
+              ['at', text],
+            ],
+          }).length === 0,
+      ),
+    )
+    expect(accepted).toContain('/x')
+    expect(accepted.length).toBeGreaterThan(20)
+    for (const page of ['http://site.test/a/b', 'https://site.test/a/b']) {
+      expect(accepted.filter((text) => !stays(text, page))).toEqual([])
+      expect(texts.filter((text) => !stays(text, page)).length).toBeGreaterThan(100)
+    }
+  })
+
   it('names an element with a long name in short in each message', () => {
     const attributes = Array.from({ length: 50 }, (_, i) => ` on${i}="x"`).join('')
     const issues = mdx(`<A${'a'.repeat(5000)}${attributes} />`)

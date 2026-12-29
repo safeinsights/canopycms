@@ -576,7 +576,7 @@ MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
 - HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe one;
 - on tags and components alike, event handlers (`onclick="…"`; a bare `onSale` passes), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), directives (`x-`, `hx-`, `v-`, `ng-`, `wire:`), SVG animation of links, handlers or styles, link `target` other than `_blank`/`_self`, a `rel` not meant for a link, `position: fixed` or `sticky`, and ids frameworks reserve;
-- as defence in depth for components outside the guarantee, a value or key that is `script`, `style` or `iframe`, and one such as `form`, `embed` or `base` beside anything like an address;
+- as defence in depth for components outside the guarantee, a value or key that is `script`, `style` or `iframe`, and one such as `form`, `embed` or `base` beside an address it could load or send to;
 - `javascript:` in any prop, and in links and URL attributes any scheme but http(s), mailto, tel, `entry:` and raster `data:` images.
 
 Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data` under its field name.
@@ -587,7 +587,7 @@ Plainly named components (`<Callout type="tip">`) are your code and pass. Other 
 
 `executable: true` turns the check off for one field, giving its editors the equivalent of repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
-`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused, and `propValues` never widens that. A field's keys replace the site's; `propValues` merge by prop, the field's entry winning:
+`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused, and `propValues` never widens that. A field's keys replace the site's; `propValues` merge by prop. For the same prop the field's entry replaces the site's, so it can also open a prop the site closed:
 
 ```typescript
 mdxAllow: {
