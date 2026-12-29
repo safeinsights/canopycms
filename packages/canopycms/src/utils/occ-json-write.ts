@@ -249,6 +249,8 @@ export async function withOccFileLock<T>(
   const MAX_ATTEMPTS = options?.tryOnce ? 1 : 14
   let release: (() => Promise<void>) | null = null
   for (let attempt = 1; release === null; attempt++) {
+    // Per attempt: it remembers what its own lock wrote.
+    const marker = lockMarker(`${filePath}.lock`, compromised)
     try {
       // Lock the FILE, not the directory: proper-lockfile keys its
       // module-level `locks{}` bookkeeping (release fn, refresh timer) by
@@ -270,10 +272,10 @@ export async function withOccFileLock<T>(
         // sections are short and idempotent-on-conflict (OCC verify inside); log and let the
         // section finish.
         onCompromised: compromised,
-        // Per attempt: it remembers what its own lock wrote.
-        fs: lockMarker(`${filePath}.lock`, compromised).fs,
+        fs: marker.fs,
       })
-    } catch (err) {
+    } catch (failure) {
+      const err = await marker.acquireError(failure)
       const code = isNodeError(err) ? err.code : undefined
       const contended = code === 'ELOCKED'
       if (!contended || attempt >= MAX_ATTEMPTS) {

@@ -79,8 +79,11 @@ export interface LockMarker {
   readonly fs: Record<string, unknown>
   /** Whether the marker on disk is the one this lock last wrote. */
   isOurs(): Promise<boolean>
-  /** Whether the lock failed only because this lock's new marker vanished under it. */
-  lostWhileAcquiring(): boolean
+  /**
+   * `err`, from an acquire, as `ELOCKED` when another acquirer that judged the same marker stale
+   * replaced the one just made here: contention, which a waiter waits out. Any other as it is.
+   */
+  acquireError(err: unknown): Promise<unknown>
 }
 
 /**
@@ -98,12 +101,13 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
   // marker.
   let current: number | undefined
   let pending: number | undefined
+  let acquired = false
   const wrote = ({ mtimeMs }: { mtimeMs: number }): boolean =>
     [current, pending].some(
       (at) =>
         at !== undefined &&
-        // Some file systems keep whole seconds.
-        Math.abs(mtimeMs - at) < (mtimeMs % 1000 === 0 ? 1000 : 0.01),
+        // Some file systems keep whole seconds or milliseconds.
+        Math.abs(mtimeMs - at) < (mtimeMs % 1000 === 0 ? 1000 : mtimeMs % 1 === 0 ? 1 : 0.01),
     )
   return {
     isOurs: async () => {
@@ -114,7 +118,12 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
         throw err
       }
     },
-    lostWhileAcquiring: () => (current ?? pending) !== undefined,
+    acquireError: async (err) => {
+      const vanished = isNodeError(err) && ['ENOENT', 'ESTALE', 'EINVAL'].includes(err.code ?? '')
+      if (!vanished || (current ?? pending) === undefined) return err
+      if (!(await directoryExists(path.dirname(markerPath)))) return err
+      return Object.assign(new Error('Lock file is already being held'), { code: 'ELOCKED' })
+    },
     fs: {
       ...nodeFs,
       // Once this lock has written its marker, any other reads as missing. The library takes a
@@ -122,12 +131,17 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
       // lock's, and its timer would keep that marker fresh for as long as this process lives.
       stat: callbackify(async (marker: string) => {
         const stats = await markerStat(marker)
-        if ((current ?? pending) === undefined || wrote(stats)) return stats
+        if ((current ?? pending) === undefined) return stats
+        if (wrote(stats)) {
+          acquired = true
+          return stats
+        }
         throw Object.assign(new Error('the lock marker was replaced'), { code: 'ENOENT' })
       }),
       // Only an attempt to acquire makes one, and a patient acquirer attempts many times.
       mkdir(marker: string, done: nodeFs.NoParamCallback) {
         current = pending = undefined
+        acquired = false
         nodeFs.mkdir(marker, done)
       },
       utimes(marker: string, atime: Date, mtime: Date, done: nodeFs.NoParamCallback) {
@@ -146,7 +160,7 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
         callbackify(markerStat)(marker, (err, stats) => {
           if (err) return done(err)
           if (wrote(stats)) return nodeFs.rmdir(marker, done)
-          if (current !== undefined) onCompromised(new Error('another process took the lock over'))
+          if (acquired) onCompromised(new Error('another process took the lock over'))
           done(null)
         })
       },
@@ -330,12 +344,7 @@ export async function tryAcquireProvisioningLock(
   try {
     release = await lockfile.lock(lockPath, options)
   } catch (err: unknown) {
-    // Another acquirer that judged the same marker stale removed the one just made here.
-    const vanished = isNodeError(err) && ['ENOENT', 'ESTALE', 'EINVAL'].includes(err.code ?? '')
-    if (vanished && marker.lostWhileAcquiring() && (await directoryExists(lockTargetDir))) {
-      throw Object.assign(new Error('Lock file is already being held'), { code: 'ELOCKED' })
-    }
-    throw err
+    throw await marker.acquireError(err)
   }
   return Object.assign(releaseIgnoringAlreadyReleased(release, lockPath), {
     isOurs: marker.isOurs,
