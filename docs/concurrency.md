@@ -80,7 +80,7 @@ _Staleness is a guess, so keep its two inputs honest:_
 
 - **The waiter's reading.** It judges the marker's mtime, which a path `stat` on EFS serves
   from the attribute cache (up to 60s), so a live holder's refreshes can look late. Every
-  marker is read by opening it instead (`lockMarkerFs`, `provisioning-lock.ts`), which
+  marker is read by opening it instead (`lockMarker`, `provisioning-lock.ts`), which
   revalidates. Clocks matter too: a holder writes its own time and a waiter compares its own,
   so the 15s between a refresh and the shortest patient threshold (30s) is the skew allowed.
 - **The holder's refresh.** It is a timer on the holder's own thread, so nothing refreshes a
@@ -89,9 +89,9 @@ _Staleness is a guess, so keep its two inputs honest:_
   (`ContentStore.write`).
 
 A holder suspended past the threshold still loses the lock while alive, and no threshold
-prevents that. Releasing therefore removes the marker, on process exit too, only while it carries the exact mtime this holder wrote,
-since after a takeover it is the next holder's, and the content-write lock also fences its
-writes (below).
+prevents that. Releasing therefore removes the marker, on process exit too, only while it
+carries the exact mtime this holder wrote, since after a takeover it is the next holder's, and
+the content-write lock also fences its writes (below).
 
 **Anchor path matters.** proper-lockfile keys its module-level `locks{}` bookkeeping
 (refresh timer, release fn) by the **target path** passed to `lock()`, not by

@@ -429,7 +429,7 @@ export default defineCanopyConfig({
 })
 ```
 
-The hook receives `{ entryPath, branch, entryType?, format, data, body }` for every content save that passes schema validation and the [MDX code check](#mdx-content-cannot-run-code); `entryType` is the type the entry is written as, even when the request omits it. The editor's save refuses an entry whose structured data holds more than 50,000 values (every list item and field counts) or nests more than 30 levels deep, before `validateEntry` runs. `error` issues reject the save, showing the editor the message; `warning` issues save with a notification. **It gates content writes only**, not renames or deletes. Pair it with the preview error channel ([Live Preview](#live-preview)) so authors see compile failures while typing.
+The hook receives `{ entryPath, branch, entryType?, format, data, body }` for every content save that passes schema validation and the [MDX code check](#mdx-content-cannot-run-code); `entryType` is the type the entry is written as, even when the request omits it. Entries over 50,000 values or 30 levels deep are refused first. `error` issues reject the save, showing the editor the message; `warning` issues save with a notification. **It gates content writes only**, not renames or deletes. Pair it with the preview error channel ([Live Preview](#live-preview)) so authors see compile failures while typing.
 
 ### Comments in Content Files Survive Editing
 

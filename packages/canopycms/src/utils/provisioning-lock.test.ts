@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import type nodeFs from 'node:fs'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -10,6 +11,7 @@ import { tryAcquireContentWriteLock } from './content-write-lock'
 import {
   acquireProvisioningLock,
   acquireProvisioningLockWithin,
+  lockMarker,
   tryAcquireProvisioningLock,
 } from './provisioning-lock'
 import { isNodeError } from './error'
@@ -64,6 +66,29 @@ describe('provisioning lock', () => {
     await release()
     expect(lost).toHaveBeenCalledOnce()
     await expect(fs.stat(marker)).resolves.toBeDefined()
+  })
+
+  it('still clears a stale marker on an attempt after one whose new marker vanished', async () => {
+    const marker = path.join(branchesRoot, 'm.lock')
+    await fs.mkdir(branchesRoot)
+    const io = lockMarker(marker, () => {}).fs as unknown as Pick<
+      typeof nodeFs,
+      'mkdir' | 'rmdir' | 'utimes'
+    >
+    const call = (run: (done: (err: Error | null) => void) => void) =>
+      new Promise<Error | null>((resolve) => run(resolve))
+    const now = new Date()
+
+    expect(await call((done) => io.mkdir(marker, done))).toBeNull()
+    await fs.rmdir(marker)
+    expect(await call((done) => io.utimes(marker, now, now, done))).toMatchObject({
+      code: 'ENOENT',
+    })
+
+    await fs.mkdir(marker)
+    expect(await call((done) => io.mkdir(marker, done))).toMatchObject({ code: 'EEXIST' })
+    expect(await call((done) => io.rmdir(marker, done))).toBeNull()
+    await expect(fs.stat(marker)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('exiting leaves a marker another process has taken over, and removes its own', async () => {

@@ -842,7 +842,7 @@ parse-versus-create-versus-cast conventions.
 [AGENTS.md](packages/canopycms/src/validation/AGENTS.md)
 
 - `field-traversal.ts` — schema-aware traversal of nested data: `traverseFields`, `findFieldsByType`, `collectReferenceIds`, the `onContainer` hook
-- `entry-size.ts` — `entrySizeProblem`: how many values, and how deep, an entry the API saves may be
+- `entry-size.ts` — `entrySizeProblem`: the most values and depth a save accepts
 - `entry-validator.ts` — `validateEntryData` (`{ required }` option), `findUnknownKeys` and `normalizeReferenceValues`, shared by the editor and the write boundary
 - `reference-validator.ts` — reference field validation: ID format, existence, collection and entry-type constraints
 - `entry-type-reference-validator.ts` — `validateReferenceEntryTypes`, checks a reference's `entryTypes` against the resolved schema
@@ -913,7 +913,7 @@ in `server.ts` and `client.ts`. See
 - `markdown-restyle.ts` — `restyleMarkdown`: edited blocks to Prettier's markers, in place
 - `yaml-source-splice.ts` — `spliceSource`, its YAML half
 - `json-source-splice.ts` — `serializeJson`, the JSON half
-- `yaml-parse.ts` — `parseYaml`, `parseYamlDocument`: `yaml`'s parsers in linear time
+- `yaml-parse.ts` — `parseYaml`, `parseYamlDocument`, `printYaml`, `stringifyYaml`: `yaml` in linear time
 - `frontmatter.ts` — `parseFrontmatter`, gray-matter's split in linear time
 - `body-field.ts` — `isBody` validation (`findReservedBodyFieldName`), link-only data (`linkOnlyReferenceData`)
 - `title-field.ts` — `isTitle` flag utilities: `resolveEntryTitle`, `titleFieldPath` / `withTitleAtPath`, `findInvalidTitleFields`, `findTitleFieldsInLists`
@@ -930,7 +930,7 @@ in `server.ts` and `client.ts`. See
 - `url-prefix.ts` — `joinUrlPrefix`, the single render-time prefix join, plus `isAbsoluteUrl`, `stripTrailingSlashes`, `withTrailingSlash`, `matchTrailingSlash` and `readTrailingSlashEnv` (`CANOPY_TRAILING_SLASH` at build time)
 - `async-mutex.ts` — `withLock` / `withLocks`, the FIFO per-key in-process mutex
 - `occ-json-write.ts` — `writeOccJsonFile`, `withOccRetry`, `withOccFileLock`, the OCC JSON write layer
-- `provisioning-lock.ts` — `acquireProvisioningLock` (patient), `tryAcquireProvisioningLock` (zero-retry), `acquireProvisioningLockWithin` (bounded wait); `branchProvisioningLockName`; `guardOnCompromised`; `lockMarkerFs`
+- `provisioning-lock.ts` — `acquireProvisioningLock` (patient), `tryAcquireProvisioningLock` (zero-retry), `acquireProvisioningLockWithin` (bounded wait); `branchProvisioningLockName`; `guardOnCompromised`; `lockMarker`
 - `provision-log.ts` — `ProvisionLog`: per-step start/done timing lines for one workspace provisioning, never behind `CANOPYCMS_DEBUG`
 - `content-write-lock.ts` — tree writes versus worker rebase: `withContentWriteLock`, `tryAcquireContentWriteLock`, `ContentWriteLease`, `heldContentWriteLease`, `ContentWriteLockBusyError.outcome`
 

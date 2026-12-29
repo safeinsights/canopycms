@@ -94,14 +94,17 @@ export interface LockMarker {
  */
 export function lockMarker(markerPath: string, onCompromised: OnLockCompromised): LockMarker {
   const stat = callbackify(markerStat)
-  // The last two mtimes written, in ms, since a refresh may still be in flight. The first follows
-  // the `mkdir` that acquires, so an `rmdir` before any is a takeover of a stale marker.
-  let written: number[] = []
-  let refreshed = false
+  // In ms: the mtime last written, and one whose write has not succeeded yet, which may have landed.
+  // The first follows the `mkdir` that acquires, so an `rmdir` before any is a takeover of a stale
+  // marker.
+  let current: number | undefined
+  let pending: number | undefined
   const wrote = ({ mtimeMs }: { mtimeMs: number }): boolean =>
-    written.some((at) =>
-      // Some file systems keep whole seconds.
-      mtimeMs % 1000 === 0 ? Math.abs(mtimeMs - at) < 1000 : Math.abs(mtimeMs - at) < 0.01,
+    [current, pending].some(
+      (at) =>
+        at !== undefined &&
+        // Some file systems keep whole seconds.
+        Math.abs(mtimeMs - at) < (mtimeMs % 1000 === 0 ? 1000 : 0.01),
     )
   return {
     isOurs: async () => {
@@ -112,26 +115,32 @@ export function lockMarker(markerPath: string, onCompromised: OnLockCompromised)
         throw err
       }
     },
-    lostWhileAcquiring: () => written.length > 0,
+    lostWhileAcquiring: () => (current ?? pending) !== undefined,
     fs: {
       ...nodeFs,
       stat,
+      // Only an attempt to acquire makes one, and a patient acquirer attempts many times.
+      mkdir(marker: string, done: nodeFs.NoParamCallback) {
+        current = pending = undefined
+        nodeFs.mkdir(marker, done)
+      },
       utimes(marker: string, atime: Date, mtime: Date, done: nodeFs.NoParamCallback) {
-        const at = written.length === 0 ? Date.now() + Math.random() : mtime.getTime()
-        written = [...written.slice(-1), at]
+        const at = current === undefined ? Date.now() + Math.random() : mtime.getTime()
+        pending = at
         nodeFs.utimes(marker, atime, at / 1000, (err) => {
-          refreshed ||= !err
+          if (!err) {
+            current = at
+            pending = undefined
+          }
           done(err)
         })
       },
       rmdir(marker: string, done: nodeFs.NoParamCallback) {
-        if (written.length === 0) return nodeFs.rmdir(marker, done)
+        if (current === undefined && pending === undefined) return nodeFs.rmdir(marker, done)
         stat(marker, (err, stats) => {
           if (err) return done(err)
-          if (wrote(stats)) {
-            return nodeFs.rmdir(marker, done)
-          }
-          if (refreshed) onCompromised(new Error('another process took the lock over'))
+          if (wrote(stats)) return nodeFs.rmdir(marker, done)
+          if (current !== undefined) onCompromised(new Error('another process took the lock over'))
           done(null)
         })
       },
