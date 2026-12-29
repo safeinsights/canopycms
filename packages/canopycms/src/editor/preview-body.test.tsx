@@ -3,6 +3,7 @@ import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PreviewBody, usePreviewBody, type PreviewBodyResult } from './preview-body'
+import { renderMdx } from '../mdx'
 
 afterEach(cleanup)
 
@@ -69,6 +70,17 @@ describe('PreviewBody', () => {
     expect(reports.mock.calls.slice(1)).toEqual([['refused new!', 'body']])
     update('fine')
     expect(reports.mock.calls.slice(2)).toEqual([[null, 'body']])
+  })
+
+  it('takes `renderMdx` as its renderer', () => {
+    const reportError = vi.fn()
+    const renderDraft = (body: string) => renderMdx(body, { components: {} })
+    render(<PreviewBody body="a <Gone/> b" render={renderDraft} reportError={reportError} />)
+    expect(reportError).toHaveBeenCalledWith(
+      expect.stringMatching(/^Component <Gone> .*\(line 1\)$/),
+      'body',
+      expect.anything(),
+    )
   })
 
   it('reports a failure its renderer gave no issue for', () => {

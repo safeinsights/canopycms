@@ -1,5 +1,6 @@
 ---
 'canopycms': patch
+'canopycms-next': patch
 ---
 
 ### The preview layout is told the branch and entry

@@ -3,7 +3,7 @@
 'canopycms-next': minor
 ---
 
-### Helpers for code every site was writing by hand
+### Helpers for code every site was writing by hand — **behaviour change**
 
 <!-- migration
 area: Reading

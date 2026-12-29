@@ -250,6 +250,12 @@ export const { getCanopy, readByUrlPath, routeHandlers } = createNextCanopy({
 ### Client-side (app/edit/page.tsx)
 
 ```tsx
+'use client'
+
+import { editorAuthMode } from 'canopycms'
+import config from '../../canopycms.config'
+import { ClerkEditPage, DevEditPage } from './edit-pages' // yours: one per auth hook
+
 const authMode = editorAuthMode(config.client().mode, process.env.NEXT_PUBLIC_CANOPY_AUTH_MODE)
 
 // Chosen once, so each render calls exactly one auth hook.

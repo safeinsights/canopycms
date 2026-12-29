@@ -263,7 +263,7 @@ export interface ListEntriesItem<T = Record<string, unknown>> {
   /** Field definitions for this entry's type, when resolvable. */
   schema?: EntrySchema
   /**
-   * Filesystem mtime (ISO 8601) of the entry file, from an unconditional `fs.stat` done while
+   * Filesystem mtime (ISO 8601) of the entry file, from an unconditional `fs.lstat` done while
    * listing. Caveat: a checkout-time timestamp, not an editorial one — a fresh CI clone resets
    * every file's mtime — so treat it as "changed since last build" at best, never as an
    * authoritative last-edited date for a public-facing `<lastmod>`.
