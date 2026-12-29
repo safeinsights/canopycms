@@ -640,11 +640,18 @@ describe('renderMdx: plugins', () => {
     expect(result.html).toContain(`id="${id}"`)
   })
 
+  it("may align a table's cells, but not style them so", () => {
+    const cell = (align: string) =>
+      render('x', { components, rehypePlugins: [adding(element('td', { align }))] }).issues
+    expect(cell('right')).toEqual([])
+    expect(cell('left;position:fixed')).toHaveLength(1)
+  })
+
   it('may name a link after a heading, but no picture after a member of the document', () => {
     const named = (tagName: string, properties: Record<string, unknown>) =>
       render('x', { components, rehypePlugins: [adding(element(tagName, properties))] }).issues
     expect(named('a', { name: 'forms', href: '/x#forms' })).toEqual([])
-    expect(named('img', { name: 'forms', src: '/a.png' })).toHaveLength(1)
+    expect(named('img', { name: 'forms' })).toHaveLength(1)
   })
 
   it('may add syntax of their own, judged as the HTML it becomes', () => {
@@ -992,6 +999,15 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'the page itself by a size',
     'a picture named as a member of the document',
     'another named so',
+    'a base beside a host name',
+    'a base beside a host name in an object',
+    'a base beside an address in parts',
+    'a base beside a data: address',
+    'a base beside a blob: address',
+    'a base beside the folder above',
+    'a refresh with no address',
+    'a content policy for the page',
+    'a picture named so, beside a file',
     'an embed with an address',
     'a frame with an address',
     'a form with an address',
@@ -1018,13 +1034,15 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'an object as children',
     'a picture named as a member of the document',
     'another named so',
+    'a picture named so, beside a file',
   ]
   const otherStyle = 'a style in another spelling'
   // The slug of a heading so called.
   const slug = 'the id gtag'
   const styleKey = 'a handler in a style object'
   // Under these names a component for a tag reads an ordinary word.
-  const tagProps = /any name|another prop|control character/
+  const tagProps =
+    /any name|another prop|control character|beside a (?:host|data|blob)|in parts|folder above|with no address|content policy/
   const anyWord = anyTag.filter((rule) => !tagProps.test(rule))
   const inertOn: Record<string, string[]> = {
     'a tag written out': [...anyTag, otherStyle, styleKey],

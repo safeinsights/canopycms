@@ -1,4 +1,4 @@
-import { isRecord } from '../validation/mdx-values'
+import { isBlankText, isRecord } from '../validation/mdx-values'
 import type { MdxIssue } from '../validation/mdx-node-policy'
 
 /** A markdown or HTML syntax-tree node, as far as this module reads and rewrites one. */
@@ -57,7 +57,7 @@ const isMdxText = (node: TreeNode) =>
   node.type === 'mdxJsxTextElement' || node.type === 'mdxTextExpression'
 
 export const isBlank = (node: TreeNode) =>
-  node.type === 'text' && typeof node.value === 'string' && /^[\t\n\f\r ]*$/.test(node.value)
+  node.type === 'text' && typeof node.value === 'string' && isBlankText(node.value)
 
 /**
  * Lifts the contents of a paragraph that holds only MDX nodes, as MDX itself does before any

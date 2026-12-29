@@ -7,9 +7,10 @@
 import type { MdxPropAllow, MdxPropValues } from '../config/types'
 import { SAFE_HTML_TAGS, isComponentName } from './mdx-allowlist'
 import type { ResolvedMdxAllowlist } from './mdx-allowlist'
-import { elementProblems, onOneLine, quote } from './mdx-element-rules'
+import { elementProblems, onOneLine, quote, showName } from './mdx-element-rules'
 import {
   estreeOf,
+  isBlankText,
   isRecord,
   isUrlAttribute,
   literalText,
@@ -209,7 +210,7 @@ function valueRefusal(
 
 /** Why the allowlist refuses an element of this name, if it does. */
 function nameRefusal(name: string, allow: ResolvedMdxAllowlist): string | undefined {
-  const tag = `<${name}>`
+  const tag = `<${showName(name)}>`
   if (isComponentName(name)) {
     if (allow.components === undefined || allow.components.has(name)) return undefined
     return allow.components.size === 0
@@ -228,7 +229,7 @@ function nameRefusal(name: string, allow: ResolvedMdxAllowlist): string | undefi
 
 /** True for content that shows nothing: blanks, and a comment or an empty value in braces. */
 function isBlankContent(node: MdNode): boolean {
-  if (node.type === 'text') return typeof node.value === 'string' && node.value.trim() === ''
+  if (node.type === 'text') return typeof node.value === 'string' && isBlankText(node.value)
   if (node.type !== 'mdxFlowExpression' && node.type !== 'mdxTextExpression') return false
   const literal = programLiteral(estreeOf(node))
   return literal !== undefined && literalText(literal.value) === ''
@@ -254,7 +255,7 @@ function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] 
   }
   const refused = nameRefusal(name, allow)
   if (refused !== undefined) return [issue(node, refused)]
-  const tag = `<${name}>`
+  const tag = `<${showName(name)}>`
   const component = isComponentName(name)
   const props = component ? allow.components?.get(name) : undefined
   const problems: string[] = []

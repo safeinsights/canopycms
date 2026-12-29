@@ -4,7 +4,7 @@ import type { EntrySchema, MdxAllowlist, MdxPropAllow } from '../../config'
 import { validateEntryFormValue } from '../entry-validator'
 import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../markdown-safety'
 import { allowlistIdentity, resolveMdxAllowlist } from '../mdx-allowlist'
-import { elementProblems } from '../mdx-element-rules'
+import { elementProblems, readStyle } from '../mdx-element-rules'
 import { ACCEPTED_MDX, ORDINARY_BUT_REFUSED_MDX, ORDINARY_MDX, REFUSED_MDX } from './mdx-corpus'
 
 const mdx = (source: string) => findUnsafeMarkdown(source, 'mdx')
@@ -153,16 +153,42 @@ describe('findUnsafeMarkdown: words and names that only look refused', () => {
     expect(said('<Tab title="Style" />')).toMatch(/Reword it.*propValues.*'text'/)
     expect(said('<Tabs items={["style"]} />')).toMatch(/Reword it.*propValues.*'text'/)
     expect(said('<Field form="contact" />')).toMatch(/propValues/)
+    expect(said('<Card component="ui/button" />')).toMatch(/propValues.*'text'/)
+    expect(said('<Icon name="close" href="/x" />')).toMatch(/propValues/)
     const listed = resolveMdxAllowlist(
-      { propValues: { Tabs: { items: 'text' }, Field: { form: ['contact'] } } },
+      {
+        propValues: {
+          Tabs: { items: 'text' },
+          Field: { form: ['contact'] },
+          Card: { component: ['ui/button'], as: 'text' },
+          Icon: { name: ['close'] },
+        },
+      },
       undefined,
     )
     expect(findUnsafeMarkdown('<Tabs items={["style"]} />', 'mdx', listed)).toEqual([])
     expect(findUnsafeMarkdown('<Field form="contact" />', 'mdx', listed)).toEqual([])
+    const card = '<Card component="ui/button" as="Date picker" />'
+    expect(findUnsafeMarkdown(card, 'mdx', listed)).toEqual([])
+    expect(findUnsafeMarkdown('<Icon name="close" href="/x" />', 'mdx', listed)).toEqual([])
   })
 })
 
 describe('elementProblems', () => {
+  it('names an element with a long name in short in each message', () => {
+    const attributes = Array.from({ length: 50 }, (_, i) => ` on${i}="x"`).join('')
+    const issues = mdx(`<A${'a'.repeat(5000)}${attributes} />`)
+    expect(issues).toHaveLength(50)
+    expect(issues.every(({ message }) => message.length < 200)).toBe(true)
+  })
+
+  it('reads a long url(…) in a style in time in proportion to its length', () => {
+    const started = performance.now()
+    const background = `url(${' '.repeat(50_000)}`
+    expect(readStyle({ background }, { by: 'browser', authored: true })).toBeUndefined()
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   it('reads an element once for each question, however many values ask it', () => {
     let reads = 0
     const attributes = [['words', Array<string>(1000).fill('base')]] as const

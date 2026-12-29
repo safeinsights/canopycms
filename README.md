@@ -562,7 +562,7 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 #### MDX content cannot run code
 
-**What this guarantees, and where it stops.** CanopyCMS guarantees which HTML elements and attributes an author's text, and your plugins, can produce. For a component it guarantees only what values reach its props, because it cannot see what the component does with them. **A component that picks its element from a prop, or spreads props onto an element, is outside the guarantee until its props and their values are listed.** One that puts a prop into raw HTML, a script or code it evaluates is outside it even then.
+**What this guarantees, and where it stops.** CanopyCMS guarantees which HTML elements and attributes an author's text, and your plugins, can produce. For a component it guarantees only what values reach its props, because it cannot see what the component does with them. **A component that picks its element from a prop (`as`, or `level` in `h${level}`), or spreads props onto an element, is outside the guarantee until its props and their values are listed.** One that puts a prop into raw HTML, a script or code it evaluates is outside it even then, as is an address the component supplies itself.
 
 ```typescript
 mdxAllow: {
@@ -571,15 +571,13 @@ mdxAllow: {
 }
 ```
 
-Listing `components` with their `props`, as below, refuses every other component and prop too.
-
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
 - HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe one;
-- on tags and components alike, event handlers (`onclick="…"`; a bare `onSale` passes), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), directives (`x-`, `hx-`, `v-`, `ng-`, `wire:`), SVG animation of links, handlers or styles, `target` other than `_blank`/`_self`, a `rel` not meant for a link, `position: fixed` or `sticky`, and ids frameworks reserve;
+- on tags and components alike, event handlers (`onclick="…"`; a bare `onSale` passes), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), directives (`x-`, `hx-`, `v-`, `ng-`, `wire:`), SVG animation of links, handlers or styles, link `target` other than `_blank`/`_self`, a `rel` not meant for a link, `position: fixed` or `sticky`, and ids frameworks reserve;
 - as defence in depth for components outside the guarantee, a value or key that is `script`, `style` or `iframe`, and one such as `form`, `embed` or `base` beside anything like an address;
-- URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images.
+- `javascript:` in any prop, and in links and URL attributes any scheme but http(s), mailto, tel, `entry:` and raster `data:` images.
 
 Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data` under its field name.
 
@@ -589,7 +587,7 @@ Plainly named components (`<Callout type="tip">`) are your code and pass. Other 
 
 `executable: true` turns the check off for one field, giving its editors the equivalent of repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
-`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused. A field's keys replace the site's, but its `propValues` add to them, prop by prop:
+`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused, and `propValues` never widens that. A field's keys replace the site's; `propValues` merge by prop, the field's entry winning:
 
 ```typescript
 mdxAllow: {
@@ -640,7 +638,7 @@ export const PublishedBody = ({ body }: { body: string }) => (
 - A wrong-typed prop can still make your component throw; `withCanopyPreview` contains that.
 - `failed` means the body could not be parsed or converted; keep the last good render.
 - `placeholder` replaces the default `<span role="note">`.
-- Plugins are your code, but their elements face the same rules, so `<style>`, `<iframe>`, script URLs, handlers written as text and raw HTML are refused; have the plugin name one of your components for those. Elements named after your components must also pass `mdxAllow`.
+- Plugins get more room than authors (`<svg>` passes), but `<style>`, `<iframe>`, script URLs, handlers written as text and raw HTML are still refused; have the plugin name one of your components for those. Elements named after your components must also pass `mdxAllow`.
 - An author's styles can still lay an element over the rest of the page. To keep a body in its box, render it in `<div style={{ contain: 'paint', isolation: 'isolate' }}>`, which also clips shadows.
 - About 120 KB gzipped: load it only where MDX renders.
 

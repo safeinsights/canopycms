@@ -179,3 +179,6 @@ export function literalText(value: unknown): string | undefined {
   if (typeof value === 'object' && value !== null) return undefined
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
+
+/** True for the blanks HTML ignores between elements. A no-break space is content. */
+export const isBlankText = (text: string) => /^[\t\n\f\r ]*$/.test(text)

@@ -317,6 +317,30 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
   ['a name React reads', '<Card name="ownerDocument" src="/a.png" />', /ownerDocument/],
   ['a control elsewhere on the page', '<Card as="label" htmlFor="outer" />', /htmlFor/],
   ['a popover opened by interest', '<Card interestfor="x" />', /interestfor/],
+  ['a no-break space in a void tag', '<br>&nbsp;</br>', /cannot hold content/],
+  ['a style too long to read', `<p style="color:${' '.repeat(5000)}">x</p>`, /too long/],
+  ['a base beside a host name', '<Card tag="base" at="x.test" />', /tag="base"/],
+  [
+    'a base beside a host name in an object',
+    '<Card tag="base" at={{ host: "x" }} />',
+    /tag="base"/,
+  ],
+  [
+    'a base beside an address in parts',
+    '<Card tag="base" at={["https", ":", "x.test"]} />',
+    /base/,
+  ],
+  ['a base beside a data: address', '<Card tag="base" at="data:x" />', /tag="base"/],
+  ['a base beside a blob: address', '<Card tag="base" at="blob:x" />', /tag="base"/],
+  ['a base beside the folder above', '<Card tag="base" at="%2E." />', /tag="base"/],
+  ['a refresh with no address', '<Card tag="meta" kind="Refresh" value="0" />', /tag="meta"/],
+  [
+    'a content policy for the page',
+    '<Card tag="meta" kind="Content-Security-Policy" value="script-src none" />',
+    /tag="meta"/,
+  ],
+  ['a picture named so, beside a file', '<Card name="cookie" src="a" />', /reserve/],
+  ['a node member as a name', '<Card name="firstChild" />', /reserve/],
   ['a bound attribute in an object', '<Card a={{ ":id": "x()" }} />', /":id"/],
   ['a prefixed script as a key', '<Card map={{ "svg:script": "x()" }} />', /The key svg:script/],
   ['a padded script as a key', '<Card map={{ " Script ": "x()" }} />', /Script/],
@@ -516,6 +540,11 @@ export const ORDINARY_MDX: string[] = [
   '<Card tags={["html", "css"]} />',
   '<Links items={[{ name: "forms", href: "/forms" }]} />',
   '<Quote name="Jane" company="Meta" />',
+  '<Button variant="link" size="icon" href="/x" />',
+  '<Callout variant="link" title="What to expect" href="/x" />',
+  '<Callout variant="link" title="CSV import" href="/x" />',
+  '<Callout variant="base" note="e.g. this. And v1.2" />',
+  '<td align="center">x</td>',
 ]
 
 /** Bodies as ordinary, refused all the same: each could run, load or reach outside the preview. */

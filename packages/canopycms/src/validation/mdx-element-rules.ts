@@ -9,7 +9,8 @@
  * does with them. One that picks its element from a prop, or spreads props onto an element, is outside
  * the guarantee unless the site lists its props and their values in `mdxAllow`. The rules that judge
  * props as if spread onto a tag they name are defence in depth for that case. One that puts a prop
- * into raw HTML, a script or code it evaluates is outside it too, and no rule here can help.
+ * into raw HTML, a script or code it evaluates is outside it too, and no rule here can help; nor can
+ * one for an address a component supplies itself.
  */
 
 import { find, hastToReact, html } from 'property-information'
@@ -57,6 +58,10 @@ export const onOneLine = (text: string) =>
 export const quote = (value: string) =>
   JSON.stringify(value.length > 60 ? `${value.slice(0, 60)}…` : value)
 
+/** A name as a message shows it: every message about an element repeats its name. */
+export const showName = (name: string) =>
+  onOneLine(name.length > 60 ? `${name.slice(0, 60)}…` : name)
+
 /** The name a component or tag receives for a plugin's property: `data-lang` for `dataLang`. */
 export function receivedName(property: string): string {
   const info = find(html, property)
@@ -72,14 +77,15 @@ const USE_SCHEME = `${NOT_ALLOWED}; use http(s), mailto, tel, an entry link or a
 /** Every reason to refuse the element, each naming it. */
 export function elementProblems(element: ElementFacts): string[] {
   const { tag } = element
-  if (!isComponentName(tag) && isRefusedElement(tag)) return [`<${onOneLine(tag)}> is not allowed`]
+  const shown = `<${showName(tag)}>`
+  if (!isComponentName(tag) && isRefusedElement(tag)) return [`${shown} is not allowed`]
   const problems: string[] = []
   for (const [name, value] of element.attributes) {
     const problem = attributeProblem(element, name, value)
-    if (problem !== undefined) problems.push(`${problem[0]} on <${tag}> ${problem[1]}`)
+    if (problem !== undefined) problems.push(`${problem[0]} on ${shown} ${problem[1]}`)
   }
   if (element.filled && !holdsContent(element)) {
-    problems.push(`<${tag}> cannot hold content here`)
+    problems.push(`${shown} cannot hold content here`)
   }
   return problems
 }
@@ -303,19 +309,27 @@ const TAGS_THAT_LOAD = new Set([
 
 /**
  * `link` is commoner still (`variant="link" href="…"`), and loads something only with one of these as
- * its `rel`, by whatever name. The animation tags need no entry: every value on a component is
+ * its `rel`, by whatever name. Those that are ordinary words, `icon` or `manifest`, load nothing a
+ * picture could not, and are refused in `rel` itself. The animation tags need no entry: every value on a component is
  * checked for what they could do with it.
  */
 const LOADING_RELS =
-  /(?:^|\s)(?:stylesheet|import|(?:module)?preload|prefetch|prerender|preconnect|dns-prefetch|manifest|expect|(?:[\w-]+-)?icon|compression-dictionary)(?:\s|$)/i
+  /(?:^|\s)(?:stylesheet|(?:module)?preload|prefetch|prerender|preconnect|dns-prefetch|compression-dictionary)(?:\s|$)/i
 
 /**
- * A path, or text with a scheme anywhere in it, as a refresh has after its delay. `Note: this` is
- * prose, and one word leads nowhere else. A browser drops control characters before it reads one.
+ * A path, a host or file name, or text with a scheme anywhere in it, as a refresh has after its
+ * delay. `Note: this` is prose, and one plain word leads nowhere else. A browser drops control
+ * characters before it reads an address.
  */
-const isAddress = (text: string) =>
+function isAddress(text: string): boolean {
   // eslint-disable-next-line no-control-regex
-  /[\\/]|[a-z+.-]:[^ ]/i.test(text.replace(/[\u0000-\u001f]/g, ''))
+  const read = text.replace(/[\u0000-\u001f]/g, '')
+  return (
+    /[\\/]|[a-z+.-]:[^ ]/i.test(read) ||
+    /^ *[^\s.]+(?:\.[^\s.]+)*\.\p{L}{2,}(?:[:?#]\S*)? *$/u.test(read) ||
+    /^ *(?:\.|%2e){1,2} *$/i.test(read)
+  )
+}
 
 /** Names that say a prop is a tag. */
 const TAG_LIKE_NAME = /^(?:as|component|el|element|renderas)$|tag(?:name)?$/i
@@ -364,7 +378,15 @@ function once(element: ElementFacts, question: string, answer: () => boolean): b
 }
 
 const hasAddress = (element: ElementFacts) =>
-  once(element, 'an address', () => someText(element, isAddress))
+  once(
+    element,
+    'an address',
+    () => someText(element, isAddress) || hasName(element, 'host') || hasName(element, 'hostname'),
+  )
+
+/** What a `<meta>` may set for the page without an address. */
+const PAGE_RULES =
+  /^\s*(?:referrer|refresh|default-style|content-security-policy(?:-report-only)?)\s*$/i
 
 /** True when the element has something a tag of this name could load or send. */
 const canAct = (element: ElementFacts, word: string) =>
@@ -372,7 +394,7 @@ const canAct = (element: ElementFacts, word: string) =>
 
 function actsAs(element: ElementFacts, word: string): boolean {
   if (word === 'link') return someText(element, (text) => LOADING_RELS.test(text))
-  if (word === 'meta' && someText(element, (text) => /^\s*referrer\s*$/i.test(text))) return true
+  if (word === 'meta' && someText(element, (text) => PAGE_RULES.test(text))) return true
   // These two act on words alone: a window for every link, and a rule for the whole page.
   const wordy = word === 'base' ? 'target' : word === 'meta' ? 'content' : undefined
   return hasAddress(element) || (wordy !== undefined && hasName(element, wordy))
@@ -410,6 +432,7 @@ function tagWordProblem(
 
 const isActiveTag = (word: string) => ACTIVE_TAGS.has(word.toLowerCase())
 
+const SITE_CAN_LIST = 'The site can list the value in mdxAllow.propValues'
 const COULD_RENDER = `${NOT_ALLOWED}: a component could render that tag. Reword it, or the site can`
 const NESTED_TAG_WORD = `${COULD_RENDER} set the prop to 'text' in mdxAllow.propValues if it is only shown`
 const TAG_WORD = `${COULD_RENDER} list the value in mdxAllow.propValues, or set the prop to 'text' there if it is only shown`
@@ -420,11 +443,15 @@ const REMOTE_CONTROLS = new Set(['for', 'form', 'htmlfor'])
 /** Why a value is refused, going by the key it is under. */
 function valueProblem(
   element: ElementFacts,
-  { key, item: value, nested }: Entry,
+  { key, item: value, nested, prop }: Entry,
 ): Problem | undefined {
   const { authored, by } = element
   const lower = key.toLowerCase()
   const tagProp = TAG_PROPS.has(lower)
+  // The site says what the prop takes, or that it is only shown.
+  const answered =
+    element.isText?.(prop) === true ||
+    (!nested && typeof value === 'string' && element.listed?.(key, value) === true)
   if (key === 'constructor' && isRecord(value)) return ['An object in constructor', NOT_ALLOWED]
   if (key === 'children' && !nested && literalText(value) === undefined) {
     return ['An object in children', 'cannot be shown as text']
@@ -436,15 +463,15 @@ function valueProblem(
       ? styleProblem(key, value, element)
       : [key, 'must be an object of CSS']
   }
-  if (tagProp && !nested && by === 'component' && !isTagName(value)) {
-    return [key, 'must be the name of a tag']
+  if (tagProp && !nested && by === 'component' && !answered && !isTagName(value)) {
+    return [key, `must be the name of a tag. ${SITE_CAN_LIST}, or set the prop to 'text' there`]
   }
   if (typeof value !== 'string') return undefined
 
-  if (REMOTE_CONTROLS.has(lower) && by !== 'browser' && element.listed?.(key, value) !== true) {
+  if (REMOTE_CONTROLS.has(lower) && by !== 'browser' && !answered) {
     return [
       key,
-      `${NOT_ALLOWED}: it could work a form or a button elsewhere on the page. The site can list the value in mdxAllow.propValues`,
+      `${NOT_ALLOWED}: it could work a form or a button elsewhere on the page. ${SITE_CAN_LIST}`,
     ]
   }
   if (lower === 'attributename' && isRefusedTarget(value)) {
@@ -453,12 +480,17 @@ function valueProblem(
   // A URL object names its scheme without the colon.
   const scheme = lower === 'protocol' ? scriptScheme(`${value}:`) : undefined
   if (scheme !== undefined) return [`The URL scheme "${scheme}:" in ${key}`, NOT_ALLOWED]
-  if (
-    (lower === 'id' && isReservedId(value, authored)) ||
-    (lower === 'name' && (RESERVED_ID.test(value) || DOCUMENT_MEMBERS.has(value))) ||
-    (lower === 'name' && !nested && isPictureName(element, value))
-  ) {
-    return [`${key}=${quote(value)}`, `${NOT_ALLOWED}: scripts reserve names like it`]
+  const reserved = `${NOT_ALLOWED}: scripts reserve names like it`
+  if (lower === 'id' && isReservedId(value, authored)) return [`${key}=${quote(value)}`, reserved]
+  if (lower === 'name' && !answered) {
+    const taken = RESERVED_ID.test(value) || DOCUMENT_MEMBERS.has(value)
+    if (taken || (!nested && isPictureName(element, value))) {
+      return [`${key}=${quote(value)}`, `${reserved}. ${SITE_CAN_LIST}`]
+    }
+  }
+  // `hast-util-to-jsx-runtime` writes a cell's as its style.
+  if (lower === 'align' && by !== 'component' && !/^[\w -]*$/.test(value)) {
+    return [`${key}=${quote(value)}`, NOT_ALLOWED]
   }
   // No ordinary word, so refused under any name a component may map to a link's target.
   const leaves = by !== 'browser' && /^_(?:top|parent|unfencedtop)$/i.test(withoutBlanks(value))
@@ -543,6 +575,41 @@ const DOCUMENT_MEMBERS = new Set([
   'implementation',
   'nodeType',
   'ownerDocument',
+  'adoptNode',
+  'adoptedStyleSheets',
+  'appendChild',
+  'baseURI',
+  'childNodes',
+  'cloneNode',
+  'compatMode',
+  'createEvent',
+  'createRange',
+  'dispatchEvent',
+  'elementFromPoint',
+  'elementsFromPoint',
+  'execCommand',
+  'firstChild',
+  'firstElementChild',
+  'fullscreenElement',
+  'getElementsByClassName',
+  'getElementsByName',
+  'getElementsByTagName',
+  'getRootNode',
+  'getSelection',
+  'hasFocus',
+  'importNode',
+  'insertBefore',
+  'lastChild',
+  'lastElementChild',
+  'nodeName',
+  'parentNode',
+  'removeChild',
+  'replaceChild',
+  'scrollingElement',
+  'startViewTransition',
+  'styleSheets',
+  'textContent',
+  'visibilityState',
   'querySelector',
   'querySelectorAll',
   'readyState',
@@ -551,21 +618,24 @@ const DOCUMENT_MEMBERS = new Set([
 
 /**
  * More of them, which are ordinary words: an icon may be called `cookie`. Only a picture's name takes
- * their place, so they are refused beside an address, on what is or may be one.
+ * their place, so they are refused on one, and on a component beside an address.
  */
 const DOCUMENT_WORDS = new Set([
   'URL',
   'all',
   'anchors',
+  'append',
   'applets',
   'body',
   'characterSet',
+  'children',
   'close',
   'contains',
   'cookie',
   'dir',
   'domain',
   'embeds',
+  'evaluate',
   'fonts',
   'forms',
   'head',
@@ -574,6 +644,7 @@ const DOCUMENT_WORDS = new Set([
   'links',
   'open',
   'plugins',
+  'prepend',
   'referrer',
   'scripts',
   'title',
@@ -582,14 +653,15 @@ const DOCUMENT_WORDS = new Set([
 ])
 
 function isPictureName(element: ElementFacts, name: string): boolean {
-  const picture = element.by === 'component' || localTagName(element.tag).toLowerCase() === 'img'
-  return picture && DOCUMENT_WORDS.has(name) && hasAddress(element)
+  if (!DOCUMENT_WORDS.has(name)) return false
+  if (localTagName(element.tag).toLowerCase() === 'img') return true
+  return element.by === 'component' && (hasAddress(element) || hasName(element, 'src'))
 }
 
 /**
  * An id becomes a global variable, and a name a member of `document`. An author can pick another, so
- * gets none led by `__`. A plugin's may be the slug of a heading, such as `__init__` or `gtag`, whose
- * own script declares a function that no id can stand in for.
+ * gets none led by `__`. A plugin's may be the slug of a heading, such as `__init__` or `gtag`, which
+ * as its usual script declares a function no id can stand in for.
  */
 function isReservedId(id: string, authored: boolean): boolean {
   return authored
@@ -609,6 +681,9 @@ function isRefusedWindow(element: ElementFacts, value: string): boolean {
 /** Names a browser's style object has that are not CSS, on some of which assigning throws. */
 const NOT_CSS = /^(?:length|item|cssText|parentRule|(?:get|set|remove)Property.*)$/
 
+/** The CSS parser's time grows with the square of this, and no style needs as much. */
+const MAX_STYLE = 5_000
+
 /**
  * A `style` as the object React takes: undefined for one a browser or React would throw on. Text an
  * author gives a component that is no declaration (`style="compact"`) is some other prop, and stays.
@@ -619,6 +694,7 @@ export function readStyle(
 ): Record<string, unknown> | string | undefined {
   let style: unknown = value
   if (typeof value === 'string') {
+    if (value.length > MAX_STYLE) return undefined
     if (authored && by === 'component' && !value.includes(':')) return value
     try {
       style = styleToJs(value, { reactCompat: true }) ?? {}
@@ -643,7 +719,7 @@ export function readStyle(
  * passes, and a semicolon does only inside a string or a well-formed `url(…)`.
  */
 const staysOneValue = (value: string) =>
-  /^(?:url\([ \t]*(?:[^"'()\s\\]*|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*')[ \t]*\)|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*'|(?!url\(|\/\*)[^"';{}\\])*$/i.test(
+  /^(?:url\([ \t]*(?:(?:[^"'()\s\\]+|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*')[ \t]*)?\)|"[^"\\\n\r\f]*"|'[^'\\\n\r\f]*'|(?!url\(|\/\*)[^"';{}\\])*$/i.test(
     value,
   )
 
@@ -653,7 +729,7 @@ const POSITIONS = new Set(['absolute', 'relative', 'static'])
 function styleProblem(name: string, value: unknown, element: ElementFacts): Problem | undefined {
   if (value === null || (typeof value === 'boolean' && element.by === 'component')) return undefined
   const style = readStyle(value, element)
-  if (style === undefined) return [name, 'is not valid CSS']
+  if (style === undefined) return [name, 'is not valid CSS, or is too long']
   if (typeof style === 'string') return undefined
   for (const [property, item] of Object.entries(style)) {
     if (property.replace(/-/g, '').toLowerCase() !== 'position') continue
