@@ -224,7 +224,8 @@ const textAt = (
 }
 
 /**
- * The cards for one entry's open field conflicts. Each version the cards compare is diffed once per pair, however many fields share it.
+ * The cards for one entry's open field conflicts. Each version the cards compare is diffed once per
+ * pair, however many fields share it.
  */
 export function buildEntryConflicts(
   data: EntryConflictData,

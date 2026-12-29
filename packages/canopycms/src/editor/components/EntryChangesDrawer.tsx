@@ -679,6 +679,12 @@ export const EntryChangesView: React.FC<EntryChangesViewProps> = (props) => {
   )
 }
 
+/** The base's body under the saved side's field: a moved entry's type can name it otherwise. */
+const withOneBodyField = <T extends EntryChangeState['data']>(data: T): T =>
+  data?.before && data.after?.bodyFieldName && data.before.entryType === data.after.entryType
+    ? { ...data, before: { ...data.before, bodyFieldName: data.after.bodyFieldName } }
+    : data
+
 /** The changes: their states, then the summary and one card per change. */
 const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
   base,
@@ -693,7 +699,8 @@ const EntryChangesBody: React.FC<EntryChangesViewProps> = ({
   onDeleteEntry,
   onRestoreEntry,
 }) => {
-  const { data, error } = state
+  const { error } = state
+  const data = useMemo(() => withOneBodyField(state.data), [state.data])
   const diff = useMemo(
     () =>
       data &&

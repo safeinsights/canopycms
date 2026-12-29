@@ -245,8 +245,33 @@ describe('Editor: a body field not named body', () => {
     expect(saves[0].data).not.toHaveProperty('body')
   })
 
+  it('sends the body of a draft made while the field had another name', async () => {
+    restoreDraft({ title: 'Drafted', prose: 'Loaded body' })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Loaded body' })
+    expect(saves[0].data).not.toHaveProperty('prose')
+  })
+
+  it('saves what was typed where there was no body to show', async () => {
+    stubApi({ ...stored, body: '' })
+    restoreDraft({ title: 'Drafted', content: 'Typed', body: '' })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Typed' })
+    expect(saves[0].data).not.toHaveProperty('body')
+  })
+
   it.each([
     ['holds no body', { title: 'Drafted' }],
+    [
+      'typed over the body of a renamed field',
+      { title: 'Drafted', content: 'Typed', prose: 'Loaded body' },
+    ],
     [
       'typed over a body it did not show',
       { title: 'Drafted', content: 'Typed', body: 'Loaded body' },
