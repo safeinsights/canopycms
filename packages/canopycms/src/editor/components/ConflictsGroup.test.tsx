@@ -53,7 +53,7 @@ interface Options {
 function renderGroup(options: Options = {}) {
   const data = options.data ?? fieldsConflictData(options.only)
   options.tweak?.(data)
-  const conflicts = buildEntryConflicts(data, conflictFields, 'body', undefined, options.builtFrom)
+  const conflicts = buildEntryConflicts(data, conflictFields, undefined, options.builtFrom)
   const held = { value: options.value ?? { ...savedValue } }
   const onChoose = vi.fn()
   const onEdit = vi.fn()
@@ -64,7 +64,7 @@ function renderGroup(options: Options = {}) {
     const form = {
       value,
       saved: options.builtFrom ?? savedValue,
-      bodyField: 'body',
+
       update: (updater: (v: FormValue) => FormValue) => {
         update(updater)
         held.value = updater(held.value)
@@ -98,8 +98,7 @@ function renderGroup(options: Options = {}) {
 
 /** The body as the merge left it with `regions` chosen. */
 const bodyChosen = (regions: Parameters<typeof textWithChoices>[1]): string => {
-  const text = buildEntryConflicts(fieldsConflictData(['body']), conflictFields, 'body').fields[0]
-    .text
+  const text = buildEntryConflicts(fieldsConflictData(['body']), conflictFields).fields[0].text
   if (!text) throw new Error('the body should merge by region')
   return textWithChoices(text, regions)
 }
@@ -827,7 +826,6 @@ describe('round 2 review', () => {
     const first = buildEntryConflicts(
       fieldsConflictData(['body']),
       conflictFields,
-      'body',
       undefined,
       savedValue,
     ).fields[0]
@@ -899,7 +897,7 @@ describe('an entry deleted with field conflicts open', () => {
 describe('an item you removed, whose key a look-alike holds in the form (issue 1264)', () => {
   it('holds "Keep it", saying why, and offers "Mark resolved" for a hand edit', async () => {
     const data = fieldsConflictData(['tagline'])
-    const built = buildEntryConflicts(data, conflictFields, 'body', undefined, savedValue)
+    const built = buildEntryConflicts(data, conflictFields, undefined, savedValue)
     const conflicts = {
       ...built,
       fields: built.fields.map((f) => ({
@@ -915,7 +913,7 @@ describe('an item you removed, whose key a look-alike holds in the form (issue 1
           data={data}
           conflicts={conflicts}
           choices={{}}
-          form={{ value: savedValue, saved: savedValue, bodyField: 'body', update: vi.fn() }}
+          form={{ value: savedValue, saved: savedValue, update: vi.fn() }}
           onChoose={onChoose}
         />
       </CanopyCMSProvider>,

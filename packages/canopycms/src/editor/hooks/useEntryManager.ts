@@ -13,6 +13,10 @@ import {
   resolveHomeEntry,
   withPreviewBranch,
 } from '../editor-utils'
+import { findBodyFieldName } from '../../utils/body-field'
+import { flattenGroupFields } from '../../utils/flatten-group-fields'
+import { isPlainRecord } from '../../validation/field-traversal'
+import { EDITOR_ACTIONS } from '../copy'
 import { isDataOnlyFormat } from '../../utils/format'
 import { withTitleAtPath } from '../../utils/title-field'
 import { getErrorMessage } from '../../utils/error'
@@ -60,6 +64,63 @@ export class SaveApiError extends Error {
     super(serverMessage || `Save failed: ${status}`)
     this.name = 'SaveApiError'
   }
+}
+
+/** @internal Exported for tests. */
+export const BODY_NOT_LOADED_MESSAGE = `These unsaved changes were made without this entry's body, so saving them would overwrite it. Copy what you want to keep, then choose "${EDITOR_ACTIONS.refreshFromServer}" in the entry's menu, on its name (your unsaved edits will be lost).`
+
+interface StoredEntry {
+  dataKeys: ReadonlySet<string>
+  body: string
+}
+
+const storedEntryOf = (doc: unknown): StoredEntry => ({
+  dataKeys: new Set(isPlainRecord(doc) && isPlainRecord(doc.data) ? Object.keys(doc.data) : []),
+  body: isPlainRecord(doc) && typeof doc.body === 'string' ? doc.body : '',
+})
+
+/** Whether `text` is the body `stored`, but for the blank lines a read has around it. */
+const isStoredBody = (text: unknown, stored: string): boolean =>
+  typeof text === 'string' && text.trim() === stored.trim()
+
+/**
+ * What a save of `value` sends. A value made while the body field had another name, such as an old
+ * draft, holds the body under a key neither the schema nor the file has. Without the body field,
+ * that text is sent as the body if the key is `body` or the text is the stored body, and any other
+ * value is refused. Beside a body field that differs from the stored body, a key holding the
+ * stored body means the field was typed into while it showed none, and the save is refused.
+ */
+const writePayloadOf = (entry: EditorEntry, value: FormValue, stored: StoredEntry | undefined) => {
+  if (!entry.format || isDataOnlyFormat(entry.format)) return buildWritePayload(entry, value)
+  const bodyField = findBodyFieldName(entry.schema)
+  const storedBody = stored?.body ?? ''
+  const known = new Set([
+    bodyField,
+    ...flattenGroupFields(entry.schema).map((field) => field.name),
+    ...(stored?.dataKeys ?? []),
+  ])
+  const strays = Object.keys(value).filter((key) => !known.has(key))
+  const misnamed =
+    storedBody.trim() === ''
+      ? undefined
+      : strays.find((key) => isStoredBody(value[key], storedBody))
+  const from = misnamed ?? strays.find((key) => key === 'body')
+
+  if (!(bodyField in value)) {
+    if (from !== undefined) {
+      const { [from]: body, ...rest } = value
+      return buildWritePayload(entry, { ...rest, [bodyField]: body })
+    }
+  } else if (misnamed === undefined) {
+    if (from === undefined || !isStoredBody(value[from], '')) return buildWritePayload(entry, value)
+    const { [from]: _blank, ...rest } = value
+    return buildWritePayload(entry, rest)
+  } else if (isStoredBody(value[bodyField], storedBody)) {
+    return buildWritePayload(entry, value)
+  }
+  throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, [
+    { fieldPath: bodyField, message: BODY_NOT_LOADED_MESSAGE },
+  ])
 }
 
 /**
@@ -338,6 +399,8 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     }
   }, [])
   const entryVersionsRef = useRef<Map<string, number>>(new Map())
+  // Keyed as `entryVersionsRef`.
+  const storedEntriesRef = useRef<Map<string, StoredEntry>>(new Map())
   const versionKey = (branch: string, contentId: string) => `${branch}:${contentId}`
   // PER-BRANCH monotonic tokens guarding every commit of the fetched
   // `BranchView` record above, shared by BOTH the automatic SWR-backed load
@@ -496,15 +559,17 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     const data = await readEntryPayload(entry, requestBranch)
     // Capture OCC version token for next save
     if (entry.contentId && typeof data?.version === 'number' && isCurrent()) {
-      entryVersionsRef.current.set(versionKey(requestBranch, entry.contentId), data.version)
+      const key = versionKey(requestBranch, entry.contentId)
+      entryVersionsRef.current.set(key, data.version)
+      storedEntriesRef.current.set(key, storedEntryOf(data))
     }
-    return normalizeContentPayload(data)
+    return normalizeContentPayload(data, entry.schema)
   }
 
   // The same read as `loadEntry`, minus the token capture. A value read this way can be
   // compared against but never saved against: only `loadEntry` makes an entry saveable.
   const readEntryValue = async (entry: EditorEntry) =>
-    normalizeContentPayload(await readEntryPayload(entry, options.branchName))
+    normalizeContentPayload(await readEntryPayload(entry, options.branchName), entry.schema)
 
   // Read side of the same branch-qualified token map `saveEntry` writes/reads.
   // Deliberately keyed off the CURRENT branch (not a pinned one): callers use
@@ -520,7 +585,6 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     if (!entry.collectionPath) {
       throw new Error('Entry missing collectionPath')
     }
-    const payload = buildWritePayload(entry, value)
     // Pin the branch this save targets (same rationale as loadEntry): the
     // token lookup and the write must agree on the branch even if a switch
     // lands mid-flight.
@@ -542,6 +606,11 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
         "This entry hasn't finished loading, so it can't be saved yet. Reload it and try again (your unsaved edits will be lost).",
       )
     }
+    const payload = writePayloadOf(
+      entry,
+      value,
+      storedEntriesRef.current.get(versionKey(requestBranch, entry.contentId)),
+    )
     const resolving = options.conflictResolutions?.pending(requestBranch, entry.contentId) ?? []
     const writeBody: WriteContentBody = {
       ...(payload as unknown as WriteContentBody),
@@ -562,7 +631,9 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     }
     // Update stored version token from write response
     if (typeof result.data?.version === 'number') {
-      entryVersionsRef.current.set(versionKey(requestBranch, entry.contentId), result.data.version)
+      const key = versionKey(requestBranch, entry.contentId)
+      entryVersionsRef.current.set(key, result.data.version)
+      storedEntriesRef.current.set(key, storedEntryOf(result.data))
     }
     // Warning-level issues from the adopter's validateEntry hook: saved, but surface them
     const validationWarnings = result.data?.validationWarnings
@@ -589,7 +660,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
         withCloseButton: true,
       })
     }
-    return normalizeContentPayload(result.data)
+    return normalizeContentPayload(result.data, entry.schema)
   }
 
   // The branch's entries as the server lists them now, without replacing the list on screen.
@@ -641,12 +712,13 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     const path = entry.slug ? `${entry.collectionPath}/${entry.slug}` : entry.collectionPath
     const writeParams: { branch: string; path: string; entryType?: string } = { branch, path }
     if (entry.entryType) writeParams.entryType = entry.entryType
+    const stored = storedEntriesRef.current.get(versionKey(branch, entry.contentId))
     // The new entry, not the gone one a lagging list may still show at that path.
     const createdHere = (e: EditorEntry) => e.path === entry.path && e.contentId !== entry.contentId
     let result: Awaited<ReturnType<typeof apiClient.content.write>>
     try {
       result = await apiClient.content.write(writeParams, {
-        ...(buildWritePayload(entry, value) as unknown as WriteContentBody),
+        ...(writePayloadOf(entry, value, stored) as unknown as WriteContentBody),
         expectedVersion: null,
       })
       if (isGatewayFailure(result)) throw new UnansweredError()
@@ -893,6 +965,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
       // (see entryVersionsRef), so a late response from the previous branch
       // can't poison the new branch's saves even if it lands after this.
       entryVersionsRef.current.clear()
+      storedEntriesRef.current.clear()
     }
   }, [options.branchName])
 

@@ -488,7 +488,7 @@ Every key, its default and its adopter-facing meaning are in
 
 **Location**: `packages/canopycms/src/schema/`
 
-- `meta-loader.ts` — loads `.collection.json` files, extracts ContentIds from directory names, rejects a `body` field name
+- `meta-loader.ts` — loads `.collection.json` files, extracts ContentIds from directory names
 - `resolver.ts` — `resolveSchema`, the high-level resolution API (`unknownSchema` option)
 - `registry-fingerprint.ts` — `registryFingerprint`, a registry's content digest
 - `schema-unavailable-error.ts` — `SchemaUnavailableError`, thrown for an `unavailable` entry type
@@ -898,7 +898,7 @@ in `server.ts` and `client.ts`. See
 - `markdown-restyle.ts` — `restyleMarkdown`: edited blocks to Prettier's markers, in place
 - `yaml-source-splice.ts` — `spliceSource`, its YAML half
 - `json-source-splice.ts` — `serializeJson`, the JSON half
-- `body-field.ts` — `isBody` validation (`findReservedBodyFieldName`), link-only data (`linkOnlyReferenceData`)
+- `body-field.ts` — `findBodyFieldName`, `isBody` validation, `linkOnlyReferenceData`
 - `title-field.ts` — `isTitle` flag utilities: `resolveEntryTitle`, `titleFieldPath` / `withTitleAtPath`, `findInvalidTitleFields`, `findTitleFieldsInLists`
 - `entry-url.ts` — `computeEntryUrl` (collection plus slug to URL) and `isIndexSlug`
 - `typed-filename.ts` — `parseTypedFilename`, the `{type}.{slug}.{id}.{ext}` grammar
