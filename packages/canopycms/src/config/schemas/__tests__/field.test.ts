@@ -216,6 +216,11 @@ describe('markdown field options: renderAs and mdxAllow', () => {
     ['a srcdoc prop', { components: { Frame: { props: { srcDoc: true } } } }, /always refused/],
     ['an empty value list', { components: { Callout: { props: { type: [] } } } }, /at least 1/],
     ['a false prop rule', { components: { Callout: { props: { type: false } } } }, /./],
+    [
+      'a lower-case component with a wrong value',
+      { components: { callout: { props: { a: 7 } } } },
+      /component name/,
+    ],
     ['a misspelt key', { htmltags: [] }, /Unrecognized key/],
     ['a misspelt component key', { components: { Callout: { prop: {} } } }, /Unrecognized key/],
   ])('refuses %s in mdxAllow', (_label, mdxAllow, message) => {

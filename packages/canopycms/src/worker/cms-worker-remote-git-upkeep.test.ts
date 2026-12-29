@@ -9,7 +9,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { simpleGit, type SimpleGit } from 'simple-git'
 
-import { mockConsole, useLocalGitHubGateway, type MockConsole } from '../test-utils'
+import { openBareRepo, mockConsole, useLocalGitHubGateway, type MockConsole } from '../test-utils'
 import { CmsWorker } from './cms-worker'
 import { ensureRemoteGitConfig } from '../git-manager'
 
@@ -26,7 +26,7 @@ let remoteGitPath: string
 let consoleSpy: MockConsole
 let savedTrace: string | undefined
 
-const bare = (gitDir: string, args: string[]) => simpleGit().raw(['--git-dir', gitDir, ...args])
+const bare = (gitDir: string, args: string[]) => openBareRepo(gitDir).raw([...args])
 
 async function configValue(gitDir: string, key: string): Promise<string> {
   return (await bare(gitDir, ['config', '--get', key])).trim()
@@ -48,7 +48,8 @@ async function counts(gitDir: string): Promise<{ loose: number; packs: number }>
 async function workingClone(remote: string, name: string): Promise<SimpleGit> {
   const dir = path.join(tmpDir, name)
   await simpleGit().clone(remote, dir, ['--branch', 'main'])
-  const git = simpleGit({ baseDir: dir })
+  // simple-git drops an inherited GIT_* it is not told to keep; one test traces a push.
+  const git = simpleGit({ baseDir: dir, allowEnvironment: ['GIT_TRACE'] })
   await git.addConfig('user.name', 'Test Bot')
   await git.addConfig('user.email', 'test@canopycms.test')
   return git

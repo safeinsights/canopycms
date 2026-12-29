@@ -1522,7 +1522,7 @@ describe('CanopyCmsService B1: Lambda and worker see the workspace at the same p
 })
 
 describe('CanopyCmsService B7: git dubious-ownership workaround', () => {
-  it('does NOT rely on GIT_CONFIG_* env (simple-git hard-blocks env config; the fix is the image system gitconfig)', () => {
+  it('does NOT rely on GIT_CONFIG_* env (canopycms never passes it to workspace git; the fix is the image system gitconfig)', () => {
     const template = synth()
     const fns = template.findResources('AWS::Lambda::Function')
     type LambdaProps = { Environment?: { Variables?: Record<string, unknown> } }
@@ -1533,8 +1533,8 @@ describe('CanopyCmsService B7: git dubious-ownership workaround', () => {
     )
     expect(cms).toBeDefined()
     const cmsProps = cms?.Properties as LambdaProps
-    // Deploy-proven 2026-07-24: these were dead config - simple-git refuses
-    // to pass env-based git config to spawned processes. safe.directory is
+    // Deploy-proven 2026-07-24: these were dead config - canopycms drops
+    // env-based git config from the git it runs. safe.directory is
     // set via `git config --system` in Dockerfile.cms.template instead.
     expect(cmsProps.Environment?.Variables?.GIT_CONFIG_COUNT).toBeUndefined()
     expect(cmsProps.Environment?.Variables?.GIT_CONFIG_KEY_0).toBeUndefined()

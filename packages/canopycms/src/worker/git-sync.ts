@@ -1,7 +1,7 @@
 import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { simpleGit } from 'simple-git'
+import type { SimpleGit } from 'simple-git'
 import { BranchMetadataFileManager, getBranchMetadataFileManager } from '../branch-metadata'
 import { BRANCH_META_DIR, BRANCH_META_FILE } from '../branch-metadata-file'
 import { ORPHAN_YOUTH_THRESHOLD_MS } from '../branch-health'
@@ -172,7 +172,7 @@ interface TrackedBranchSummary {
  */
 export async function pushSettingsBranches(
   ctx: GitSyncContext,
-  git: ReturnType<typeof simpleGit>,
+  git: SimpleGit,
   trackedTips: ReadonlyMap<string, string>,
 ): Promise<void> {
   try {
@@ -309,7 +309,7 @@ export async function pushSettingsBranches(
  */
 async function reconcileTrackedBranches(
   ctx: GitSyncContext,
-  git: ReturnType<typeof simpleGit>,
+  git: SimpleGit,
   githubTips: ReadonlyMap<string, string>,
 ): Promise<{
   summary: TrackedBranchSummary

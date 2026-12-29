@@ -2,7 +2,7 @@
  * Zod schemas for collection configuration validation.
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { isAbsolute } from 'pathe'
 
 import { fieldSchema } from './field'

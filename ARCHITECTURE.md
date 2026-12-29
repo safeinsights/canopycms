@@ -199,7 +199,7 @@ Two branch concepts serve different purposes:
 - Both resolved values are baked into the config at service creation, and refreshed per request by `refreshActiveBranch()` in dev mode only, outside a build, with a 5-second cache; only fields the adopter left unset are refreshed.
 - On detached HEAD, or no git repo, dev detection falls back to `defaultBaseBranch ?? 'main'`.
 - Prod never assumes `'main'`: until the worker creates `remote.git`, each request retries the read (`resolvePendingBaseBranch()`) and answers the not-ready 503; a HEAD naming no branch, or a network remote, fails service creation. The value is read once per process; set `defaultBaseBranch` to change it.
-- The Zod schema intentionally leaves `defaultBaseBranch` undefined when unset (`.optional()` defeats the `.default('main')`), which is what makes "unset" detectable for HEAD detection.
+- The config schema refuses a `defaultBaseBranch` that is no valid branch name, and applies no default, so detection can tell it is unset.
 
 **The recorded fork point is immutable.** When a branch workspace is created, the resolved base branch is recorded in `.canopy-meta/branch.json` (`branch.baseBranch`) and never changes. Git operations on an existing branch — commits, submit, PR base — prefer that recorded value over the config, so a developer switching git branches mid-session cannot retarget an existing branch's base.
 
@@ -406,7 +406,7 @@ Glob patterns over logical paths (e.g. `content/posts/**`, never the id-suffixed
 
 Git work is layered so that primitives stay testable and handlers stay readable:
 
-1. **GitManager** wraps simple-git with plain primitives and knows nothing about CanopyCMS concepts, so it can be tested and reused independently. It reads configuration values from the operating mode strategy while owning the logic itself, so strategies stay simple value objects.
+1. **GitManager** wraps simple-git with plain primitives and knows nothing about CanopyCMS concepts, so it can be tested and reused independently. Every instance comes from one [factory](packages/canopycms/src/utils/git-client.ts) that refuses config and `GIT_*` variables it was not given.
 2. **`CanopyServices` git methods** are context-aware: `commitFiles({ context, files, message })` and `submitBranch({ context, message? })` inject the git author from config automatically and take their paths from the `BranchContext` branch resolution already produced. Centralizing the author is the point — a forgotten `ensureAuthor()` produces a cryptic git error, and the pattern appeared in 18+ handlers.
 3. **API handlers** call those service methods and stay focused on workflow: permissions, metadata updates, PR creation.
 
@@ -472,7 +472,7 @@ A user opens or creates a branch, the system resolves or clones its workspace, e
 Saves run through server-side validation in the content write handler:
 
 - **Adopter validation hook**: the config can supply `validateEntry`, which runs before the entry file is written and returns issues at two severities. An `error` rejects the save (HTTP 422 carrying the hook's message, nothing written to disk); a `warning` lets it proceed and rides back on the write response, where the editor surfaces it. This gives adopters site-specific rules — cross-field constraints, content conventions, link policies — enforced for every write, not only for well-behaved clients.
-- **Markdown safety policy**: `mdx` content that runs code as it renders, and unsafe URLs in any markdown, are refused unless the field sets `executable: true`; `renderAs: 'mdx'` extends it to markdown, `mdxAllow` narrows it. Stored code is kept, with a warning, in a field saved unchanged, which only the server can tell; see [markdown-safety.ts](packages/canopycms/src/validation/markdown-safety.ts).
+- **Markdown safety policy**: `mdx` content that runs code, and unsafe URLs and HTML tags in any markdown, are refused unless the field is `executable`; `renderAs: 'mdx'` extends it to markdown, `mdxAllow` narrows it. Stored code is kept, with a warning, in a field saved unchanged, which only the server can tell: [markdown-safety.ts](packages/canopycms/src/validation/markdown-safety.ts).
 - **Entry-link validation**: body content and markdown fields are scanned for `entry:ID` links whose targets no longer exist. These are warnings only; a save is never blocked by a broken inline link (see [Entry Links](#entry-links-inline-content-links)).
 
 **Why a config hook rather than a new integration point?** Adopter touchpoints are deliberately limited to config + Editor + one API route, and `validateEntry` lives inside the existing config touchpoint, so adopters gain a save-time extension point with no new wiring.

@@ -13,7 +13,7 @@ A schema-driven, branch-aware content management system for git-backed, statical
 
 ## Requirements
 
-- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.2.3`, or `16.x` excluding `16.2.x` (see [Known-bad version: Next 16.2.x](#known-bad-version-next-162x)). This is `canopycms-next`'s `next` peer dependency range — installing outside it triggers your package manager's peer-dependency warning.
+- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.5.21`, or `16.x` excluding `16.2.x` (see [Known-bad version: Next 16.2.x](#known-bad-version-next-162x)). This is `canopycms-next`'s `next` peer dependency range — installing outside it triggers your package manager's peer-dependency warning.
 - **React**: `^18.0.0` or `^19.0.0`
 - **Node.js**: `>=22.12.0`, both to consume the published packages and to work in this monorepo (`.nvmrc` pins the major). The packages are ESM-only and reach CommonJS consumers through `require(esm)`, which Node unflagged in 22.12.0, so a CommonJS project cannot load them on anything earlier.
 
@@ -394,7 +394,7 @@ A missing schema or an invalid meta file fails a build or static deploy; a missi
 - `basePath` (`string`, optional) — the deployment prefix your Next app is served under (`'/preview-123'`), matching `next.config`'s `basePath`. CanopyCMS cannot read `next.config`, so state it here or the editor's API requests and preview pane target the un-prefixed root. **Not** `contentStaticParams`'s `basePath`, and not necessarily right for `assetUrl`'s `baseUrl` — see [Deploying under a `basePath`](#deploying-under-a-basepath).
 - `danglingReferences` (`'error' | 'warn'`, default `'error'`) — see [No dangling references](#no-dangling-references).
 - `unauthenticatedStatus` (`401 | 419`, default `401`) — the HTTP status of an unauthenticated API response. Use `419` when your pages sit behind HTTP Basic auth on the editor's origin: on a 401, Chrome drops a root-cached Basic credential.
-- `defaultBaseBranch` (`string`) — the fork point for CMS content branches. Unset, dev uses the checked-out branch and prod the repository's default branch as the CMS worker first cloned it; set it before changing that default, which prod does not follow. It can never be submitted for review, and in `prod` it is read-only in the editor; see [Submitting for Review](#submitting-for-review).
+- `defaultBaseBranch` (`string`) — the fork point for CMS content branches, a valid branch name. Unset, dev uses the checked-out branch and prod the repository's default branch as the CMS worker first cloned it; set it before changing that default, which prod ignores. It is never submitted for review, and in `prod` is read-only in the editor; see [Submitting for Review](#submitting-for-review).
 - `defaultActiveBranch` (`string`, optional) — which workspace the dev server serves content from and which branch the editor opens by default. Auto-detected from the current git branch in dev; falls back to `defaultBaseBranch` in prod.
 - `deploymentName` (`string`, default `'prod'`, `'local'` in dev) — names the settings branch (`canopycms-settings-{deploymentName}`) and fills `{deployment}` in `branchNamespace`. `CANOPYCMS_DEPLOYMENT_NAME` wins over it.
 - `branchNamespace` (`string`, default `'canopycms/{deployment}/'`) — the prefix, ending in `/`, of every branch an editor creates; the GitHub gateway writes no other branch but the settings branch and its `legacyBranches`. `CANOPYCMS_BRANCH_NAMESPACE` wins over it; see [Two deployments, one repository](docs/deploying-to-aws.md#two-deployments-one-repository).
@@ -573,16 +573,16 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`), and `import`/`export`;
-- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
+- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside one, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
 
-Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some.
+Plainly named components (`<Callout type="tip">`) are your code and pass. In other markdown, URLs and HTML tags the editor reads follow these rules. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some.
 
 ```typescript
 { name: 'body', type: 'mdx', isBody: true, executable: true } // editors of this field are code authors
 ```
 
-`executable: true` turns the check off for one field, giving its editors the equivalent of repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
+`executable: true` turns the check off for one field, giving its editors effective repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
 `mdxAllow`, on a field or site-wide in the config, narrows what MDX passes, never widens it; a field's keys replace the site's:
 

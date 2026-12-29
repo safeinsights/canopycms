@@ -10,7 +10,7 @@
  * drift into disagreeing about which URLs are acceptable.
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { isHttpUrlOrSameOriginPath } from '../../utils/sanitize-href'
 

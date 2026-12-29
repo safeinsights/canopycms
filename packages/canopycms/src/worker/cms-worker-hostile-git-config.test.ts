@@ -85,7 +85,10 @@ type WorkerInternals = {
 }
 
 function bare(gitDir: string): SimpleGit {
-  return simpleGit({ config: ['safe.bareRepository=all'] }).env({
+  return simpleGit({
+    config: ['safe.bareRepository=all'],
+    allowEnvironment: ['GIT_DIR'],
+  }).env({
     PATH: process.env.PATH ?? '',
     HOME: process.env.HOME ?? '',
     GIT_DIR: gitDir,

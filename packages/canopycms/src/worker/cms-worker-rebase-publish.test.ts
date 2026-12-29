@@ -30,12 +30,12 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simpleGit, type SimpleGit } from 'simple-git'
 
 import { BranchMetadataFileManager } from '../branch-metadata'
 import { listTasks } from '../task-queue/cms-task-queue'
-import { initTestRepo, mockConsole } from '../test-utils'
+import { pathWithGitFailingOnce, openBareRepo, initTestRepo, mockConsole } from '../test-utils'
 import type { BranchPolicyDescription } from './branch-policy'
 import { CmsWorker } from './cms-worker'
 
@@ -139,16 +139,13 @@ async function createPublishSetup(tmpDir: string, branchName: string): Promise<P
 
   const remoteSha = async (ref: string): Promise<string | null> => {
     try {
-      return (
-        await simpleGit().raw(['--git-dir', remoteGitPath, 'rev-parse', '--verify', ref])
-      ).trim()
+      return (await openBareRepo(remoteGitPath).raw(['rev-parse', '--verify', ref])).trim()
     } catch {
       return null
     }
   }
 
-  const remoteLog = (ref: string) =>
-    simpleGit().raw(['--git-dir', remoteGitPath, 'log', ref, '--format=%s'])
+  const remoteLog = (ref: string) => openBareRepo(remoteGitPath).raw(['log', ref, '--format=%s'])
 
   return {
     workspacePath,
@@ -303,6 +300,76 @@ describe('CmsWorker.rebaseActiveBranches() publishes rewritten history', () => {
     expect(rebasedTip).not.toBe(published)
     expect(await setup.remoteSha('refs/heads/feature-other-mount')).toBe(rebasedTip)
     expect((await readMeta(setup.branchPath))?.rebaseFailure).toBeUndefined()
+  })
+
+  it('publishes a rebase whose git was killed after it finished', async () => {
+    const s = await createPublishSetup(tmpDir, 'feature')
+    await s.commitToBranch({ 'mine.txt': 'mine\n' })
+    await s.submit()
+    await writeMeta(s.branchPath, s.contentBranchesPath)
+    const published = await s.remoteSha('refs/heads/feature')
+    await s.advanceBase({ 'theirs.txt': 'theirs\n' })
+
+    vi.stubEnv('PATH', await pathWithGitFailingOnce(tmpDir, ' rebase ', 'killed-after'))
+    try {
+      await runRebase(makeWorker(s.workspacePath))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    // Not vacuous: the shim marks that it was asked, and died.
+    await expect(fs.access(path.join(tmpDir, 'bin', 'spent'))).resolves.toBeUndefined()
+    const head = (await s.branchGit.revparse(['HEAD'])).trim()
+    expect(head).not.toBe(published)
+    expect(await s.remoteSha('refs/heads/feature')).toBe(head)
+    expect((await readMeta(s.branchPath))?.historyRewrittenFrom).toBe(published)
+    await s.commitToBranch({ 'more.txt': 'more\n' })
+    await expect(s.submit()).resolves.toBeUndefined()
+  })
+
+  it('publishes nothing from a rebase killed with HEAD detached on the base', async () => {
+    const s = await createPublishSetup(tmpDir, 'feature')
+    await s.commitToBranch({ 'mine.txt': 'mine\n' })
+    await s.submit()
+    await writeMeta(s.branchPath, s.contentBranchesPath)
+    const published = await s.remoteSha('refs/heads/feature')
+    await s.advanceBase({ 'theirs.txt': 'theirs\n' })
+    const base = await s.remoteSha(`refs/heads/${BASE_BRANCH}`)
+
+    const instead = `checkout -q --detach ${base}`
+    vi.stubEnv('PATH', await pathWithGitFailingOnce(tmpDir, ' rebase ', { instead }))
+    try {
+      await runRebase(makeWorker(s.workspacePath))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    // The state the test is about: moved, holding base, and no rebase on record.
+    expect((await s.branchGit.revparse(['HEAD'])).trim()).toBe(base)
+    expect(await s.remoteSha('refs/heads/feature')).toBe(published)
+    expect((await readMeta(s.branchPath))?.historyRewrittenFrom).toBeUndefined()
+    expect((await readMeta(s.branchPath))?.rebaseFailure).toBeDefined()
+  })
+
+  it('reports a rebase killed before it did anything, and leaves the branch where it was', async () => {
+    const s = await createPublishSetup(tmpDir, 'feature')
+    await s.commitToBranch({ 'mine.txt': 'mine\n' })
+    await s.submit()
+    await writeMeta(s.branchPath, s.contentBranchesPath)
+    const published = await s.remoteSha('refs/heads/feature')
+    await s.advanceBase({ 'theirs.txt': 'theirs\n' })
+
+    vi.stubEnv('PATH', await pathWithGitFailingOnce(tmpDir, ' rebase '))
+    try {
+      await runRebase(makeWorker(s.workspacePath))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    expect((await s.branchGit.revparse(['HEAD'])).trim()).toBe(published)
+    expect(await s.remoteSha('refs/heads/feature')).toBe(published)
+    expect((await readMeta(s.branchPath))?.historyRewrittenFrom).toBeUndefined()
+    expect((await readMeta(s.branchPath))?.rebaseFailure).toBeDefined()
   })
 
   it('keeps the marker at the originally published commit across a second rebase', async () => {

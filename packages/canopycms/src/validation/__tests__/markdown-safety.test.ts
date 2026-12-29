@@ -230,8 +230,139 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     expect(md('<javascript:alert(1)>')).toHaveLength(1)
   })
 
-  it('treats braces, imports and tags as text, which markdown renders as text', () => {
+  it('treats braces, imports and components as text, which markdown renders as text', () => {
     expect(md('import x from "y"\n\n{fetch()} <Callout>x</Callout>')).toEqual([])
+  })
+
+  it.each([
+    ['a tag', '<script>x</script>'],
+    ['an attribute', '<div onclick="x">y</div>'],
+    ['a tag that parses once trimmed', '\u00a0<div>\n\n<iframe src="/x" />\n\n</div>'],
+    ['a tag in a table cell', '| a |\n| - |\n| x <iframe src="/x" /> |'],
+    ['a tag with CRLF line endings', 'One\r\n\r\n<iframe\r\nsrc="/x"\r\n/>'],
+  ])('refuses %s that the base policy refuses', (_label, source) => {
+    expect(md(source)).not.toEqual([])
+  })
+
+  it.each([
+    ['tags the base policy accepts', 'H<sub>2</sub>O <a href="/x" class="y">z</a>'],
+    ['a tag in code', 'Use `<iframe src="x">`.\n\n```html\n<script>x</script>\n```'],
+    ['an escaped tag', 'Use \\<iframe src="x" /> here.'],
+    ['a tag in a comment', 'Text\n\n<!-- <iframe src="x" /> -->\n\nMore'],
+    ['a void tag that MDX cannot parse', 'One<br>two'],
+    ['a stray brace or bracket', 'if (a < b) { return }'],
+    ['an autolink', 'See <https://example.com/x>.'],
+    ['a placeholder in angle brackets', 'Set <name> to a value.'],
+    ['a component with any prop', '<Chart onSelect="x" data-x="y" />'],
+  ])('accepts %s', (_label, source) => {
+    expect(md(source)).toEqual([])
+  })
+
+  it.each([
+    ['tags', '<b>'.repeat(20_000) + 'x' + '</b>'.repeat(20_000)],
+    ['an expression', `{${'['.repeat(20_000)}${']'.repeat(20_000)}} <b>x</b>`],
+  ])('refuses a body with %s nested too deeply to check', (_label, source) => {
+    expect(md(source)[0]?.message).toMatch(/too complex to check/)
+  })
+
+  it.each([
+    ['an expression', '{"' + '}'.repeat(40_000)],
+    ['an export', 'export const a = `\n' + '\n'.repeat(40_000)],
+  ])('caps the reading of %s that never ends', (_label, source) => {
+    const started = performance.now()
+    expect(md(`${source}<b>x</b>`)[0]?.message).toMatch(/too complex to check/)
+    expect(performance.now() - started).toBeLessThan(20_000)
+  })
+
+  it.each([
+    ['a no-break space', '\u00a0'],
+    ['an em space', '\u2003'],
+    ['a form feed', '\f'],
+    ['a line separator', '\u2028'],
+  ])('refuses a tag with %s before its name', (_label, space) => {
+    expect(md(`<${space}iframe src="/x" />`)).toHaveLength(1)
+  })
+
+  it('accepts a long expression that ends, beside a tag', () => {
+    const rows = Array.from({ length: 400 }, (_, i) => `{ name: "item ${i}", size: 3 },`)
+    expect(md(`<b>x</b>\n\n{[\n${rows.join('\n')}\n]}`)).toEqual([])
+  })
+
+  it('accepts template syntax that is no expression, beside a tag', () => {
+    const prose = 'Prose with {braces} and {{ site.url }} in it.\n\n'.repeat(2_000)
+    expect(md(`{% include note.html %}\n\n<b>x</b>\n\n${prose}`)).toEqual([])
+  })
+
+  it.each([
+    ['{% note %}', 80],
+    ['{# note #}', 80],
+    ['{{@index}}', 80],
+  ])('accepts %s throughout a long body, beside a tag', (syntax, kilobytes) => {
+    const paragraph = `${syntax} starts this line.\n\n`
+    const body = paragraph.repeat(Math.ceil((kilobytes * 1024) / paragraph.length))
+    expect(md(`<b>x</b>\n\n${body}`)).toEqual([])
+  })
+
+  it.each([
+    ['a tag', '<iframe src="/x" />'],
+    ['an event handler', '<a onclick="x"></a>'],
+  ])('finds %s in a tag only the brace-counting syntax reads', (_label, inner) => {
+    const body = `<b title={"{"} /> \`"}>${inner}</b>\n\``
+    expect(md(body)).not.toEqual([])
+    expect(mdx(body)).not.toEqual([])
+  })
+
+  it('reads on past a brace inside a string or comment', () => {
+    for (const code of ['"\\u{1F600}"', '"}"', '/* } */ 1', '`}`', '[{ a: "}" }]']) {
+      expect(md(`{${code}} <iframe src="/x" />`)).toHaveLength(1)
+    }
+  })
+
+  it('keeps a stored field too complex to check, saved unchanged', () => {
+    const fields: EntrySchema = [{ name: 'notes', type: 'markdown' }]
+    const find = (notes: string) => findMarkdownSafetyIssues(fields, 'json', { notes })
+    const stored = '<b>'.repeat(20_000) + 'x' + '</b>'.repeat(20_000)
+    expect(splitByStored(find(stored), find(stored)).refused).toEqual([])
+    expect(splitByStored(find(`${stored}!`), find(stored)).refused).toHaveLength(1)
+  })
+
+  it('shares one reading limit between the strings of an entry', () => {
+    const fields: EntrySchema = [
+      { name: 'notes', type: 'markdown', list: true },
+      { name: 'more', type: 'markdown' },
+    ]
+    const costly = `<b>x</b>\n\nexport const a = [${'1,\n\n'.repeat(1_000)}`
+    const find = (data: Record<string, unknown>) =>
+      findMarkdownSafetyIssues(fields, 'json', data).map((finding) => finding.fieldPath)
+    expect(find({ notes: [costly], more: costly })).toEqual([])
+    expect(find({ notes: Array.from({ length: 8 }, () => costly), more: costly })).toContain('more')
+  })
+
+  it('reads no code in a body without a tag', () => {
+    expect(md('{"' + '}'.repeat(40_000))).toEqual([])
+  })
+
+  it.each([
+    ['md', md],
+    ['mdx', mdx],
+  ])('reads a footnote label as the editor does, as text and tags, in %s', (_dialect, check) => {
+    const label = '[^<canvas{...{}}tabindex="0">x</canvas>]'
+    expect(check(`\`x\n${label}: a\n\`\n\n| \`a | ${label} | \` |\n|---|---|---|`)).not.toEqual([])
+  })
+
+  it('refuses in MDX too a tag that parses once trimmed', () => {
+    // As given, the tag sits in code; trimmed, it does not.
+    const body = '\ufeff\u000b1. \n\t```\n<iframe />```>'
+    expect(mdx(body)).not.toEqual([])
+  })
+
+  it('names the tag, its line and what to do', () => {
+    expect(md('One\n\n<iframe src="/x" />')).toEqual([
+      expect.objectContaining({
+        line: 3,
+        message: expect.stringMatching(/^The <iframe> tag is not allowed.*as code.*\(line 3\)$/),
+      }),
+    ])
   })
 })
 
@@ -274,7 +405,7 @@ describe('findMarkdownSafetyIssues', () => {
     ).toEqual([])
   })
 
-  it('checks a markdown field as markdown: links only', () => {
+  it('checks a markdown field as markdown: braces are text, links are checked', () => {
     expect(findMarkdownSafetyIssues(schema, 'json', { notes: '{x()}' })).toEqual([])
     expect(
       findMarkdownSafetyIssues(schema, 'json', { notes: '[x](javascript:alert(1))' }).map(
@@ -496,7 +627,6 @@ describe('a markdown field with renderAs: mdx', () => {
   it.each([
     ['an expression', 'Total: {count}'],
     ['an import', "import X from './x'"],
-    ['a script tag', '<script>alert(1)</script>'],
     ['a member-expression component', '<motion.div />'],
   ])('refuses %s, as an mdx field does', (_label, source) => {
     expect(paths({ summary: source })).toEqual(['summary'])
