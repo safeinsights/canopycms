@@ -6,12 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simpleGit } from 'simple-git'
 
 import { stageBranchWorkspace } from './branch-provisioning'
+import { BranchProvisioningBusyError } from './branch-provisioning'
 import { BranchMetadataCorruptError, BranchMetadataFileManager } from './branch-metadata'
-import { ContentStore, EntryGoneError } from './content-store'
+import { ContentIdIndex } from './content-id-index'
+import { ContentStore, ContentStoreError, EntryGoneError } from './content-store'
 import { defineCanopyTestConfig } from './config-test'
+import { CommentStore } from './comment-store'
 import { createCanopyContext } from './context'
 import { createEntrySchemaRegistry } from './entry-schema-registry'
+import { RemoteNotReadyError } from './git-manager'
+import { MergeConflictStore } from './merge-conflicts'
 import type { ContentId, LogicalPath, PhysicalPath, Slug } from './paths'
+import { BaseBranchUnresolvedError } from './utils/base-branch'
 import { withContentWriteLock } from './utils/content-write-lock'
 import { ProvisionLog } from './utils/provision-log'
 import { SchemaOps } from './schema/schema-store'
@@ -326,6 +332,70 @@ describe('symbolic links in a branch workspace', () => {
     expect(await fs.readFile(path.join(outside, 'meta.json'), 'utf8')).not.toContain(ID)
   })
 
+  it('takes a multi-segment content root as linked when a directory above it is', async () => {
+    await fs.mkdir(path.join(outside, 'cms'))
+    await fs.rename(path.join(root, 'content'), path.join(outside, 'cms/content'))
+    await fs.symlink(path.join(outside, 'cms'), path.join(root, 'cms'))
+    const cache = services.branchSchemaCache
+    for (const load of [
+      () => cache.getSchema(root, registry, 'cms/content'),
+      () => cache.resolveAndPersist(root, registry, 'cms/content'),
+    ]) {
+      await expect(load()).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    }
+    vi.stubEnv('CANOPY_BUILD_MODE', 'true')
+    for (const load of [
+      () => cache.getSchema(root, registry, 'cms/content'),
+      () => cache.resolveAndPersist(root, registry, 'cms/content'),
+    ]) {
+      await expect(load()).rejects.toThrow(/The content root cms\/content is a symbolic link/)
+    }
+  })
+
+  it('reads a linked root .collection.json as none', async () => {
+    await writeJson(path.join(outside, 'meta.json'), { label: SECRET, entries: postEntries })
+    await fs.rm(path.join(root, 'content/.collection.json'))
+    await fs.symlink(path.join(outside, 'meta.json'), path.join(root, 'content/.collection.json'))
+    const ops = new SchemaOps(path.join(root, 'content'), registry, services, root)
+    expect(await ops.readRootCollectionMeta()).toBeNull()
+    const { schema } = await services.branchSchemaCache.getSchema(root, registry, 'content')
+    expect(JSON.stringify(schema)).not.toContain(SECRET)
+  })
+
+  it('takes no lock through a link, whether the state directory or the lock is one', async () => {
+    const meta = path.join(root, '.canopy-meta')
+    const elsewhere = path.join(outside, 'state')
+    await fs.mkdir(path.join(elsewhere, 'content-write.lock'), { recursive: true })
+    const before = await snapshot(outside)
+    await fs.symlink(
+      path.join(elsewhere, 'content-write.lock'),
+      path.join(meta, 'content-write.lock'),
+    )
+    await expect(withContentWriteLock(root, async () => {})).rejects.toThrow(
+      /^\.canopy-meta\/content-write\.lock is a symbolic link/,
+    )
+    await fs.rm(meta, { recursive: true })
+    await fs.symlink(elsewhere, meta)
+    await expect(withContentWriteLock(root, async () => {})).rejects.toThrow(/symbolic link/)
+    const ops = new SchemaOps(path.join(root, 'content'), registry, services, root)
+    await expect(ops.updateOrder('content' as LogicalPath, [ID])).rejects.toThrow(
+      /where its content or metadata belongs/,
+    )
+    expect(await snapshot(outside)).toEqual(before)
+  })
+
+  it('reads linked comments and conflict records as none', async () => {
+    const thread = { id: 't', comments: [{ text: SECRET }] }
+    await writeJson(path.join(outside, 'comments.json'), { version: 1, threads: { t: thread } })
+    await writeJson(path.join(outside, 'merge-conflicts.json'), { schema: 1, entries: {} })
+    for (const name of ['comments.json', 'merge-conflicts.json']) {
+      await fs.symlink(path.join(outside, name), path.join(root, '.canopy-meta', name))
+    }
+    expect(await new CommentStore(root).listThreadsStrict()).toEqual([])
+    expect((await new CommentStore(root).load()).threads).toEqual({})
+    expect(await new MergeConflictStore(root).read()).toBeNull()
+  })
+
   describe('linked branch metadata', () => {
     beforeEach(() => addBranch('feature', { allowedUsers: ['someone-else'] }))
     const relink = async (what: string, target: string) => {
@@ -449,9 +519,93 @@ describe('symbolic links in a branch workspace', () => {
       }
     })
 
-    it('a damaged branch reads as a missing one, whoever asks', async () => {
+    it('listings name neither a server path nor the content', async () => {
+      const ctx = await context()
+      vi.spyOn(services.branchSchemaCache, 'getSchema').mockRejectedValue(
+        new Error(`${SECRET} at ${tmp}`),
+      )
+      for (const run of [() => ctx.listEntries(), () => ctx.buildContentTree()]) {
+        const { err, log } = await failure(run)
+        expect(err).toContain('Content listing could not be read')
+        expect(err).toContain('UNREADABLE')
+        expect(err).not.toContain(tmp)
+        expect(err).not.toContain(SECRET)
+        expect(log).toContain(SECRET)
+      }
+    })
+
+    it('a build keeps the original error', async () => {
+      const ctx = await context()
+      const original = new Error(`${SECRET} at ${tmp}`)
+      vi.stubEnv('CANOPY_BUILD_MODE', 'true')
+      vi.spyOn(services.branchSchemaCache, 'getSchema').mockRejectedValue(original)
+      await expect(ctx.listEntries()).rejects.toBe(original)
+      await expect(ctx.read({ entryPath: POSTS, slug: 'hello' })).rejects.toBe(original)
+    })
+
+    it.each([
+      [
+        'a remote that is not there',
+        (at: string) => new RemoteNotReadyError(at, { message: 'm', at: 'now', current: true }),
+        RemoteNotReadyError,
+      ],
+      [
+        'an unknown base branch',
+        (at: string) => new BaseBranchUnresolvedError(`git said ${at}.`),
+        BaseBranchUnresolvedError,
+      ],
+      ['any other failure', (at: string) => new Error(at), ContentStoreError],
+    ])('%s keeps its class and loses its path', async (_what, make, type) => {
+      const refused = async () => {
+        throw make(tmp)
+      }
+      const ctx = await context()
+      vi.spyOn(services.branchSchemaCache, 'getSchema').mockImplementation(refused)
+      vi.spyOn(services, 'resolvePendingBaseBranch').mockImplementation(refused)
+      for (const run of [() => ctx.listEntries(), context]) {
+        const { log } = await failure(run)
+        expect(log).toContain(tmp)
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const err = await run().catch((e: unknown) => e)
+        logged.mockRestore()
+        expect(err).toBeInstanceOf(type)
+        expect(JSON.stringify({ ...(err as Error), m: (err as Error).message })).not.toContain(tmp)
+        if (err instanceof RemoteNotReadyError) {
+          expect(err.workerStartupFailure).toMatchObject({ current: true })
+        }
+      }
+    })
+
+    it('a workspace still being made says so', async () => {
+      const ctx = await context()
+      const busy = new BranchProvisioningBusyError('main')
+      vi.spyOn(services.branchSchemaCache, 'getSchema').mockRejectedValue(busy)
+      await expect(ctx.listEntries()).rejects.toBe(busy)
+    })
+
+    it("leaves the framework's own errors from extractUser alone", async () => {
+      const dynamic = new Error('dynamic usage')
+      await expect(
+        createCanopyContext({
+          services,
+          extractUser: () => Promise.reject(dynamic),
+        }).getContext(),
+      ).rejects.toBe(dynamic)
+    })
+
+    it.each([
+      ['damaged', (file: string) => fs.writeFile(file, '{')],
+      ['unreadable', (file: string) => fs.chmod(file, 0)],
+      [
+        'a directory',
+        async (file: string) => {
+          await fs.rm(file)
+          await fs.mkdir(file)
+        },
+      ],
+    ])('a branch whose metadata is %s reads as a missing one', async (_what, damage) => {
       await addBranch('feature', { allowedUsers: ['someone-else'] })
-      await fs.writeFile(path.join(branchRootOf('feature'), '.canopy-meta/branch.json'), '{')
+      await damage(path.join(branchRootOf('feature'), '.canopy-meta/branch.json'))
       const ctx = await context()
       const ask = async (branch: string) => [
         (await failure(() => ctx.read({ entryPath: POSTS, slug: 'hello', branch }))).err.replaceAll(
@@ -464,6 +618,44 @@ describe('symbolic links in a branch workspace', () => {
       ]
       expect(await ask('feature')).toEqual(await ask('never-created'))
     })
+  })
+})
+
+describe('links the ID index meets', () => {
+  let root: string
+  beforeEach(async () => {
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'canopycms-index-')))
+    await fs.mkdir(path.join(root, 'branch/content/posts'), { recursive: true })
+    await fs.mkdir(path.join(root, 'other/content'), { recursive: true })
+    await fs.writeFile(path.join(root, `other/content/post.theirs.${ID}.json`), '{}')
+  })
+  afterEach(() => fs.rm(root, { recursive: true, force: true }))
+
+  const indexed = async (start: string) => {
+    const index = new ContentIdIndex(path.join(root, 'branch'))
+    await index.buildFromFilenames(start)
+    return index.getAllLocations().map((l) => l.relativePath)
+  }
+
+  it('skips a linked file and a linked directory', async () => {
+    const content = path.join(root, 'branch/content')
+    await fs.writeFile(path.join(content, `posts/post.mine.${ID}.json`), '{}')
+    await fs.symlink(
+      path.join(root, `other/content/post.theirs.${ID}.json`),
+      path.join(content, `posts/post.a.${LINKED_ID}.json`),
+    )
+    await fs.symlink(path.join(root, 'other/content'), path.join(content, 'a'))
+    expect(await indexed('content')).toEqual([`content/posts/post.mine.${ID}.json`])
+  })
+
+  it.each([
+    ['the content root', 'content', 'content', '../other/content'],
+    ['the content root, to the workspaces', 'content', 'content', '..'],
+    ['a directory above the content root', 'cms/content', 'cms', '../other'],
+  ])('finds nothing where %s is a link', async (_what, start, link, target) => {
+    await fs.rm(path.join(root, 'branch/content'), { recursive: true })
+    await fs.symlink(target, path.join(root, 'branch', link))
+    expect(await indexed(start)).toEqual([])
   })
 })
 

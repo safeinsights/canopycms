@@ -31,7 +31,6 @@ import type { BranchContext } from './types'
 import type { FlatSchemaItem } from './config'
 import { isDeployedStatic, isBuildMode, readsFromCheckout, STATIC_DEPLOY_USER } from './build-mode'
 import { createContentReaderInternal } from './content-reader'
-import { BranchMetadataCorruptError } from './branch-metadata-error'
 import { ContentStoreError } from './content-store'
 import { withSafeReadErrors } from './read-error'
 import {
@@ -59,7 +58,7 @@ import {
 } from './content-listing'
 import { createDebugLogger } from './utils/debug'
 import { baseBranchOf } from './utils/base-branch'
-import { getErrorMessage } from './utils/error'
+import { getErrorMessage, redactCredentials } from './utils/error'
 import { canopyLogError } from './utils/logger'
 import { readEntrySibling } from './utils/sibling-file'
 import { CONTEXT_USER_ID } from './system-users'
@@ -113,11 +112,11 @@ async function loadExistingBranch(
   } catch (err) {
     if (namesNoWorkspace(err)) return null
     // Its access list cannot be read, so the caller must not learn that the branch exists.
-    if (err instanceof BranchMetadataCorruptError) {
-      canopyLogError('CanopyCMS: a requested branch reads as missing:', getErrorMessage(err))
-      return null
-    }
-    throw err
+    canopyLogError(
+      'CanopyCMS: a requested branch reads as missing:',
+      redactCredentials(getErrorMessage(err)),
+    )
+    return null
   }
 }
 
@@ -353,8 +352,11 @@ export function createCanopyContext(options: CanopyContextOptions) {
     // Dev mode follows the developer's git HEAD (no-op in prod/static or when
     // defaultActiveBranch is explicit). Same contract as the HTTP API handler —
     // switching branches mid-session updates what getCanopy() serves.
-    await services.refreshActiveBranch()
-    await services.resolvePendingBaseBranch()
+    // Only these two are wrapped: the errors a framework throws from `extractUser` must reach it.
+    await withSafeReadErrors(services.config, 'The active branch', async () => {
+      await services.refreshActiveBranch()
+      await services.resolvePendingBaseBranch()
+    })
     const user = await getUser()
 
     // Read once, so every read and listing in this request agrees on it even if

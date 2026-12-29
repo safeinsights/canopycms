@@ -915,7 +915,7 @@ in `server.ts` and `client.ts`. See
 - `git.ts` — `detectHeadBranch`, `readHeadBranch`, `resolveBaseBranch`, `isNonFastForwardRejection`, `workflowPushRefusalFile`, `isRebaseInProgress`, `readHeadCommitFromFiles`, `CANOPY_META_DIR`, `isCanopyInternalPath`, `stageAllExceptCanopyState`
 - `base-branch.ts` — `baseBranchOf`, resolved base branch; prod throws `BaseBranchUnresolvedError`
 - `fs.ts` — `filePathExists`
-- `contained-file.ts` — `readContainedFile`, `openRegularFile`, `isUnlinkedWithin`, `assertUnlinkedStateDir`
+- `contained-file.ts` — `readContainedFile`, `openRegularFile`, `isUnlinkedWithin`, `assertUnlinkedState`
 - `sibling-file.ts` — `readEntrySibling`, `readRegularFile`, `SiblingFileError`
 - `sanitize-href.ts` — `sanitizeHref` for content, `isHttpUrlOrSameOriginPath` for config, `neutralizeImplicitOffOrigin`
 - `editor-path.ts` — `isEditorPath`

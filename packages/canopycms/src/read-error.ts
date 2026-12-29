@@ -5,6 +5,7 @@
  * and the server log keeps the cause. A build reads the developer's own checkout and gets the
  * error itself.
  */
+import { BranchProvisioningBusyError } from './branch-provisioning'
 import { readsFromCheckout } from './build-mode'
 import type { CanopyConfig } from './config'
 import { ContentStoreError } from './content-store-error'
@@ -27,8 +28,7 @@ export async function withSafeReadErrors<T>(
       readsFromCheckout(config) ||
       err instanceof ContentStoreError ||
       err instanceof SiblingFileError ||
-      err instanceof RemoteNotReadyError ||
-      err instanceof BaseBranchUnresolvedError
+      err instanceof BranchProvisioningBusyError
     ) {
       throw err
     }
@@ -36,6 +36,13 @@ export async function withSafeReadErrors<T>(
       `CanopyCMS: could not read ${JSON.stringify(what)}:`,
       redactCredentials(getErrorMessage(err)),
     )
+    // Callers answer these two by class, so the class stays and only the text changes.
+    if (err instanceof RemoteNotReadyError) {
+      throw new RemoteNotReadyError('the remote repository', err.workerStartupFailure)
+    }
+    if (err instanceof BaseBranchUnresolvedError) {
+      throw new BaseBranchUnresolvedError('the base branch could not be resolved.')
+    }
     throw new ContentStoreError(
       `${what} could not be read; the server log has the cause`,
       'UNREADABLE',

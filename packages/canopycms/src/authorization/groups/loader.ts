@@ -8,7 +8,7 @@ import { GroupsFileSchema, type InternalGroup, type GroupsFile } from './schema'
 import type { OperatingMode } from '../../operating-mode'
 import { operatingStrategy } from '../../operating-mode'
 import { RESERVED_GROUPS } from '../helpers'
-import { mutateSettingsJsonFile } from '../settings-file-store'
+import { mutateSettingsJsonFile, settingsReadError } from '../settings-file-store'
 import type { OccWriteResult } from '../../utils/occ-json-write'
 
 function getGroupsFilePath(branchRoot: string, mode: OperatingMode): string {
@@ -31,7 +31,7 @@ export async function loadGroupsFile(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return null
     }
-    throw error
+    throw settingsReadError('The groups file', error)
   }
 }
 

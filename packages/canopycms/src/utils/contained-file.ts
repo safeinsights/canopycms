@@ -62,12 +62,15 @@ export async function isUnlinkedWithin(root: string, target: string): Promise<bo
 }
 
 /**
- * Refuses to write in `dir`, a directory Canopy keeps its own state in under `root`, when it is a
- * link: a checkout can leave one there, and the write would land wherever it leads.
+ * Refuses to write at `target`, a file or directory of Canopy's own state under `root`, when it is
+ * a link or is reached through one: a checkout can leave one there, and the write would land
+ * wherever it leads.
  */
-export async function assertUnlinkedStateDir(root: string, dir: string): Promise<void> {
-  if (await isUnlinkedWithin(root, dir)) return
-  throw new Error(`${path.relative(root, dir)} is a symbolic link, so nothing is written there`)
+export async function assertUnlinkedState(root: string, target: string): Promise<void> {
+  if (await isUnlinkedWithin(root, target)) return
+  throw new Error(
+    `${path.relative(root, target)} is a symbolic link, or is reached through one, so nothing is written there`,
+  )
 }
 
 /** A regular file as one open saw it. */

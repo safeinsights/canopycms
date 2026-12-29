@@ -898,6 +898,10 @@ const repairContentDuplicatesHandler = async (
             for (const droppedPath of dup.droppedPaths) {
               const droppedAbs = path.join(dirPath, droppedPath)
               const archivedName = `.duplicate-content-id.${stamp}.${path.basename(droppedPath)}`
+              // The scan skipped links, but a checkout can replace a directory after it.
+              if (!(await isUnlinkedWithin(dirPath, droppedAbs))) {
+                throw new Error(`${droppedPath} is a symbolic link, or is reached through one`)
+              }
               await fs.rename(droppedAbs, path.join(path.dirname(droppedAbs), archivedName))
               // Repo-relative, not a bare basename: duplicates in several
               // collections all archive to similar-looking names, and

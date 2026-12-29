@@ -33,7 +33,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import path from 'node:path'
 
-import { assertUnlinkedStateDir } from './contained-file'
+import { assertUnlinkedState } from './contained-file'
 import { getErrorMessage, isNodeError } from './error'
 import { canopyLogWarn } from './logger'
 import { tryAcquireProvisioningLock, type OnLockCompromised } from './provisioning-lock'
@@ -109,7 +109,10 @@ export async function tryAcquireContentWriteLock(
   branchRoot: string,
   onCompromised?: OnLockCompromised,
 ): Promise<() => Promise<void>> {
-  await assertUnlinkedStateDir(path.resolve(branchRoot), lockTargetDir(branchRoot))
+  await assertUnlinkedState(
+    path.resolve(branchRoot),
+    path.join(lockTargetDir(branchRoot), CONTENT_WRITE_LOCK_NAME),
+  )
   return tryAcquireProvisioningLock(
     lockTargetDir(branchRoot),
     CONTENT_WRITE_LOCK_NAME,

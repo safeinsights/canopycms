@@ -130,6 +130,25 @@ interface MemoizedSnapshot {
 }
 
 /**
+ * Refuses a content root that is a link, or is reached through one. A branch then has no content;
+ * the checkout is the developer's own, so a build says what is wrong instead of publishing nothing.
+ */
+async function assertContentRoot(
+  branchRoot: string,
+  contentRootName: string,
+  options: { fromCheckout: boolean },
+): Promise<void> {
+  if (await isUnlinkedWithin(branchRoot, path.join(branchRoot, contentRootName))) return
+  if (options.fromCheckout) {
+    throw new Error(
+      `The content root ${contentRootName} is a symbolic link, or is reached through one. ` +
+        `CanopyCMS does not follow links in content, so make it a directory.`,
+    )
+  }
+  throw new ContentStoreError(`Content not found: ${contentRootName}`, 'NOT_FOUND')
+}
+
+/**
  * Names one version of a file. Every write of the schema cache renames a new temp file into
  * place, so a rewrite always changes the inode, whatever token or content it carries.
  */
@@ -274,12 +293,8 @@ export class BranchSchemaCache {
     contentRootName: string,
   ): Promise<ResolvedBranchSchema> {
     const contentRoot = path.join(branchRoot, contentRootName)
-    // A content root that is a link leads outside the branch, so the branch has no content.
-    if (!(await isUnlinkedWithin(branchRoot, contentRoot))) {
-      throw new ContentStoreError(`Content not found: ${contentRootName}`, 'NOT_FOUND')
-    }
-
     const fromCheckout = this.readsCheckout(branchRoot)
+    await assertContentRoot(branchRoot, contentRootName, { fromCheckout })
 
     if (fromCheckout && isBuildMode()) {
       return this.resolveForBuild(branchRoot, entrySchemaRegistry, contentRootName)
@@ -387,6 +402,7 @@ export class BranchSchemaCache {
   ): Promise<ResolvedBranchSchema> {
     const { fromCheckout } = options
     const contentRoot = path.join(branchRoot, contentRootName)
+    await assertContentRoot(branchRoot, contentRootName, options)
 
     // Capture the marker strictly BEFORE resolving, so a bump landing
     // mid-resolve differs from the token persisted below and forces a
