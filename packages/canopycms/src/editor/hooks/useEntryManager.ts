@@ -329,6 +329,14 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
   // The contentId half matches how useDraftManager keys drafts and loaded
   // values, so a form value and its token always belong to the same file even
   // when a path is deleted and recreated; it also survives a rename.
+  // The warnings can quote the entry, so a save that outlives its editor shows them to no one.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const entryVersionsRef = useRef<Map<string, number>>(new Map())
   const versionKey = (branch: string, contentId: string) => `${branch}:${contentId}`
   // PER-BRANCH monotonic tokens guarding every commit of the fetched
@@ -558,7 +566,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     }
     // Warning-level issues from the adopter's validateEntry hook: saved, but surface them
     const validationWarnings = result.data?.validationWarnings
-    if (validationWarnings && validationWarnings.length > 0) {
+    if (mountedRef.current && validationWarnings && validationWarnings.length > 0) {
       notifications.show({
         // Stable per-entry id: the underlying condition (e.g. an unknown
         // schema key) is typically permanent until a developer edits the

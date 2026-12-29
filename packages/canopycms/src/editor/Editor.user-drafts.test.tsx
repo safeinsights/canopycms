@@ -278,6 +278,29 @@ describe('drafts across users of one browser', () => {
     expect(document.body.textContent).toContain('Signed in as a different user')
   })
 
+  it("keeps a late save's warnings, which can quote the entry, out of the next user's editor", async () => {
+    let release = () => {}
+    const saved = {
+      title: 'Alice private edit',
+      version: 101,
+      validationWarnings: [{ fieldPath: 'title', message: 'Odd title: Alice private edit' }],
+    }
+    answerWrite = () =>
+      new Promise((resolve) => (release = () => resolve(json(200, { data: saved }))))
+    openEditor()
+    await typeDraft('Alice private edit')
+    save()
+    await waitFor(() => expect(writes).toHaveLength(1))
+
+    session = 'bob'
+    fireEvent.focus(window)
+    await expectNoDraft()
+    release()
+    await settle()
+    expect(document.body.textContent).not.toContain('Alice private edit')
+    expect(document.body.textContent).toContain('Signed in as a different user')
+  })
+
   it("refuses the previous user's save while the editor cannot learn who is signed in", async () => {
     openEditor()
     await typeDraft('Alice private edit')

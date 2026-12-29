@@ -3427,7 +3427,10 @@ describe('useDraftManager across users', () => {
     format: 'mdx',
     schema: [],
   }
-  const renderFor = (userId: string | undefined) =>
+  const renderFor = (
+    userId: string | undefined,
+    extra: Partial<Parameters<typeof useDraftManager>[0]> = {},
+  ) =>
     renderHook(
       (props: { userId: string | undefined }) =>
         useDraftManager({
@@ -3439,6 +3442,7 @@ describe('useDraftManager across users', () => {
           loadEntry: vi.fn(),
           saveEntry: vi.fn(),
           setBusy: vi.fn(),
+          ...extra,
         }),
       { initialProps: { userId } },
     )
@@ -3501,6 +3505,31 @@ describe('useDraftManager across users', () => {
     rerender({ userId: 'alice' })
     expect(result.current.drafts).toEqual({ ...stored, [entry.contentId]: { title: 'Just now' } })
     expect(storedFor('alice')).toContain('Just now')
+  })
+
+  it('restores a stored draft with its own base over a value the editor was opened with', async () => {
+    window.localStorage.setItem(
+      draftStorageKey('alice', 'main'),
+      JSON.stringify({
+        v: 2,
+        drafts: { [entry.contentId]: { title: 'Last week' } },
+        baseVersions: { [entry.contentId]: 1 },
+      }),
+    )
+    const saveEntry = vi.fn()
+    let version: number | undefined
+    const { result, rerender } = renderFor(undefined, {
+      initialValues: { [entry.contentId]: { title: 'Opened' } },
+      getEntryVersion: () => version,
+      saveEntry,
+    })
+    version = 2
+    act(() => result.current.setDrafts((prev) => ({ ...prev, other0000001: { title: 'Typed' } })))
+    rerender({ userId: 'alice' })
+    expect(result.current.drafts[entry.contentId]).toEqual({ title: 'Last week' })
+
+    await act(() => result.current.handleSave())
+    expect(saveEntry).not.toHaveBeenCalled()
   })
 
   it("merges another tab's drafts only when that tab is the same user's", () => {

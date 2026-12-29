@@ -402,6 +402,9 @@ describe('EditorAuthGate', () => {
     const restoredFromBackButton = () =>
       Object.assign(new Event('pageshow'), { persisted: true }) as Event
 
+    // Longer than the wait for a provider to renew its session.
+    const findOverlay = () => screen.findByTestId('canopy-sign-in-overlay', {}, { timeout: 3000 })
+
     it.each([
       ['window focus', () => fireEvent.focus(window)],
       ['tab visibility', () => fireEvent(document, new Event('visibilitychange'))],
@@ -444,11 +447,41 @@ describe('EditorAuthGate', () => {
         whoamiReply = unauthorized
         fireEvent.focus(window)
 
-        await screen.findByTestId('canopy-sign-in-overlay')
+        await findOverlay()
         expect(draftText()).toBe('unsaved edit')
         expect(screen.getByTestId('rejected').textContent).toBe('false')
       },
     )
+
+    it('shows no sign-in for a session the provider renews on return', async () => {
+      await mountWithEdit()
+      whoamiQueue.push(unauthorized)
+      fireEvent.focus(window)
+      await waitFor(() => expect(calls.whoami).toBe(2))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(screen.queryByTestId('canopy-sign-in-overlay')).toBeNull()
+
+      await waitFor(() => expect(calls.whoami).toBe(3), { timeout: 3000 })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(screen.queryByTestId('canopy-sign-in-overlay')).toBeNull()
+      expect(draftText()).toBe('unsaved edit')
+    })
+
+    it('asks once for a burst of refusals', async () => {
+      await mountWithEdit()
+      const slow = holdNextWhoami(signedInAs('bob'))
+      otherReply = {
+        status: 412,
+        body: { ok: false, status: 412, code: 'EDITOR_USER_MISMATCH', error: 'other user' },
+      }
+      const before = calls.other
+      for (let i = 0; i < 3; i++) fireEvent.click(screen.getByText('call api'))
+      await waitFor(() => expect(calls.other).toBe(before + 3))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(calls.whoami).toBe(2)
+      slow.release()
+      await waitFor(() => expect(screen.getByTestId('probe-user').textContent).toBe('bob'))
+    })
 
     it('takes only the latest answer, whatever order they arrive in', async () => {
       await mountWithEdit()
@@ -466,7 +499,7 @@ describe('EditorAuthGate', () => {
       await mountWithEdit()
       whoamiReply = unauthorized
       fireEvent.focus(window)
-      await screen.findByTestId('canopy-sign-in-overlay')
+      await findOverlay()
 
       const slow = holdNextWhoami(signedInAs('alice'))
       fireEvent.click(screen.getByText('report signed in'))
@@ -506,7 +539,7 @@ describe('EditorAuthGate', () => {
       await mountWithEdit()
       whoamiReply = unauthorized
       fireEvent.focus(window)
-      await screen.findByTestId('canopy-sign-in-overlay')
+      await findOverlay()
       act(() => void notifications.show({ message: 'About an entry of Alice', autoClose: false }))
 
       whoamiReply = signedInAs('bob')
@@ -519,7 +552,7 @@ describe('EditorAuthGate', () => {
       await mountWithEdit()
       whoamiReply = unauthorized
       fireEvent.focus(window)
-      await screen.findByTestId('canopy-sign-in-overlay')
+      await findOverlay()
 
       const before = calls.whoami
       fireEvent.focus(window)

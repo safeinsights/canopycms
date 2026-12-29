@@ -37,7 +37,7 @@ import type { OperatingMode } from '../operating-mode/types'
 import type { UserContext } from './BranchManager'
 import {
   EditorUserApiClient,
-  useApiClient,
+  useIdentityClient,
   useOnEditorModeMismatch,
   useOnEditorUserMismatch,
   useOnUnauthorized,
@@ -82,6 +82,8 @@ const initialGateState: GateState = {
   modeMismatch: false,
   switchedUnasked: false,
 }
+
+const SESSION_RENEWAL_MS = 1000
 
 /** Names no one: whoever reads it may not be the user whose edits it mentions. */
 const USER_SWITCHED_TOAST = {
@@ -160,7 +162,7 @@ export function EditorAuthGate({
   themeOptions,
   editorMode,
 }: EditorAuthGateProps) {
-  const apiClient = useApiClient()
+  const apiClient = useIdentityClient()
   const [state, dispatch] = useReducer(gateReducer, initialGateState)
 
   const handleUnauthorized = useCallback(() => {
@@ -212,7 +214,13 @@ export function EditorAuthGate({
   const recheckIdentity = useCallback(async () => {
     const seq = ++latestCheck.current
     try {
-      const result = await apiClient.user.whoami()
+      let result = await apiClient.user.whoami()
+      if (result.status === 401) {
+        // A provider may still be renewing a session that went stale while the page was away.
+        await new Promise((resolve) => setTimeout(resolve, SESSION_RENEWAL_MS))
+        if (seq !== latestCheck.current) return
+        result = await apiClient.user.whoami()
+      }
       if (seq !== latestCheck.current) return
       if (result.code === 'EDITOR_MODE_MISMATCH') {
         dispatch({ type: 'modeMismatch' })
@@ -250,8 +258,13 @@ export function EditorAuthGate({
     }
   }, [signedIn, recheckIdentity])
 
+  // A burst of refusals shares one check.
+  const refusalCheck = useRef<Promise<void> | null>(null)
   const handleUserMismatch = useCallback(() => {
-    if (signedIn) void recheckIdentity()
+    if (!signedIn || refusalCheck.current) return
+    refusalCheck.current = recheckIdentity().finally(() => {
+      refusalCheck.current = null
+    })
   }, [signedIn, recheckIdentity])
   useOnEditorUserMismatch(handleUserMismatch)
 

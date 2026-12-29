@@ -526,16 +526,16 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
         // reconcile effect below only stamps ids it has never seen, so
         // recording them here is what stops a restored draft from being
         // (wrongly) stamped with the version of the load that happens next.
-        for (const id of Object.keys(restored)) {
-          if (!(id in draftBaseVersionsRef.current)) {
-            draftBaseVersionsRef.current[id] = baseVersions[id] ?? null
-          }
-        }
-        // An edit made before the user was known is newer than their stored draft; the values the
-        // editor was opened with are not.
+        // An edit made before the user was known is newer than their stored draft, so it keeps its
+        // own value and base; the values the editor was opened with are not.
         const opened = initialDraftsRef.current
+        for (const id of Object.keys(restored)) {
+          const typed =
+            id in draftBaseVersionsRef.current && !equal(latestRef.current.drafts[id], opened[id])
+          if (!typed) draftBaseVersionsRef.current[id] = baseVersions[id] ?? null
+        }
         setDrafts((prev) => {
-          const typed = Object.entries(prev).filter(([id, value]) => value !== opened[id])
+          const typed = Object.entries(prev).filter(([id, value]) => !equal(value, opened[id]))
           return { ...prev, ...restored, ...Object.fromEntries(typed) }
         })
       } else {

@@ -56,8 +56,14 @@ const UnauthorizedSignalContext = createContext<ClientSignal | null>(null)
 const EditorModeMismatchSignalContext = createContext<ClientSignal | null>(null)
 const EditorUserMismatchSignalContext = createContext<ClientSignal | null>(null)
 
-/** Builds the provider's client, bound to `editorUserId` when given one. */
-const ClientFactoryContext = createContext<((editorUserId?: string) => ApiClient) | null>(null)
+interface ClientVariant {
+  /** The user whose editor the client serves (`ApiClientOptions.editorUserId`). */
+  editorUserId?: string
+  /** Leaves its 401s to whoever asked, out of `useOnUnauthorized`. */
+  quiet401?: boolean
+}
+
+const ClientFactoryContext = createContext<((variant?: ClientVariant) => ApiClient) | null>(null)
 
 export interface ApiClientProviderProps {
   children: React.ReactNode
@@ -97,11 +103,11 @@ export function ApiClientProvider({
   // through the gate's own whoami result.
   const [segmentTable] = useState(createSegmentTable)
   const buildClient = useCallback(
-    (editorUserId?: string): ApiClient =>
+    ({ editorUserId, quiet401 = false }: ClientVariant = {}): ApiClient =>
       client ??
       createApiClient({
         baseUrl: joinUrlPrefix(basePath, '/api/canopycms'),
-        onUnauthorized: unauthorized.emit,
+        onUnauthorized: quiet401 ? undefined : unauthorized.emit,
         editorMode,
         onEditorModeMismatch: modeMismatch.emit,
         editorUserId,
@@ -163,8 +169,18 @@ export function EditorUserApiClient({
 }) {
   const buildClient = useContext(ClientFactoryContext)
   const outer = useContext(ApiClientContext)
-  const bound = useMemo(() => buildClient?.(userId) ?? outer, [buildClient, outer, userId])
+  const bound = useMemo(
+    () => buildClient?.({ editorUserId: userId }) ?? outer,
+    [buildClient, outer, userId],
+  )
   return <ApiClientContext.Provider value={bound}>{children}</ApiClientContext.Provider>
+}
+
+/** The auth gate's client for `whoami`, whose 401s it judges itself: not every one means signed out. */
+export function useIdentityClient(): ApiClient {
+  const buildClient = useContext(ClientFactoryContext)
+  const outer = useApiClient()
+  return useMemo(() => buildClient?.({ quiet401: true }) ?? outer, [buildClient, outer])
 }
 
 /**
