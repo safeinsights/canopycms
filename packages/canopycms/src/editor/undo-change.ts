@@ -17,34 +17,26 @@ import type { DataPathSegment, EntryChange } from './entry-diff'
 
 type FormValue = Record<string, unknown>
 
-/** The form key of an md/mdx body, which the diff names by the schema's body field. */
-const FORM_BODY_KEY = 'body'
+/** The form key of a side's md/mdx body: the schema's body field, by which the diff names it too. */
+const bodyKeyOf = (side: EntryChangeSide): string => side.bodyFieldName ?? 'body'
 
-/** A side as the editor's form holds it: an md/mdx body under `body` (`normalizeContentPayload`). */
+/** A side as the editor's form holds it (`normalizeContentPayload`). */
 export const formValueOfSide = (side: EntryChangeSide): FormValue =>
-  side.body === undefined ? { ...side.data } : { ...side.data, [FORM_BODY_KEY]: side.body }
+  side.body === undefined ? { ...side.data } : { ...side.data, [bodyKeyOf(side)]: side.body }
 
 /** A form value as a side shaped like `like`, for comparing it with the base. */
 export const sideOfFormValue = (value: FormValue, like: EntryChangeSide): EntryChangeSide => {
   if (like.body === undefined) return { ...like, data: value }
-  const { [FORM_BODY_KEY]: body, ...data } = value
+  const { [bodyKeyOf(like)]: body, ...data } = value
   return { ...like, data, body: typeof body === 'string' ? body : '' }
 }
 
 const indexOfKey = (list: readonly unknown[], key: string): number =>
   list.findIndex((item) => isPlainRecord(item) && item[ITEM_KEY] === key)
 
-/** A change's data path in form keys: the body field, when it heads the path, is `body`. */
-const formPath = (
-  change: Pick<EntryChange, 'dataPath'>,
-  bodyField: string | undefined,
-): DataPathSegment[] => {
-  const path = change.dataPath ?? []
-  const head = path[0]
-  return bodyField && head && 'field' in head && head.field === bodyField
-    ? [{ field: FORM_BODY_KEY }, ...path.slice(1)]
-    : path
-}
+/** A change's path in the form value, which keys every field as the diff does. */
+const pathOf = (change: Pick<EntryChange, 'dataPath'>): readonly DataPathSegment[] =>
+  change.dataPath ?? []
 
 const step = (value: unknown, segment: DataPathSegment): unknown => {
   if ('field' in segment) return isPlainRecord(value) ? value[segment.field] : undefined
@@ -67,18 +59,14 @@ export const withValueAt = (
   value: FormValue,
   change: Pick<EntryChange, 'dataPath'>,
   next: unknown,
-  bodyField?: string,
 ): FormValue | undefined => {
-  const placed = updateAt(value, formPath(change, bodyField), () => next)
+  const placed = updateAt(value, pathOf(change), () => next)
   return placed && isPlainRecord(placed.value) ? placed.value : undefined
 }
 
 /** What `value` holds at a change's place; undefined where it has nothing there. */
-export const valueAtChange = (
-  value: FormValue,
-  change: Pick<EntryChange, 'dataPath'>,
-  bodyField?: string,
-): unknown => valueAt(value, formPath(change, bodyField))
+export const valueAtChange = (value: FormValue, change: Pick<EntryChange, 'dataPath'>): unknown =>
+  valueAt(value, pathOf(change))
 
 /** What a `replace` returns when the change has nothing to act on, so it can't be placed. */
 const NOT_PLACED = Symbol('not-placed')
@@ -151,17 +139,12 @@ const isNothing = (value: unknown): boolean => value === undefined || isEmptyCon
  * nothing: a moved item placed as `side` places it, anything else the same value at the change's
  * path, an added or removed item's whole content included.
  */
-export function holdsAs(
-  value: FormValue,
-  side: FormValue,
-  change: EntryChange,
-  bodyField?: string,
-): boolean {
+export function holdsAs(value: FormValue, side: FormValue, change: EntryChange): boolean {
   if (change.item && change.kind === 'moved') {
-    const placed = setChangeBack(value, side, change, bodyField)
+    const placed = setChangeBack(value, side, change)
     return !!placed && equal(placed, value)
   }
-  const path = formPath(change, bodyField)
+  const path = pathOf(change)
   const [mine, theirs] = [valueAt(value, path), valueAt(side, path)]
   return (isNothing(mine) && isNothing(theirs)) || equal(mine, theirs)
 }
@@ -173,17 +156,15 @@ export const canSetBack = (change: EntryChange): boolean => change.dataPath !== 
  * `current` with `change` set to how `source` has it. A whole item added or removed is put in or
  * taken out; a moved item goes back beside its neighbours in `source`; anything else takes
  * `source`'s value at the change's path. Undefined when the change can't be placed in `current`,
- * such as a field inside an item `current` no longer has. `bodyField` is the schema's body field
- * on an md/mdx entry.
+ * such as a field inside an item `current` no longer has.
  */
 export function setChangeBack(
   current: FormValue,
   source: FormValue,
   change: EntryChange,
-  bodyField?: string,
 ): FormValue | undefined {
   if (!canSetBack(change)) return undefined
-  const path = formPath(change, bodyField)
+  const path = pathOf(change)
   const last = path[path.length - 1]
   let next: { value: unknown } | undefined
   if (change.item && last && 'item' in last) {
@@ -244,11 +225,10 @@ const withoutEmptyContainers = (
 export function canopyPathOf(
   value: FormValue,
   change: EntryChange,
-  bodyField?: string,
 ): CanopyPathSegment[] | undefined {
   const out: CanopyPathSegment[] = []
   let at: unknown = value
-  for (const segment of formPath(change, bodyField)) {
+  for (const segment of pathOf(change)) {
     if ('item' in segment) {
       const index = Array.isArray(at) ? indexOfKey(at, segment.item) : -1
       if (index < 0) return undefined
@@ -262,13 +242,9 @@ export function canopyPathOf(
 }
 
 /** An item change's place in `source`'s list: -1 for an item `source` lacks; undefined otherwise. */
-const sourcePosition = (
-  source: FormValue,
-  change: EntryChange,
-  bodyField: string | undefined,
-): number | undefined => {
+const sourcePosition = (source: FormValue, change: EntryChange): number | undefined => {
   if (!change.item) return undefined
-  const path = formPath(change, bodyField)
+  const path = pathOf(change)
   const last = path[path.length - 1]
   if (!last || !('item' in last)) return undefined
   const list = valueAt(source, path.slice(0, -1))
@@ -285,13 +261,12 @@ export function setAllBack(
   current: FormValue,
   source: FormValue,
   changes: readonly EntryChange[],
-  bodyField?: string,
 ): FormValue {
   const ordered = changes
-    .map((change) => ({ change, position: sourcePosition(source, change, bodyField) }))
+    .map((change) => ({ change, position: sourcePosition(source, change) }))
     .sort((a, b) => (a.position ?? -2) - (b.position ?? -2))
   return ordered.reduce(
-    (value, { change }) => setChangeBack(value, source, change, bodyField) ?? value,
+    (value, { change }) => setChangeBack(value, source, change) ?? value,
     current,
   )
 }

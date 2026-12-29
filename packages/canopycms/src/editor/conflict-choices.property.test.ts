@@ -119,7 +119,7 @@ const throughCards = (ancestor: Value, base: Value, branch: Value) => {
   }
   const saved = entryAsRead(schema, structuredClone(merged.data))
   const conflicts = new Map(merged.conflicts.map((c) => [c.key, c]))
-  return { built: buildEntryConflicts(data, schema, undefined, undefined, saved), saved, conflicts }
+  return { built: buildEntryConflicts(data, schema, undefined, saved), saved, conflicts }
 }
 
 const withoutKey = (item: unknown) => {
@@ -188,7 +188,7 @@ describe('"Use latest version" over generated merges of duplicate-heavy lists', 
       if (!through) continue
       for (const field of through.built.fields) {
         if (!field.dataPath.some((s) => 'item' in s)) continue
-        const placed = withLatest(through.saved, field, undefined)
+        const placed = withLatest(through.saved, field)
         if (!placed) continue
         placedCount++
         const yours = through.conflicts.get(field.key)?.branch

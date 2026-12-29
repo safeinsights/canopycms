@@ -217,21 +217,18 @@ const fieldAlong = (
 const textAt = (
   version: ConflictVersion | undefined,
   dataPath: DataPathSegment[],
-  bodyField: string | undefined,
 ): string | undefined => {
   if (!version) return version === null ? '' : undefined
-  const value = valueAtChange(formValueOfSide(version), { dataPath }, bodyField)
+  const value = valueAtChange(formValueOfSide(version), { dataPath })
   return typeof value === 'string' ? value : value === undefined ? '' : undefined
 }
 
 /**
- * The cards for one entry's open field conflicts. `bodyField` is the schema's body field on an
- * md/mdx entry. Each version the cards compare is diffed once per pair, however many fields share it.
+ * The cards for one entry's open field conflicts. Each version the cards compare is diffed once per pair, however many fields share it.
  */
 export function buildEntryConflicts(
   data: EntryConflictData,
   fields: readonly FieldConfig[],
-  bodyField: string | undefined,
   referenceTitle?: (id: string) => string | undefined,
   saved?: FormValue,
 ): EntryConflicts {
@@ -270,10 +267,9 @@ export function buildEntryConflicts(
     const latest = versions.latest ? formValueOfSide(versions.latest) : undefined
     // Your saved value where a save since the merge changed it, which is what keeping yours keeps:
     // the branch's version is only how it read at the merge.
-    const savedHere = saved && valueAtChange(saved, { dataPath: field.dataPath }, bodyField)
+    const savedHere = saved && valueAtChange(saved, { dataPath: field.dataPath })
     const branchHere =
-      versions.yours &&
-      valueAtChange(formValueOfSide(versions.yours), { dataPath: field.dataPath }, bodyField)
+      versions.yours && valueAtChange(formValueOfSide(versions.yours), { dataPath: field.dataPath })
     // A save can give a look-alike the key of an item your version lacks once it is gone: a choice
     // here would land on that other item.
     const otherItemHere =
@@ -284,8 +280,7 @@ export function buildEntryConflicts(
         (segment, i) =>
           !('item' in segment) ||
           (field.item && field.kind === 'removed-on-base' && i === field.dataPath.length - 1) ||
-          valueAtChange(latest, { dataPath: field.dataPath.slice(0, i + 1) }, bodyField) !==
-            undefined,
+          valueAtChange(latest, { dataPath: field.dataPath.slice(0, i + 1) }) !== undefined,
       )
     const latestPlaceable = latestFound && !otherItemHere
     const common = {
@@ -325,7 +320,7 @@ export function buildEntryConflicts(
 
     if (field.text) {
       const texts = [versions.before, versions.latest, versions.yours].map((v) =>
-        textAt(v, field.dataPath, bodyField),
+        textAt(v, field.dataPath),
       )
       const [o, a, b] = texts
       const merged =
@@ -337,8 +332,7 @@ export function buildEntryConflicts(
       const regionsApply =
         !!merged &&
         merged.regions.length > 0 &&
-        (saved === undefined ||
-          valueAtChange(saved, { dataPath: field.dataPath }, bodyField) === merged.text)
+        (saved === undefined || valueAtChange(saved, { dataPath: field.dataPath }) === merged.text)
       if (merged && regionsApply) {
         return {
           ...common,
@@ -371,7 +365,7 @@ export function buildEntryConflicts(
         version
           ? displayWhole(
               along.field,
-              valueAtChange(formValueOfSide(version), { dataPath: field.dataPath }, bodyField),
+              valueAtChange(formValueOfSide(version), { dataPath: field.dataPath }),
               referenceTitle,
             )
           : EMPTY

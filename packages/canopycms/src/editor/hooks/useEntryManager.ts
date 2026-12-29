@@ -13,6 +13,7 @@ import {
   resolveHomeEntry,
   withPreviewBranch,
 } from '../editor-utils'
+import { findBodyFieldName } from '../../utils/body-field'
 import { isDataOnlyFormat } from '../../utils/format'
 import { withTitleAtPath } from '../../utils/title-field'
 import { getErrorMessage } from '../../utils/error'
@@ -60,6 +61,23 @@ export class SaveApiError extends Error {
     super(serverMessage || `Save failed: ${status}`)
     this.name = 'SaveApiError'
   }
+}
+
+/** @internal Exported for tests. */
+export const BODY_NOT_LOADED_MESSAGE =
+  "These changes don't include this entry's body, so saving them would empty it. Refresh the entry from the server and make your changes again."
+
+/**
+ * What a save of `value` sends. A form value lacks the body field when it was made under a schema
+ * naming the body otherwise, such as a restored draft; a save would read that as an empty body, so
+ * it is refused.
+ */
+const writePayloadOf = (entry: EditorEntry, value: FormValue) => {
+  const hasBody = !!entry.format && !isDataOnlyFormat(entry.format)
+  if (hasBody && !(findBodyFieldName(entry.schema) in value)) {
+    throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE)
+  }
+  return buildWritePayload(entry, value)
 }
 
 /**
@@ -490,13 +508,13 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     if (entry.contentId && typeof data?.version === 'number' && isCurrent()) {
       entryVersionsRef.current.set(versionKey(requestBranch, entry.contentId), data.version)
     }
-    return normalizeContentPayload(data)
+    return normalizeContentPayload(data, entry.schema)
   }
 
   // The same read as `loadEntry`, minus the token capture. A value read this way can be
   // compared against but never saved against: only `loadEntry` makes an entry saveable.
   const readEntryValue = async (entry: EditorEntry) =>
-    normalizeContentPayload(await readEntryPayload(entry, options.branchName))
+    normalizeContentPayload(await readEntryPayload(entry, options.branchName), entry.schema)
 
   // Read side of the same branch-qualified token map `saveEntry` writes/reads.
   // Deliberately keyed off the CURRENT branch (not a pinned one): callers use
@@ -512,7 +530,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     if (!entry.collectionPath) {
       throw new Error('Entry missing collectionPath')
     }
-    const payload = buildWritePayload(entry, value)
+    const payload = writePayloadOf(entry, value)
     // Pin the branch this save targets (same rationale as loadEntry): the
     // token lookup and the write must agree on the branch even if a switch
     // lands mid-flight.
@@ -581,7 +599,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
         withCloseButton: true,
       })
     }
-    return normalizeContentPayload(result.data)
+    return normalizeContentPayload(result.data, entry.schema)
   }
 
   // The branch's entries as the server lists them now, without replacing the list on screen.
@@ -638,7 +656,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     let result: Awaited<ReturnType<typeof apiClient.content.write>>
     try {
       result = await apiClient.content.write(writeParams, {
-        ...(buildWritePayload(entry, value) as unknown as WriteContentBody),
+        ...(writePayloadOf(entry, value) as unknown as WriteContentBody),
         expectedVersion: null,
       })
       if (isGatewayFailure(result)) throw new UnansweredError()

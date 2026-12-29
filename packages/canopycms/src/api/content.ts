@@ -429,12 +429,28 @@ const writeContentHandler = async (
   }
 
   const isDataOnly = isDataOnlyFormat(body.format)
-  // An md/mdx file's body field is its body, so a frontmatter key of that name is dropped: no
-  // check would see it, and a read or a resolved reference would serve it as the body.
+  // An md/mdx file's body field is its body, so a frontmatter key of that name is never stored: no
+  // check would see it, and a read or a resolved reference would serve it as the body. One that
+  // disagrees with `body` is an edit this save would lose, so it is refused.
+  const bodyFieldName = isDataOnly ? undefined : findBodyFieldName(fields)
+  if (
+    bodyFieldName !== undefined &&
+    body.data !== undefined &&
+    bodyFieldName in body.data &&
+    body.data[bodyFieldName] !== (body.body ?? '')
+  ) {
+    const message = `This field is the entry's body, but the save sent another value for it than its body. Reload the page, then save again.`
+    return {
+      ok: false,
+      status: 422,
+      error: `${bodyFieldName}: ${message}`,
+      fieldErrors: [{ fieldPath: bodyFieldName, message }],
+    }
+  }
   const requestData =
-    isDataOnly || body.data === undefined
+    bodyFieldName === undefined || body.data === undefined
       ? body.data
-      : withoutKey(body.data, findBodyFieldName(fields))
+      : withoutKey(body.data, bodyFieldName)
   const data = requestData ?? {}
   // The store's own `undefined` (blind write) is never reachable from here: an omitted token is
   // a create, so an update that lost its token 409s instead of overwriting unchecked.

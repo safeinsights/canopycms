@@ -20,32 +20,32 @@ import {
 } from './components/__test__/conflict-fixtures'
 
 const fieldOf = (name: keyof typeof conflictRecordFields): FieldConflict =>
-  buildEntryConflicts(fieldsConflictData([name]), conflictFields, 'body').fields[0]
+  buildEntryConflicts(fieldsConflictData([name]), conflictFields).fields[0]
 
 describe('withLatest (row 43: each choice saves the right value)', () => {
   it('takes the latest version’s value for a field both changed', () => {
-    const next = withLatest(savedValue, fieldOf('heading'), 'body')
+    const next = withLatest(savedValue, fieldOf('heading'))
     expect(next?.hero).toEqual({ heading: 'Welcome, editors' })
     expect(next?.summary).toBe(savedValue.summary)
   })
 
   it('removes a field the latest version removed: "Remove it"', () => {
-    const next = withLatest(savedValue, fieldOf('readTime'), 'body')
+    const next = withLatest(savedValue, fieldOf('readTime'))
     expect(next).toBeDefined()
     expect(next && 'readTime' in next).toBe(false)
   })
 
   it('puts back a field you removed, as the latest version has it: "Keep it"', () => {
-    expect(withLatest(savedValue, fieldOf('tagline'), 'body')?.tagline).toBe('Start here today')
+    expect(withLatest(savedValue, fieldOf('tagline'))?.tagline).toBe('Start here today')
   })
 
   it('removes a list item the latest version removed, leaving the others', () => {
-    const next = withLatest(savedValue, fieldOf('step'), 'body')
+    const next = withLatest(savedValue, fieldOf('step'))
     expect(next?.steps).toEqual([{ _key: 'k1', text: 'Install' }])
   })
 
   it('replaces a whole value, an image, with the latest version’s', () => {
-    expect(withLatest(savedValue, fieldOf('cover'), 'body')?.cover).toEqual({
+    expect(withLatest(savedValue, fieldOf('cover'))?.cover).toEqual({
       src: '/assets/b2/cover-site.jpg',
       alt: 'A forest path',
     })
@@ -55,11 +55,9 @@ describe('withLatest (row 43: each choice saves the right value)', () => {
 describe('withYours', () => {
   it('puts your saved value back after a choice', () => {
     const field = fieldOf('summary')
-    const chosen = withLatest(savedValue, field, 'body')
+    const chosen = withLatest(savedValue, field)
     expect(chosen?.summary).toBe('How to begin editing.')
-    expect(withYours(chosen ?? {}, savedValue, field, 'body')?.summary).toBe(
-      'A guide to your first edit.',
-    )
+    expect(withYours(chosen ?? {}, savedValue, field)?.summary).toBe('A guide to your first edit.')
   })
 })
 
@@ -104,7 +102,7 @@ describe('textWithChoices', () => {
   })
 
   it('writes the chosen text into the form value at the body', () => {
-    const next = withRegions(savedValue, fieldOf('body'), { 0: 'latest', 1: 'latest' }, 'body')
+    const next = withRegions(savedValue, fieldOf('body'), { 0: 'latest', 1: 'latest' })
     expect(next?.body).toBe(textWithChoices(text, { 0: 'latest', 1: 'latest' }))
     expect(next?.body).not.toContain('issue tracker')
   })
@@ -112,30 +110,28 @@ describe('textWithChoices', () => {
 
 describe('holdsChoice', () => {
   it('holds before any choice while the form has your saved value', () => {
-    expect(holdsChoice(savedValue, savedValue, fieldOf('summary'), undefined, 'body')).toBe(true)
+    expect(holdsChoice(savedValue, savedValue, fieldOf('summary'), undefined)).toBe(true)
   })
 
   it('does not hold once the place was edited by hand, so a choice would lose the edit', () => {
     const edited = { ...savedValue, summary: 'Typed since' }
-    expect(holdsChoice(edited, savedValue, fieldOf('summary'), undefined, 'body')).toBe(false)
-    expect(holdsChoice(edited, savedValue, fieldOf('summary'), { how: 'latest' }, 'body')).toBe(
-      false,
-    )
+    expect(holdsChoice(edited, savedValue, fieldOf('summary'), undefined)).toBe(false)
+    expect(holdsChoice(edited, savedValue, fieldOf('summary'), { how: 'latest' })).toBe(false)
   })
 
   it('holds after "Use latest version" while the form has the latest value', () => {
     const field = fieldOf('summary')
-    const chosen = withLatest(savedValue, field, 'body') ?? {}
-    expect(holdsChoice(chosen, savedValue, field, { how: 'latest' }, 'body')).toBe(true)
+    const chosen = withLatest(savedValue, field) ?? {}
+    expect(holdsChoice(chosen, savedValue, field, { how: 'latest' })).toBe(true)
   })
 
   it('checks long text against the regions chosen so far', () => {
     const field = fieldOf('body')
     const regions = { 0: 'latest' as const }
-    const chosen = withRegions(savedValue, field, regions, 'body') ?? {}
-    expect(holdsChoice(chosen, savedValue, field, { how: 'regions', regions }, 'body')).toBe(true)
+    const chosen = withRegions(savedValue, field, regions) ?? {}
+    expect(holdsChoice(chosen, savedValue, field, { how: 'regions', regions })).toBe(true)
     const typed = { ...chosen, body: `${String(chosen.body)}More.\n` }
-    expect(holdsChoice(typed, savedValue, field, { how: 'regions', regions }, 'body')).toBe(false)
+    expect(holdsChoice(typed, savedValue, field, { how: 'regions', regions })).toBe(false)
   })
 })
 
@@ -160,20 +156,20 @@ describe('review fixes', () => {
       latestPlaceable: true,
       latest: { steps: [{ _key: 'k2', text: 'From the site' }] },
     }
-    const next = withLatest(savedValue, field, 'body')
+    const next = withLatest(savedValue, field)
     expect(next?.steps).toEqual([
       { _key: 'k1', text: 'Install' },
       { _key: 'k2', text: 'From the site' },
     ])
-    expect(withYours(next ?? {}, savedValue, field, 'body')?.steps).toEqual(savedValue.steps)
+    expect(withYours(next ?? {}, savedValue, field)?.steps).toEqual(savedValue.steps)
   })
 
   it('places nothing from a latest version that could not be read', () => {
     const data = fieldsConflictData(['heading'])
     data.versions[BASE_SHA] = { unavailable: 'too-large' }
-    const field = buildEntryConflicts(data, conflictFields, 'body').fields[0]
+    const field = buildEntryConflicts(data, conflictFields).fields[0]
     expect(field.latestPlaceable).toBe(false)
-    expect(withLatest(savedValue, field, 'body')).toBeUndefined()
+    expect(withLatest(savedValue, field)).toBeUndefined()
   })
 
   it('places nothing where the latest version lacks an item the place is inside', () => {
@@ -190,9 +186,9 @@ describe('review fixes', () => {
         sides: data.sides,
       },
     ]
-    const built = buildEntryConflicts(data, conflictFields, 'body').fields[0]
+    const built = buildEntryConflicts(data, conflictFields).fields[0]
     expect(built.latestPlaceable).toBe(false)
-    expect(withLatest(savedValue, built, 'body')).toBeUndefined()
+    expect(withLatest(savedValue, built)).toBeUndefined()
     expect(built.cards[0]).toMatchObject({ type: 'value', latestUnavailable: true })
   })
 
@@ -225,15 +221,13 @@ describe('round 3 review', () => {
       ],
     }
     const lost = { ...saved, steps: [{ _key: 'k1', text: 'Install' }] }
-    expect(holdsChoice(saved, saved, field, { how: 'yours' }, 'body')).toBe(true)
-    expect(holdsChoice(lost, saved, field, { how: 'yours' }, 'body')).toBe(false)
-    expect(holdsChoice(lost, saved, field, undefined, 'body')).toBe(false)
+    expect(holdsChoice(saved, saved, field, { how: 'yours' })).toBe(true)
+    expect(holdsChoice(lost, saved, field, { how: 'yours' })).toBe(false)
+    expect(holdsChoice(lost, saved, field, undefined)).toBe(false)
   })
 
   it('holds a place with no path, such as where the entry is, whatever the form', () => {
     const location = fieldOf('location')
-    expect(holdsChoice({ other: 'value' }, savedValue, location, { how: 'yours' }, 'body')).toBe(
-      true,
-    )
+    expect(holdsChoice({ other: 'value' }, savedValue, location, { how: 'yours' })).toBe(true)
   })
 })

@@ -1130,14 +1130,36 @@ describe('content api', () => {
       expect(writeSpy).not.toHaveBeenCalled()
     })
 
-    it('never stores a frontmatter key named like the body field, which nothing would check', async () => {
+    it.each([
+      ['another text', { content: '{globalThis.probe}' }, 'Safe text'],
+      ['an edit sent with no body', { content: 'Edited' }, undefined],
+      ['a value that is not text', { content: null }, 'Safe text'],
+    ])('refuses a frontmatter key that disagrees with the body: %s', async (_, data, bodyText) => {
       const ctx = allowedCtx()
       const { writeSpy } = await mockStoreOnce('article')
 
       const res = await writeContent(ctx, writeReq, writeParams, {
         format: 'mdx',
         expectedVersion: EXISTING_VERSION,
-        data: { content: '{globalThis.probe}' },
+        data,
+        body: bodyText,
+      })
+
+      expect(res.status).toBe(422)
+      expect(res.fieldErrors).toEqual([
+        { fieldPath: 'content', message: expect.stringMatching(/is the entry's body/) },
+      ])
+      expect(writeSpy).not.toHaveBeenCalled()
+    })
+
+    it('never stores a frontmatter key named like the body field', async () => {
+      const ctx = allowedCtx()
+      const { writeSpy } = await mockStoreOnce('article')
+
+      const res = await writeContent(ctx, writeReq, writeParams, {
+        format: 'mdx',
+        expectedVersion: EXISTING_VERSION,
+        data: { content: 'Safe text' },
         body: 'Safe text',
       })
 
