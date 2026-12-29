@@ -29,7 +29,7 @@ import {
   type MergeConflictsFile,
 } from '../merge-conflicts'
 import { unsafeAsLogicalPath } from '../paths/test-utils'
-import { initTestRepo, mockConsole } from '../test-utils'
+import { openBareRepo, initTestRepo, mockConsole } from '../test-utils'
 import { CmsWorker } from './cms-worker'
 
 const compromiseHook = vi.hoisted(() => ({ fire: undefined as ((err: Error) => void) | undefined }))
@@ -189,8 +189,8 @@ async function createRepo(tmpDir: string, initial: Record<string, string>): Prom
       await BranchMetadataFileManager.get(clonePath, contentBranches).save({ branch: { status } })
     },
     async remoteSha() {
-      const out = await simpleGit()
-        .raw(['--git-dir', remotePath, 'rev-parse', '--verify', '-q', `refs/heads/${BRANCH}`])
+      const out = await openBareRepo(remotePath)
+        .raw(['rev-parse', '--verify', '-q', `refs/heads/${BRANCH}`])
         .catch(() => '')
       return out.trim() || null
     },

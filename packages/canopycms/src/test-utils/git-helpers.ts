@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
 import { simpleGit, type SimpleGit } from 'simple-git'
 
 /**
@@ -22,7 +26,7 @@ export async function initTestRepo(
     userEmail?: string
   },
 ): Promise<SimpleGit> {
-  const git = simpleGit({ baseDir })
+  const git = simpleGit({ baseDir, allowConfig: ['canopycms.managed'] })
   await git.init()
   await git.addConfig('canopycms.managed', 'true')
   await git.addConfig('user.name', options?.userName ?? 'Test Bot')
@@ -39,8 +43,43 @@ export async function initTestRepo(
  * (via `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`), so a plain `simpleGit({ baseDir: bare })`
  * fails with "cannot use bare repository". This client sets `safe.bareRepository=all`
  * for its own git invocations, which is safe because the path is one the test created —
- * the same reason GitManager inspects bare remotes with an explicit `--git-dir`.
+ * the same reason GitManager inspects bare remotes with an explicit `GIT_DIR`.
  */
 export function openBareRepo(remotePath: string): SimpleGit {
-  return simpleGit({ baseDir: remotePath, config: ['safe.bareRepository=all'] })
+  return simpleGit({
+    baseDir: remotePath,
+    config: ['safe.bareRepository=all'],
+    allowConfig: ['safe.bareRepository'],
+  })
+}
+
+/**
+ * A `PATH` whose `git` fails once, on the first run whose arguments contain `match`, and is the real
+ * git otherwise: `killed` by SIGKILL before it does anything, `killed-after` it has done it all,
+ * killed after it ran `instead`, or `silent`, exiting non-zero with no output. The shim lives in `dir`, which must exist and hold no
+ * `bin`.
+ */
+export async function pathWithGitFailingOnce(
+  dir: string,
+  match: string,
+  how: 'killed' | 'killed-after' | 'silent' | { instead: string } = 'killed',
+): Promise<string> {
+  const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  const bin = path.join(dir, 'bin')
+  await fs.mkdir(bin)
+  const spent = path.join(bin, 'spent')
+  const modes = {
+    killed: 'kill -9 $$',
+    'killed-after': `'${real}' "$@" >/dev/null 2>&1; kill -9 $$`,
+    silent: 'exit 1',
+  }
+  const fail =
+    typeof how === 'string' ? modes[how] : `'${real}' ${how.instead} >/dev/null 2>&1; kill -9 $$`
+  await fs.writeFile(
+    path.join(bin, 'git'),
+    `#!/bin/sh\ncase "$*" in *'${match}'*) [ -e '${spent}' ] || { : > '${spent}'; ${fail}; } ;; esac\n` +
+      `exec '${real}' "$@"\n`,
+    { mode: 0o755 },
+  )
+  return `${bin}:${process.env.PATH}`
 }

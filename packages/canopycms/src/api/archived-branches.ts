@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 
 import {
   ageDeletionHold,
@@ -18,6 +18,7 @@ import type { BranchMergeResponse } from './branch-merge'
 import { defineEndpoint } from './route-builder'
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import { branchNameSchema } from './validators'
+import { stringListSchema } from '../utils/request-lists'
 
 const archiveBranchParamsSchema = z.object({ branch: branchNameSchema })
 
@@ -76,7 +77,7 @@ export const DELETE_ARCHIVED_BUDGET_MS = 25_000
 
 const deleteArchivedBranchesBodySchema = z.object({
   olderThanDays: z.number().int().min(1),
-  branches: z.array(z.string()),
+  branches: stringListSchema,
 })
 
 export interface DeleteArchivedBranchesBody {

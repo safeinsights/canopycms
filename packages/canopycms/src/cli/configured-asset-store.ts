@@ -5,7 +5,7 @@
  */
 
 import path from 'node:path'
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { createAssetStore } from '../assets/factory'
 import type { AssetStore } from '../assets/types'

@@ -2,7 +2,7 @@
  * Zod schemas for permission configuration validation.
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { CanopyGroupId, CanopyUserId } from '../../types'
 

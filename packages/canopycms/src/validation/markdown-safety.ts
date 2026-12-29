@@ -35,6 +35,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { mdxFromMarkdown } from 'mdast-util-mdx'
 import { gfm } from 'micromark-extension-gfm'
+import { mdxJsx } from 'micromark-extension-mdx-jsx'
 import { mdxjs } from 'micromark-extension-mdxjs'
 
 import type { ContentFormat, EntrySchema, MdxAllowlist, MdxPropAllow } from '../config'
@@ -590,10 +591,15 @@ const HTML_NAME = /^[a-z][a-z0-9]*$/
 const BASE_ALLOW = resolveMdxAllowlist(undefined, undefined)
 
 /**
- * Characters of `{…}` and `import`/`export` code one `editorHtmlIssues` parse may read, counting
- * each time the MDX syntax reads an unfinished one again from its start.
+ * Characters of `{…}` and `import`/`export` code the `editorHtmlIssues` parses of one entry may
+ * read between them, counting each time the MDX syntax reads an unfinished one again from its start.
  */
 const MAX_CODE_READ = 10_000_000
+
+/** What is left of a `MAX_CODE_READ`. Every string of an entry draws on the same one. */
+interface CodeBudget {
+  left: number
+}
 
 const JsxParser = Parser.extend(acornJsx())
 
@@ -608,13 +614,13 @@ class TooComplexError extends StopParseError {}
 
 /**
  * True when `code` holds a token no expression can have there, whatever follows, as `{% note %}`
- * and `{{ a.b }}` do. An error at the end may be code cut short at a `}` inside it; the MDX syntax
- * may have added two characters there. Only this message is about a whole token already read.
+ * `{# note #}` and `{{ a.b }}` do. An error at the end may be code cut short at a `}` inside it; the MDX syntax
+ * may have added two characters there. Only these messages are about something already read whole.
  */
 function neverParses(err: unknown, code: string): boolean {
   return (
     err instanceof SyntaxError &&
-    err.message.startsWith('Unexpected token') &&
+    /^Unexpected (token|character)/.test(err.message) &&
     'raisedAt' in err &&
     typeof err.raisedAt === 'number' &&
     err.raisedAt < code.length - 2
@@ -622,14 +628,14 @@ function neverParses(err: unknown, code: string): boolean {
 }
 
 /**
- * `mdxjs()` that gives up, with a `TooComplexError`, once acorn has read `limit` characters, and
+ * `mdxjs()` that gives up, with a `TooComplexError`, once `budget` is spent, and
  * fails at the first `}` of an expression that never parses rather than at each later one.
  */
-function boundedMdxjs(limit: number): ReturnType<typeof mdxjs> {
-  let read = 0
+function boundedMdxjs(budget: CodeBudget): ReturnType<typeof mdxjs> {
   const spend = (code: string) => {
-    read += code.length
-    if (read > limit) throw new TooComplexError('too much {…} or import/export code')
+    budget.left -= code.length
+    if (budget.left < 0)
+      throw new TooComplexError('the entry holds too much {…} or import/export code')
   }
   return mdxjs({
     acorn: {
@@ -649,6 +655,12 @@ function boundedMdxjs(limit: number): ReturnType<typeof mdxjs> {
   })
 }
 
+/**
+ * The editor's two readings of a tag, tried in its order: `mdxjs()`, then, for a tag that declines,
+ * JSX whose `{…}` ends where its braces balance, whatever they hold.
+ */
+const editorTags = (budget: CodeBudget) => [mdxJsx(), boundedMdxjs(budget)]
+
 /** The rich-text editor reads tables, strikethrough, task lists and bare URLs, but no footnotes. */
 const NO_FOOTNOTES = {
   disable: { null: ['gfmFootnoteDefinition', 'gfmFootnoteCall', 'gfmPotentialFootnoteCall'] },
@@ -659,9 +671,13 @@ const NO_FOOTNOTES = {
  * every body as MDX, trimmed when it mounts and as given after, and draws its HTML tags as
  * elements, so this reads the body with the editor's own syntax. One that does not parse so has
  * none: the editor opens it as source. `checkNode` reads MDX already, so MDX is read again here
- * only where the editor's reading can differ: a trim or a footnote.
+ * only where the editor's reading can differ: a trim, a footnote, or a `{` (`editorTags`).
  */
-function editorHtmlIssues(source: string, dialect: MarkdownDialect): MarkdownSafetyIssue[] {
+function editorHtmlIssues(
+  source: string,
+  dialect: MarkdownDialect,
+  entryBudget: CodeBudget,
+): MarkdownSafetyIssue[] {
   if (!source.includes('<')) return []
   const visit = (node: MdNode): MarkdownSafetyIssue[] => {
     const isTag = node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement'
@@ -684,13 +700,13 @@ function editorHtmlIssues(source: string, dialect: MarkdownDialect): MarkdownSaf
   // Line endings around a body do not change how it parses.
   const trimMatters = /[^\n]/.test(source.slice(0, lead) + source.slice(lead + trimmed.length))
   // `checkNode`'s parse of MDX has read its code already.
-  const limit = dialect === 'md' ? MAX_CODE_READ : Infinity
-  const readAsGiven = dialect === 'md' || source.includes('[^')
+  const budget = dialect === 'md' ? entryBudget : { left: Infinity }
+  const readAsGiven = dialect === 'md' || /\[\^|\{/.test(source)
   for (const text of [...(readAsGiven ? [source] : []), ...(trimMatters ? [trimmed] : [])]) {
     let tree: MdNode
     try {
       tree = fromMarkdown(text, {
-        extensions: [gfm(), NO_FOOTNOTES, boundedMdxjs(limit)],
+        extensions: [gfm(), NO_FOOTNOTES, ...editorTags(budget)],
         mdastExtensions: [gfmFromMarkdown(), mdxFromMarkdown()],
       })
     } catch (err: unknown) {
@@ -714,6 +730,7 @@ export function findUnsafeMarkdown(
   source: string,
   dialect: MarkdownDialect,
   allow: ResolvedMdxAllowlist = resolveMdxAllowlist(undefined, undefined),
+  budget: CodeBudget = { left: MAX_CODE_READ },
 ): MarkdownSafetyIssue[] {
   // Line endings are not part of what MDX compiles, and a save may turn CRLF into LF.
   const field = source.replace(/\r\n?/g, '\n')
@@ -752,7 +769,7 @@ export function findUnsafeMarkdown(
   const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   if (dialect === 'md' || issues.length === 0) {
     try {
-      issues.push(...editorHtmlIssues(field, dialect))
+      issues.push(...editorHtmlIssues(field, dialect, budget))
     } catch (err: unknown) {
       issues.push({ message: `This body is too complex to check: ${getErrorMessage(err)}` })
     }
@@ -771,12 +788,13 @@ function findInValue(
   fieldPath: string,
   value: unknown,
   { dialect, allow }: MarkdownPolicy,
+  budget: CodeBudget,
 ): MarkdownSafetyFinding[] {
   const values = Array.isArray(value) ? value : [value]
   const findings: MarkdownSafetyFinding[] = []
   values.forEach((item, index) => {
     if (typeof item !== 'string' || item === '') return
-    const issues = findUnsafeMarkdown(item, dialect, allow)
+    const issues = findUnsafeMarkdown(item, dialect, allow, budget)
     if (issues.length === 0) return
     findings.push({
       fieldPath: Array.isArray(value) ? `${fieldPath}[${index}]` : fieldPath,
@@ -801,19 +819,21 @@ export function findMarkdownSafetyIssues(
   const hasBody = format === 'md' || format === 'mdx'
   const bodyName = hasBody ? findBodyFieldName(fields) : undefined
   const findings: MarkdownSafetyFinding[] = []
+  const budget: CodeBudget = { left: MAX_CODE_READ }
 
   if (hasBody && bodyName !== undefined) {
     const found = flattenGroupFields(fields).find((field) => field.name === bodyName)
     const bodyField = found !== undefined && isMarkdownField(found) ? found : undefined
     const policy = markdownPolicyOf(bodyField, siteAllow, format)
-    if (policy !== undefined) findings.push(...findInValue(bodyName, data[bodyName], policy))
+    if (policy !== undefined)
+      findings.push(...findInValue(bodyName, data[bodyName], policy, budget))
   }
 
   findings.push(
     ...traverseFields<MarkdownSafetyFinding>(fields, data, ({ field, value, path }) => {
       if (path === bodyName || !isMarkdownField(field)) return []
       const policy = markdownPolicyOf(field, siteAllow)
-      return policy === undefined ? [] : findInValue(path, value, policy)
+      return policy === undefined ? [] : findInValue(path, value, policy, budget)
     }),
   )
   return findings

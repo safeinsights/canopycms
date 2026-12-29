@@ -3,7 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
+
 import { simpleGit } from 'simple-git'
+
+import { openBareRepo } from '../test-utils'
 
 import {
   detectHeadBranch,
@@ -137,8 +140,8 @@ describe('resolveBaseBranch', () => {
     const source = await initRepo()
     const remoteGitDir = path.join(await tmpDir(), 'remote.git')
     await simpleGit().clone(source, remoteGitDir, ['--bare'])
-    const sha = (await simpleGit().raw(['--git-dir', remoteGitDir, 'rev-parse', 'HEAD'])).trim()
-    await simpleGit().raw(['--git-dir', remoteGitDir, 'update-ref', '--no-deref', 'HEAD', sha])
+    const sha = (await openBareRepo(remoteGitDir).raw(['rev-parse', 'HEAD'])).trim()
+    await openBareRepo(remoteGitDir).raw(['update-ref', '--no-deref', 'HEAD', sha])
     await expect(resolveBaseBranch({ mode: 'prod', remoteGitDir })).rejects.toThrow(
       BaseBranchUnresolvedError,
     )

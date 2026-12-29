@@ -29,6 +29,10 @@ try {
 | `isNotFoundError(err)`   | `ENOENT`                                |
 | `isPermissionError(err)` | `EACCES`                                |
 
+### Running Git
+
+Outside tests, make simple-git instances only with `createGit()` or `createGitIn()` (`src/utils/git-client.ts`), naming each config key and `GIT_*` variable needed. Before deleting or overwriting because git failed, match the exact answer you need, as `repoExistsAt` does.
+
 ### Path Handling with Branded Types
 
 `src/paths/` carries two branded path types, and mixing them up is a class of bug the types exist to stop:
@@ -698,6 +702,8 @@ Mocking `'../api'` will not intercept it. See `useReferenceResolution.test.ts`, 
 
 Rebase behavior — conflict resolution, upstream tracking, dirty-tree detection — is too nuanced to mock reliably, and real repos in temp directories are fast, so the worker's rebase logic is tested against actual git. `initTestRepo()` (`src/test-utils/git-helpers.ts`) sets `canopycms.managed=true` plus a test identity so the repo works with `GitManager.ensureAuthor()`.
 
+simple-git refuses `--git-dir`, so open a bare repository with `openBareRepo(path)`. `pathWithGitFailingOnce(dir, match)` returns a `PATH` whose git fails once, on a matching command.
+
 **Local remote pattern** (from `cms-worker-rebase.test.ts`): build a local "remote" repo, then clone it into a branch workspace layout.
 
 ```typescript
@@ -711,7 +717,7 @@ await remoteGit.commit('initial commit')
 
 const branchPath = path.join(tmpDir, 'content-branches', 'my-feature')
 await simpleGit().clone(remotePath, branchPath)
-const branchGit = simpleGit({ baseDir: branchPath })
+const branchGit = simpleGit({ baseDir: branchPath, unsafe: { allowUnsafeEditor: true } })
 await branchGit.addConfig('user.name', 'Test Bot')
 await branchGit.addConfig('user.email', 'test@canopycms.test')
 await branchGit.addConfig('core.editor', 'true') // no interactive editor on rebase --continue
@@ -752,8 +758,6 @@ Filter on `file.working_dir` (simple-git's name for the working-tree column), **
 - To stall or kill only git, put a `git` shim first on the child's `PATH`.
 
 `setProvisioningTestHooks({ beforePublish, inspectBlocked })` (`@internal`, module-level; call it with no argument to clear) injects behaviour around the publish step in-process.
-
-A simple-git instance that clones or checks out must fail on a signal exit: in `git-manager.ts` pass `errors: failOnSignalExit`. It is not exported yet; see safeinsights/canopycms#845.
 
 ### Extracting from a Class Whose Tests Reach Through the Instance
 
@@ -1316,7 +1320,7 @@ The rewrite pattern is the most fragile part and fails silently in both directio
 
 `scripts/smoke/standalone-image.mjs` builds the CMS editor image `canopycms init-deploy aws` generates (`Dockerfile.cms.template`), boots it, and sends it real requests. **Its header comment is authoritative on the why — read it before changing the script.** In short:
 
-- **The app is scaffolded OUTSIDE this workspace.** A Next 16.4.5 app, the oldest Next 16 in the peer range, installs `pnpm pack` tarballs of `canopycms`, `canopycms-next` and `canopycms-auth-dev` (`npm pack` will not do — only pnpm applies `publishConfig` and rewrites `workspace:` ranges). In this workspace those packages are workspace links compiled through `transpilePackages`, which is not what an adopter installs. The registry-shaped install, built with Next 16's default Turbopack, externalizes sharp as `.next/node_modules/sharp-<hash>`, the shape the libvips defect shows in. A webpack build under pnpm bundles sharp instead (see safeinsights/canopycms#891).
+- **The app is scaffolded OUTSIDE this workspace.** A Next 16.4.5 app (the peer minimum) installs `pnpm pack` tarballs of `canopycms`, `canopycms-next` and `canopycms-auth-dev` (`npm pack` will not do — only pnpm applies `publishConfig` and rewrites `workspace:` ranges). In this workspace those packages are workspace links compiled through `transpilePackages`, which is not what an adopter installs. The registry-shaped install, built with Next 16's default Turbopack, externalizes sharp as `.next/node_modules/sharp-<hash>`, the shape the libvips defect shows in. A webpack build under pnpm bundles sharp instead (see safeinsights/canopycms#891).
 - **It runs in dev mode**, with a git checkout of the scaffold's `content/` on a non-`main` `release-base` branch copied in before boot. The page's title in the working tree, which `next build` reads, differs from its title in the `release-base` commit, which requests read, so a check can tell which copy served a response.
 - **14 checks (`assertContainer`)**: `whoami` answers 200; `/hello` renders the `release-base` title (a request-time read of the branch clone), not the working-tree one; `/sitemap.xml` lists the page's URL — its slug is identical in both copies, so this check cannot yet tell a build-time read from a request-time one (safeinsights/canopycms#617, item 5); `/no-such-page` is a 404 carrying the `release-base` title (the root layout's request-time read) while `/no/such/route` is a 404 carrying the working-tree title (Next serves the not-found page `next build` prerendered); `/favicon.ico` is not a 5xx; an asset round trip (presign, proxied upload/finalize, the `orig` identity transform through sharp as a PNG, a WebP resize); sharp externalized as `.next/node_modules/sharp-*` aliases, each with the libvips-cpp its own sharp declares, each loading and encoding; and zero `ERR_DLOPEN_FAILED` in the container logs.
 

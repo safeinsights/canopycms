@@ -5,7 +5,7 @@
  * Schema changes are branch-specific (like content edits).
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 import path from 'node:path'
 
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
@@ -13,6 +13,7 @@ import type { BranchContext, BranchContextWithSchema } from '../types'
 import { defineEndpoint } from './route-builder'
 import { getErrorMessage, sanitizeErrorMessage } from '../utils/error'
 import { branchNameSchema, logicalPathSchema } from './validators'
+import { stringListSchema } from '../utils/request-lists'
 import {
   SchemaOps,
   SchemaStoreBusyError,
@@ -288,7 +289,7 @@ const addEntryTypeBodySchema = entryTypeInputSchema
 const updateEntryTypeBodySchema = updateEntryTypeInputSchema
 
 const updateOrderBodySchema = z.object({
-  order: z.array(z.string()),
+  order: stringListSchema,
 })
 
 /**
