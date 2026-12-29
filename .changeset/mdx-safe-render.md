@@ -16,8 +16,13 @@ returns `{ content, issues, failed }`, with a placeholder wherever your `mdxAllo
 refuses something. `renderMdxAsync` takes asynchronous plugins, and `requireMdx(result)` throws on a
 refused body, for published pages.
 
-The save check now also refuses regular expression and bigint values in `{…}`, a prop or object key
-named `__proto__`, and `dangerouslySetInnerHTML` or `srcDoc` inside an object prop.
+The save check, which shares the renderer's rules, now also refuses: regular expression and bigint
+values in `{…}`; an `id` such as `__NEXT_DATA__`; an object with a `__proto__` key or a `constructor` object;
+and, on a component, a prop named `__proto__`, `is`, `innerHTML`, `outerHTML` or after a browser
+handler (`onclick`), any of those handlers or raw-HTML names inside an object prop, a
+`javascript:` URL in an object key, after a no-break space or as a `protocol`, and `as` or
+`component` naming `script`, `iframe` or the like. A field holding any of these saves while
+unchanged.
 
 **To adopt.** If your preview compiles drafts with `@mdx-js/mdx`'s `evaluate`, replace it: see
 [Rendering MDX without running it](../README.md#rendering-mdx-without-running-it).

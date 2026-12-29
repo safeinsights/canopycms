@@ -572,8 +572,8 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
-- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`), and `import`/`export`;
-- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
+- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
+- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, which site scripts may act on (Alpine's `x-init`); on components, event handlers (`onClick`, `onclick`), `is`, `srcdoc`, `innerHTML`, `outerHTML`, `dangerouslySetInnerHTML`, and `as`/`component` naming script-like tags; and framework ids (`__NEXT_DATA__`);
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
 
 Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some.
@@ -615,7 +615,7 @@ import { renderMdx, requireMdx, type RenderMdxOptions } from 'canopycms/mdx'
 
 const options: RenderMdxOptions = {
   components: { Callout, a: SiteLink }, // <Callout>, and what markdown makes
-  allow: mdxAllow, // the object your config uses, from a module both import
+  allow: mdxAllow, // your config's object, from a module both import; add a field's own: { ...site, ...field }
   remarkPlugins: [remarkGfm],
   rehypePlugins: [rehypeSlug],
 }
@@ -630,12 +630,13 @@ export const PublishedBody = ({ body }: { body: string }) => (
 ```
 
 - Literal props (`matches={[1, 2, 3]}`) reach your component as the values written.
-- An asynchronous plugin, such as a syntax highlighter, needs `await renderMdxAsync(body, options)`.
-- A component missing from `components` is refused, as is an object used as text.
-- `failed` means the body does not parse; keep showing the last one that did.
-- `placeholder` replaces the default plain `<span role="note">`.
-- Plugins are your code and are trusted, but what they produce is checked again: script URLs, handlers written as text, `srcdoc` and `<script>` are refused.
-- It is about 120 KB gzipped, so load it only on pages that render MDX.
+- An asynchronous plugin, such as a syntax highlighter, needs `await renderMdxAsync(body, options)`. For instant plain code, preview with a second options object without it.
+- `components` may be an `MDXComponents` map (`wrapper` is ignored). A missing component is refused, as is an object used as text.
+- A wrong-typed prop can still make your component throw, so give previews an error boundary.
+- `failed` means the body could not be parsed or converted; keep the last good render.
+- `placeholder` replaces the default `<span role="note">`.
+- Plugins are your code, but what they produce is checked again: script URLs, handlers written as text, `srcdoc`, `<script>` and raw HTML are refused, and elements named after your components must pass `mdxAllow`.
+- About 120 KB gzipped: load it only where MDX renders.
 
 ### Field Groups
 
