@@ -330,7 +330,7 @@ Calling `getContext()` returns a `CanopyContext` carrying the current user (with
 
 The context handles user extraction, static-deployment and build-mode detection, permission checks during reading, and **bootstrap admin group application** — config-designated admins get the Admins group regardless of what the auth provider returns, applied here so it happens once, before any read or permission check, rather than in every page.
 
-**Entry reads and writes refuse symbolic links.** A link below the branch root, `.canopy-meta` included, reads as absent and is never written through (`utils/contained-file.ts`).
+**Entry reads and writes refuse symbolic links.** A link below the branch root reads as absent and is never written through; linked branch metadata reads as corrupt (`utils/contained-file.ts`).
 
 **A requested branch is untrusted.** Every reader takes a `branch` option that a page passes through from the preview iframe's `?branch=`, so any visitor can set it. Only the active branch's workspace is created on demand. Any other branch is load-only, and its branch access is checked before its schema or content is read. A missing or hidden branch, an array, or a name that cannot name a workspace (a traversal, an over-long name, a file's name) reads as not found, or as an empty listing. One resolver in `context.ts` serves every reader. Other branches get their workspaces from the editor's branch-create API.
 

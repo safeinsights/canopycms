@@ -51,6 +51,8 @@ import { resolveLogicalPath, type LogicalPath, type PhysicalPath } from './paths
 
 Client code must import from `./paths/normalize` (and `./paths/branch-name`) rather than the `paths` barrel, which pulls node built-ins into the browser bundle. Enforced by `pnpm lint:bundle` — see [Client-Bundle Boundary Check](#client-bundle-boundary-check).
 
+Read files below a branch root with `readContainedFile` from `src/utils/contained-file.ts` (or `openRegularFile` when their directories are checked once for many files), never `fs.readFile`; a test failing such a read mocks `fs.open`. Call `assertUnlinkedStateDir` before writing in `.canopy-meta`.
+
 ### Field Traversal
 
 `validation/field-traversal` walks schema-aware data — objects, arrays, and blocks with their `_type` discriminator — so reference validation, reference resolution and data transformation share one traversal:
