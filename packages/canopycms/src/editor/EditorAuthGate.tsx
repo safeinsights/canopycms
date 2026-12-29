@@ -25,6 +25,7 @@
 
 import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
 import { Alert, Box, Button, Center, Loader, Modal, Paper, Stack, Text, Title } from '@mantine/core'
+import { useIsomorphicEffect } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { useSWRConfig } from 'swr'
 
@@ -192,7 +193,10 @@ export function EditorAuthGate({
   }, [check])
 
   const latest = useRef(state)
-  latest.current = state
+  // Layout phase, so it is current before the observer's own effect reports.
+  useIsomorphicEffect(() => {
+    latest.current = state
+  }, [state])
   const reportedUser = useRef<string | null | undefined>(undefined)
   const onUserChange = useCallback(
     (userId: string | null) => {
