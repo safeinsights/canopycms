@@ -812,6 +812,7 @@ const EditorContent: React.FC<EditorProps> = ({
     draftStorageFailed,
     applySubmitStamps,
   } = useDraftManager({
+    userId: userContext?.userId,
     branchName: branchNameState,
     selectedPath,
     currentEntry,

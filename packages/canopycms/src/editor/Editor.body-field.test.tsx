@@ -13,6 +13,7 @@ import type { EntrySchema } from '../config'
 import type { EditorEntry } from './Editor'
 import { Editor } from './Editor'
 import { ApiClientProvider } from './context'
+import { draftStorageKey } from './hooks/useDraftManager'
 import { BODY_NOT_LOADED_MESSAGE } from './hooks/useEntryManager'
 import { mockConsole } from '../test-utils/console-spy'
 import { plainBranchPath } from '../test-utils/branch-wire'
@@ -88,6 +89,7 @@ const stubApi = (doc: Record<string, unknown> = stored) => {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    if (url.endsWith('/whoami')) return Promise.resolve(okJson({ userId: 'user-1', groups: [] }))
     if (url.endsWith('/api/canopycms/branches')) {
       return Promise.resolve(
         okJson({
@@ -228,7 +230,7 @@ describe('Editor: a body field not named body', () => {
 
   const restoreDraft = (draft: Record<string, unknown>) =>
     window.localStorage.setItem(
-      'canopycms:drafts:main',
+      draftStorageKey('user-1', 'main'),
       JSON.stringify({
         v: 2,
         drafts: { [entry.contentId]: draft },
