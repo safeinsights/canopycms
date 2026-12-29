@@ -632,7 +632,7 @@ export const PublishedBody = ({ body }: { body: string }) => (
 - Literal props (`matches={[1, 2, 3]}`) reach your component as the values written.
 - An asynchronous plugin, such as a syntax highlighter, needs `await renderMdxAsync(body, options)`. For instant plain code, preview with a second options object without it.
 - `components` may be an `MDXComponents` map (`wrapper` is ignored). A missing component is refused, as is an object used as text.
-- A wrong-typed prop can still make your component throw, so give previews an error boundary.
+- A wrong-typed prop can still make your component throw; `withCanopyPreview` contains that.
 - `failed` means the body could not be parsed or converted; keep the last good render.
 - `placeholder` replaces the default `<span role="note">`.
 - Plugins are your code, but what they produce is checked again: script URLs, handlers written as text, `srcdoc`, `<script>` and raw HTML are refused, and elements named after your components must pass `mdxAllow`.
