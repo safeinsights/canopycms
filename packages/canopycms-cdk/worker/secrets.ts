@@ -23,22 +23,20 @@ import { workerLog, workerLogWarn } from 'canopycms/worker/cms-worker'
 /**
  * Transport options for the worker's `SecretsManagerClient`.
  *
- * For `@aws-sdk/client-secrets-manager@3.1018.0` → `@smithy/node-http-handler@4.5.0`
- * (`@aws-sdk/client-s3` in this package resolves 4.9.9; re-check on any bump):
+ * For `@smithy/node-http-handler@4.14.2` (re-check on any bump):
  * - `new SecretsManagerClient({})` arms no timer at all: a send to a server
  *   that accepts the connection and never answers never settles.
  * - `requestTimeout` only logs a WARN unless `throwOnRequestTimeout: true`
- *   (dist-cjs/index.js, `setRequestTimeout`, ~81-100).
+ *   (dist-cjs/index.js, `setRequestTimeout`).
  * - `maxAttempts` defaults to 3 and the SDK retries on its own; it is 1 here
  *   because `fetchSecretString` owns retry and backoff.
- * - None of these bounds a response BODY. `handle()` resolves on headers and
- *   clears every timer it armed (~277-285), and a `socketTimeout` of 6000ms or
- *   more is armed only after a 3000ms deferral that is itself one of those
- *   timers (`setSocketTimeout`, ~125-144). So before headers arrive,
- *   `requestTimeout` rejects at ~15s (`connectionTimeout` at 3s for a handshake
- *   that never completes); once headers arrive inside that 3s deferral, the
- *   normal case, only `fetchSecretString`'s per-attempt `AbortSignal.timeout`
- *   (`DEFAULT_ATTEMPT_TIMEOUT_MS`) bounds the call, by destroying the socket.
+ * - Before headers arrive, `requestTimeout` rejects at ~15s (`connectionTimeout`
+ *   at 3s for a handshake that never completes). Headers clear both timers.
+ * - After that, `socketTimeout` rejects a response BODY that goes silent, at
+ *   ~18s: `setSocketTimeout` arms a timeout of 6000ms or more 3000ms late. It
+ *   measures inactivity, so a body that trickles never trips it. Only
+ *   `fetchSecretString`'s per-attempt `AbortSignal.timeout`
+ *   (`DEFAULT_ATTEMPT_TIMEOUT_MS`) bounds that, by destroying the socket.
  *
  * Worst case for one `getSecret` with the defaults (4 attempts × 20s, plus
  * 1s + 2s + 4s of backoff): 87s.
