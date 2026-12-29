@@ -443,6 +443,8 @@ describe('mergeBodyIntoData / validateEntryFormValue', () => {
       { fieldPath: 'body', message: 'This field is required' },
     ])
     expect(validateEntryFormValue(mdSchema, 'mdx', { title: 'x', body: '# hi' })).toEqual([])
+    // No body key: never loaded there, so not judged empty.
+    expect(validateEntryFormValue(mdSchema, 'mdx', { title: 'x' })).toEqual([])
   })
 
   it('validates data-only formats as-is', () => {

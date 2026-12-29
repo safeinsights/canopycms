@@ -18,6 +18,7 @@ import { Editor } from './Editor'
 import { ApiClientProvider } from './context'
 import { NEW_ITEM_COMMENT_MESSAGE } from './comments/item-anchor-copy'
 import { unsafeAsLogicalPath, unsafeAsContentId } from '../paths/test-utils'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 vi.mock('@mantine/modals', () => ({
   ModalsProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -845,7 +846,7 @@ describe('an entry whose items carry no keys yet', () => {
       target: { value: 'Loaded title, edited' },
     })
     await waitFor(() => {
-      const raw = window.localStorage.getItem('canopycms:drafts:main')
+      const raw = window.localStorage.getItem(draftStorageKey('user-1', 'main'))
       expect(raw).toBeTruthy()
       const draft = (JSON.parse(raw!) as { drafts: Record<string, Rec> }).drafts[team.contentId]
       const keys = (draft.team as Rec[]).map((t) => t._key)

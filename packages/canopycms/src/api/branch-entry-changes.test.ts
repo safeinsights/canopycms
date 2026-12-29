@@ -12,7 +12,9 @@ import { defineCanopyTestConfig } from '../config-test'
 import { flattenSchema, type PathPermission, type RootCollectionConfig } from '../config'
 import { createCheckBranchAccess } from '../authorization'
 import { createTestContentAccess, unsafeAsPermissionPath } from '../authorization/test-utils'
-import { ContentStore } from '../content-store'
+import { deleteEntry } from './entries'
+import { SchemaOps, SchemaStoreBusyError } from '../schema/schema-store'
+import { BranchSyncingError, ContentStore } from '../content-store'
 import { bumpContentIndexGeneration } from '../content-index-generation'
 import { GitManager } from '../git-manager'
 import {
@@ -558,7 +560,7 @@ describe('POST /:branch/restore-entry/...entryPath', () => {
       ok: false,
       status: 409,
       error:
-        'This entry is already on the branch, so there is nothing to restore. Refresh to see where it is.',
+        'This entry is already on the branch, so there is nothing to restore. Refresh the page to see where it is.',
     })
   })
 
@@ -589,7 +591,7 @@ describe('POST /:branch/restore-entry/...entryPath', () => {
       ok: false,
       status: 409,
       error:
-        'This entry is already on the branch, so there is nothing to restore. Refresh to see where it is.',
+        'This entry is already on the branch, so there is nothing to restore. Refresh the page to see where it is.',
     })
     expect(await read(moved)).toBe(seedText.hello)
     await expect(fs.access(path.join(branchRoot, files.hello))).rejects.toThrow()
@@ -715,6 +717,243 @@ describe('POST /:branch/restore-entry/...entryPath', () => {
       await restore(createCtx({ currentSchema: withOrder }), 'content/blog/old-news', ID.old),
     ).toMatchObject({ ok: true, data: { contentId: ID.old } })
     expect(JSON.parse(await read(meta)).order).toEqual([ID.old, ID.hello])
+  })
+
+  describe('beside another editor changing the same collection’s order', () => {
+    const POSTS = unsafeAsLogicalPath('content/blog')
+    const meta = `content/${BLOG}/.collection.json`
+    const other = 'Uv5Wx6Yz7Ab8'
+    const added = 'Cd9Ef2Gh3Jk4'
+    const order = async () => (JSON.parse(await read(meta)) as { order?: string[] }).order
+    const setOrder = (ids: string[] | undefined) =>
+      write(meta, JSON.stringify({ name: 'blog', path: 'blog', order: ids }))
+    const withOrder = (ids: string[] | undefined): RootCollectionConfig => ({
+      ...schema,
+      collections: schema.collections!.map((c) => (c.name === 'blog' ? { ...c, order: ids } : c)),
+    })
+    const reorder = (ids: string[]) =>
+      new SchemaOps(path.join(branchRoot, 'content'), {}, undefined, branchRoot).updateOrder(
+        POSTS,
+        ids,
+      )
+    /** Lands `theirs` once the store has deleted or restored, before the order is changed. */
+    const afterStore = (method: 'delete' | 'restore', theirs: () => Promise<unknown>) => {
+      const original = ContentStore.prototype[method] as (...args: unknown[]) => Promise<unknown>
+      const spy = vi.spyOn(ContentStore.prototype, method).mockImplementation(async function (
+        this: ContentStore,
+        ...args: unknown[]
+      ) {
+        const result = await original.apply(this, args)
+        await theirs()
+        return result as never
+      })
+      onTestFinished(() => spy.mockRestore())
+      return spy
+    }
+    const remove = (ctx: ApiContext, entryPath: string) =>
+      deleteEntry.handler(
+        ctx,
+        { user },
+        { branch: unsafeAsBranchName('feature'), entryPath: unsafeAsLogicalPath(entryPath) },
+      )
+    /** `ids` as the base's order, with the entry deleted and out of the branch's. */
+    const deletedFrom = async (ids: string[]) => {
+      await setOrder(ids)
+      await clone.raw(['add', '--', '.'])
+      await clone.raw(['commit', '-q', '-m', 'ordered'])
+      await clone.raw(['push', '-q', 'origin', 'HEAD:main'])
+      await clone.raw(['fetch', '-q', 'origin'])
+      await fs.rm(path.join(branchRoot, files.old))
+      const left = ids.filter((id) => id !== ID.old)
+      await setOrder(left)
+      return createCtx({ currentSchema: withOrder(left) })
+    }
+
+    it.each([
+      ['a reorder', [other, ID.hello, ID.old], [other, ID.hello]],
+      ['an entry put in', [ID.old, added, ID.hello, other], [added, ID.hello, other]],
+      ['an entry taken out', [ID.old, other], [other]],
+      ['this entry taken out already', [other, ID.hello], [other, ID.hello]],
+    ])('a delete keeps %s', async (_, theirs, expected) => {
+      const loaded = [ID.old, ID.hello, other]
+      await setOrder(loaded)
+      afterStore('delete', () => reorder(theirs))
+      const res = await remove(
+        createCtx({ currentSchema: withOrder(loaded) }),
+        'content/blog/old-news',
+      )
+      expect(res).toMatchObject({ ok: true, data: { deleted: true } })
+      expect(res.data?.warning).toBeUndefined()
+      expect(await order()).toEqual(expected)
+    })
+
+    it('a delete takes the entry out of an order made since the request loaded', async () => {
+      await setOrder(undefined)
+      afterStore('delete', () => reorder([ID.hello, ID.old]))
+      const ctx = createCtx({ currentSchema: withOrder(undefined) })
+      expect(await remove(ctx, 'content/blog/old-news')).toMatchObject({ ok: true })
+      expect(await order()).toEqual([ID.hello])
+    })
+
+    it.each([
+      ['a reorder', [other, ID.hello], [other, ID.hello, ID.old]],
+      ['an entry put in', [ID.hello, added, other], [ID.hello, ID.old, added, other]],
+      ['its neighbour taken out', [other], [ID.old, other]],
+      ['this entry put back already', [other, ID.old, ID.hello], [other, ID.old, ID.hello]],
+    ])('a restore keeps %s', async (_, theirs, expected) => {
+      const ctx = await deletedFrom([ID.hello, ID.old, other])
+      afterStore('restore', () => reorder(theirs))
+      expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({ ok: true })
+      expect(await order()).toEqual(expected)
+    })
+
+    it('a delete keeps the id of an entry put back meanwhile', async () => {
+      const loaded = [ID.old, ID.hello]
+      await setOrder(loaded)
+      afterStore('delete', () => write(files.old, seedText.old))
+      const ctx = createCtx({ currentSchema: withOrder(loaded) })
+      expect(await remove(ctx, 'content/blog/old-news')).toMatchObject({ ok: true })
+      expect(await order()).toEqual(loaded)
+    })
+
+    it('a restore leaves out the id of an entry deleted again meanwhile', async () => {
+      const ctx = await deletedFrom([ID.hello, ID.old])
+      afterStore('restore', () => fs.rm(path.join(branchRoot, files.old)))
+      expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({ ok: true })
+      expect(await order()).toEqual([ID.hello])
+    })
+
+    it('a delete that lost its lock once the file was gone still takes the id out', async () => {
+      const loaded = [ID.old, ID.hello]
+      await setOrder(loaded)
+      afterStore('delete', () => Promise.reject(new BranchSyncingError('lost', 'unknown')))
+      const ctx = createCtx({ currentSchema: withOrder(loaded) })
+      expect(await remove(ctx, 'content/blog/old-news')).toMatchObject({ ok: false, status: 409 })
+      expect(await order()).toEqual([ID.hello])
+    })
+
+    it('a delete refused before it ran leaves the order alone', async () => {
+      const loaded = [ID.old, ID.hello]
+      await setOrder(loaded)
+      const spy = vi
+        .spyOn(ContentStore.prototype, 'delete')
+        .mockRejectedValue(new BranchSyncingError('busy'))
+      onTestFinished(() => spy.mockRestore())
+      const ctx = createCtx({ currentSchema: withOrder(loaded) })
+      expect(await remove(ctx, 'content/blog/old-news')).toMatchObject({ ok: false, status: 409 })
+      expect(await order()).toEqual(loaded)
+    })
+
+    it('a restore that lost its lock once the file landed still puts the id back', async () => {
+      const ctx = await deletedFrom([ID.hello, ID.old, other])
+      afterStore('restore', () => Promise.reject(new BranchSyncingError('lost', 'unknown')))
+      expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({
+        status: 409,
+        code: 'WRITE_OUTCOME_UNKNOWN',
+      })
+      expect(await order()).toEqual([ID.hello, ID.old, other])
+    })
+
+    it.each([
+      ['any number of entries', undefined],
+      ['as many entries as there are', 2],
+    ])(
+      'a restore asked for again, the file back but not the order, repairs it where the type allows %s',
+      async (_, maxItems) => {
+        await deletedFrom([ID.hello, ID.old, other])
+        await write(files.old, seedText.old)
+        const current = withOrder([ID.hello, other])
+        const ctx = createCtx({
+          currentSchema: {
+            ...current,
+            collections: current.collections!.map((c) => ({
+              ...c,
+              entries: c.entries?.map((e) => ({ ...e, maxItems })),
+            })),
+          },
+        })
+        expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({
+          status: 409,
+          error: expect.stringMatching(/already on the branch.*where it is\.$/) as string,
+        })
+        expect(await order()).toEqual([ID.hello, ID.old, other])
+      },
+    )
+
+    it('says the order was not put right, on a restore or one asked for again', async () => {
+      const consoleSpy = mockConsole()
+      onTestFinished(() => consoleSpy.restore())
+      const ctx = await deletedFrom([ID.hello, ID.old, other])
+      // Another editor renames the collection once the file is back.
+      const dir = path.join(branchRoot, 'content', BLOG)
+      afterStore('restore', () => fs.rename(dir, dir.replace('blog.', 'news.')))
+      expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({
+        ok: true,
+        data: { warning: expect.stringMatching(/listed last/) as string },
+      })
+      await fs.rename(dir.replace('blog.', 'news.'), dir)
+      const busy = vi
+        .spyOn(SchemaOps.prototype, 'changeOrder')
+        .mockRejectedValue(new SchemaStoreBusyError())
+      onTestFinished(() => busy.mockRestore())
+      expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({
+        status: 409,
+        error: expect.stringMatching(
+          /already on the branch, but its place.*listed last\. Refresh the page to see it\.$/,
+        ) as string,
+      })
+    })
+
+    it('says nothing of an order change that ran but lost its lock', async () => {
+      const ctx = await deletedFrom([ID.hello, ID.old])
+      const lost = vi
+        .spyOn(SchemaOps.prototype, 'changeOrder')
+        .mockRejectedValue(new SchemaStoreBusyError('lost the lock', 'unknown'))
+      onTestFinished(() => lost.mockRestore())
+      const res = await restore(ctx, 'content/blog/old-news', ID.old)
+      expect(res).toMatchObject({ ok: true })
+      expect(res.data?.warning).toBeUndefined()
+    })
+
+    it.each([
+      ['held the entry', [ID.old, ID.hello], true],
+      ['never held it', [ID.hello], false],
+    ])('a delete warns of a failed order change only when the order %s', async (_, ids, warns) => {
+      const consoleSpy = mockConsole()
+      onTestFinished(() => consoleSpy.restore())
+      await setOrder(ids)
+      const busy = vi
+        .spyOn(SchemaOps.prototype, 'changeOrder')
+        .mockRejectedValue(new SchemaStoreBusyError())
+      onTestFinished(() => busy.mockRestore())
+      const res = await remove(
+        createCtx({ currentSchema: withOrder(ids) }),
+        'content/blog/old-news',
+      )
+      expect(res).toMatchObject({ ok: true })
+      expect(res.data?.warning !== undefined).toBe(warns)
+    })
+
+    it('a restore leaves the order alone when the base did not order the entry', async () => {
+      await deletedFrom([ID.hello, other])
+      const ctx = createCtx({ currentSchema: withOrder([ID.hello, other]) })
+      expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({ ok: true })
+      expect(await order()).toEqual([ID.hello, other])
+    })
+
+    it('a restore tells every host the order changed', async () => {
+      const ctx = await deletedFrom([ID.hello, ID.old])
+      const persist = vi.spyOn(ctx.services.branchSchemaCache, 'invalidate')
+      await restore(ctx, 'content/blog/old-news', ID.old)
+      expect(persist).toHaveBeenCalledWith(branchRoot)
+    })
+
+    it('leaves the order alone when the id is on the branch at another path', async () => {
+      const ctx = await deletedFrom([ID.hello, ID.old, other])
+      await write(`content/${BLOG}/post.moved.${ID.old}.json`, seedText.old)
+      expect(await restore(ctx, 'content/blog/old-news', ID.old)).toMatchObject({ status: 409 })
+      expect(await order()).toEqual([ID.hello, other])
+    })
   })
 
   it('answers 503 when git fails at the pre-write check, writing nothing', async () => {

@@ -643,55 +643,86 @@ describe('buildPreviewSrc', () => {
   })
 })
 
+/** A body field with a name of its own, inside an inline group, which holds no data. */
+const bodyFields: FieldConfig[] = [
+  { name: 'title', type: 'string' },
+  {
+    name: 'main',
+    type: 'group',
+    fields: [{ name: 'content', type: 'markdown', isBody: true }],
+  },
+]
+
 describe('normalizeContentPayload', () => {
   it('unwraps data payloads', () => {
-    expect(normalizeContentPayload({ data: { title: 'Hello' } })).toEqual({
+    expect(normalizeContentPayload({ data: { title: 'Hello' } }, [])).toEqual({
       title: 'Hello',
     })
   })
 
   it('includes body from top-level format/data/body payload', () => {
     expect(
-      normalizeContentPayload({
-        format: 'mdx',
-        data: { title: 'Post' },
-        body: 'Body content',
-      }),
-    ).toEqual({ title: 'Post', body: 'Body content' })
+      normalizeContentPayload(
+        {
+          format: 'mdx',
+          data: { title: 'Post' },
+          body: 'Body content',
+        },
+        bodyFields,
+      ),
+    ).toEqual({ title: 'Post', content: 'Body content' })
   })
 
   it('handles nested payloads containing format/data/body', () => {
     expect(
-      normalizeContentPayload({
-        data: { format: 'md', data: { title: 'Post' }, body: 123 },
-      }),
-    ).toEqual({ title: 'Post', body: '' })
+      normalizeContentPayload(
+        {
+          data: { format: 'md', data: { title: 'Post' }, body: 123 },
+        },
+        bodyFields,
+      ),
+    ).toEqual({ title: 'Post', content: '' })
   })
 
   it('preserves json payloads without injecting a body', () => {
     expect(
-      normalizeContentPayload({
-        format: 'json',
-        data: { title: 'JSON Post' },
-        body: 'ignored',
-      }),
+      normalizeContentPayload(
+        {
+          format: 'json',
+          data: { title: 'JSON Post' },
+          body: 'ignored',
+        },
+        bodyFields,
+      ),
     ).toEqual({ title: 'JSON Post' })
+  })
+
+  it('keys the body by the default name when no field is marked isBody', () => {
+    expect(
+      normalizeContentPayload({ format: 'md', data: {}, body: 'Copy' }, [
+        { name: 'title', type: 'string' },
+      ]),
+    ).toEqual({ body: 'Copy' })
+  })
+
+  it('shows the body over a frontmatter key of the same name', () => {
+    expect(
+      normalizeContentPayload(
+        { format: 'md', data: { content: 'stray', body: 'other' }, body: 'Copy' },
+        bodyFields,
+      ),
+    ).toEqual({ content: 'Copy', body: 'other' })
   })
 })
 
 describe('buildWritePayload', () => {
   it('returns the original value when entry data is incomplete', () => {
     const value = { title: 'Draft' }
-    expect(buildWritePayload({}, value)).toBe(value)
+    expect(buildWritePayload({ schema: [] }, value)).toBe(value)
   })
 
   it('formats json payloads', () => {
-    expect(
-      buildWritePayload(
-        { collectionPath: 'posts', slug: 'hello', format: 'json' },
-        { title: 'Hi' },
-      ),
-    ).toEqual({
+    expect(buildWritePayload({ schema: bodyFields, format: 'json' }, { title: 'Hi' })).toEqual({
       format: 'json',
       data: { title: 'Hi' },
     })
@@ -699,10 +730,7 @@ describe('buildWritePayload', () => {
 
   it('formats markdown-like payloads and splits body from data', () => {
     expect(
-      buildWritePayload(
-        { collectionPath: 'posts', slug: 'hello', format: 'mdx' },
-        { title: 'Hi', body: 'Copy' },
-      ),
+      buildWritePayload({ schema: bodyFields, format: 'mdx' }, { title: 'Hi', content: 'Copy' }),
     ).toEqual({
       format: 'mdx',
       data: { title: 'Hi' },
@@ -710,10 +738,7 @@ describe('buildWritePayload', () => {
     })
 
     expect(
-      buildWritePayload(
-        { collectionPath: 'posts', slug: 'hello', format: 'md' },
-        { title: 'Hi', body: 42 },
-      ),
+      buildWritePayload({ schema: bodyFields, format: 'md' }, { title: 'Hi', content: 42 }),
     ).toEqual({
       format: 'md',
       data: { title: 'Hi' },

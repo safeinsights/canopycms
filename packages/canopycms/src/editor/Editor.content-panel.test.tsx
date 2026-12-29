@@ -19,6 +19,7 @@ import { ApiClientProvider } from './context'
 import { editorLayoutStorageKey } from './hooks/useEditorLayout'
 import { unsafeAsLogicalPath, unsafeAsContentId } from '../paths/test-utils'
 import { mockConsole } from '../test-utils/console-spy'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 // The preview's focus message and the tree scroll fields into view; jsdom has no scrollIntoView.
 Object.defineProperty(Element.prototype, 'scrollIntoView', { value: () => {}, configurable: true })
@@ -912,7 +913,7 @@ describe('finding an entry with Mod+P', () => {
 describe('unsaved entries', () => {
   const keepDraft = (...entries: EditorEntry[]) =>
     window.localStorage.setItem(
-      'canopycms:drafts:main',
+      draftStorageKey('user-1', 'main'),
       JSON.stringify({
         v: 2,
         drafts: Object.fromEntries(entries.map((e) => [e.contentId, { title: 'Kept' }])),
@@ -1157,7 +1158,7 @@ describe('changed on this branch', () => {
 
   it("lists the unsaved entries from an empty Changed's Show unsaved, as the bar's count does", async () => {
     window.localStorage.setItem(
-      'canopycms:drafts:main',
+      draftStorageKey('user-1', 'main'),
       JSON.stringify({ v: 2, drafts: { [second.contentId]: { title: 'Kept' } }, baseVersions: {} }),
     )
     window.history.replaceState({}, '', `/?entry=${hello.path}`)
@@ -1492,7 +1493,7 @@ describe('saving', () => {
     const consoleSpy = mockConsole()
     onTestFinished(() => consoleSpy.restore())
     window.localStorage.setItem(
-      'canopycms:drafts:main',
+      draftStorageKey('user-1', 'main'),
       JSON.stringify({ v: 2, drafts: { [hello.contentId]: { title: 'Kept' } }, baseVersions: {} }),
     )
     stubWindowWidth(true)

@@ -77,21 +77,23 @@ export function RequestChangesForm({
 }
 
 /**
- * A notification body that holds a note the reviewer typed, which is not saved: the message, the
- * note quoted, and a button to copy it. `hint` says what to do with the copy.
+ * A notification body that holds text the user typed, which is not saved: the message, the text
+ * quoted, and a button to copy it. `hint` says what to do with the copy, and `noun` what it is.
  */
 export function NoteNotSavedMessage({
   message,
   note,
   hint = 'Copy it into a comment on the branch.',
+  noun = 'note',
 }: {
   message: string
   note: string
   hint?: string
+  noun?: 'note' | 'text'
 }) {
   return (
     <Stack gap={6}>
-      <Text size="sm">{`${message} ${hint}`}</Text>
+      <Text size="sm">{[message, hint].filter(Boolean).join(' ')}</Text>
       <Text
         component="blockquote"
         size="sm"
@@ -116,11 +118,11 @@ export function NoteNotSavedMessage({
               onClick={copy}
               data-testid="copy-note-button"
             >
-              {copied ? 'Copied' : 'Copy note'}
+              {copied ? 'Copied' : `Copy ${noun}`}
             </Button>
             {/* Mounted before it speaks, so the change is announced. */}
             <VisuallyHidden role="status" aria-live="polite">
-              {copied ? 'Note copied' : ''}
+              {copied ? `${noun === 'note' ? 'Note' : 'Text'} copied` : ''}
             </VisuallyHidden>
           </>
         )}

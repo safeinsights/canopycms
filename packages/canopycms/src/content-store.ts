@@ -146,7 +146,7 @@ export const RESTORE_SLUG_TAKEN_MESSAGE =
   "Another entry now has this entry's URL. Change that entry's URL, then restore this one."
 /** Why a restore refuses: the entry, by its content ID, is on the branch already. */
 export const RESTORE_ID_TAKEN_MESSAGE =
-  'This entry is already on the branch, so there is nothing to restore. Refresh to see where it is.'
+  'This entry is already on the branch, so there is nothing to restore. Refresh the page to see where it is.'
 
 /**
  * Thrown when `expectedVersion` on a write doesn't match the file's current mtime.

@@ -19,6 +19,7 @@ import { ApiClientProvider } from './context'
 import { unsafeAsLogicalPath, unsafeAsContentId } from '../paths/test-utils'
 import { plainBranchPath } from '../test-utils/branch-wire'
 import { mockConsole } from '../test-utils/console-spy'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 vi.mock('@mantine/modals', () => ({
   ModalsProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -109,6 +110,7 @@ const stubApi = (
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson({ userId: 'user-1', groups: [] }))
       if (url.endsWith('/api/canopycms/branches')) {
         return branches === undefined
           ? new Promise<Response>(() => {})
@@ -194,13 +196,13 @@ const renderEditor = () =>
   )
 
 const persistedDrafts = (): Record<string, unknown> => {
-  const raw = window.localStorage.getItem('canopycms:drafts:main')
+  const raw = window.localStorage.getItem(draftStorageKey('user-1', 'main'))
   return raw ? (JSON.parse(raw) as { drafts: Record<string, unknown> }).drafts : {}
 }
 
 const seedDraft = () =>
   window.localStorage.setItem(
-    'canopycms:drafts:main',
+    draftStorageKey('user-1', 'main'),
     JSON.stringify({
       v: 2,
       drafts: { [CONTENT_ID]: { title: 'Draft title', body: '* one\n* two\n' } },
@@ -401,6 +403,7 @@ describe('Editor pinning a branch while an entry read is in flight', () => {
     const held = { listing: () => {}, firstRead: () => {}, reads: 0 }
     vi.mocked(fetch).mockImplementation((input, init) => {
       const url = String(input)
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson({ userId: 'user-1', groups: [] }))
       if (url.endsWith('/api/canopycms/branches')) {
         return new Promise((resolve) => {
           held.listing = () => resolve(base(input, init))
