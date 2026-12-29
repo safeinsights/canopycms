@@ -10,22 +10,55 @@ import { readsFromCheckout } from './build-mode'
 import type { CanopyConfig } from './config'
 import { ContentStoreError } from './content-store-error'
 import { RemoteNotReadyError } from './git-manager'
+import { SchemaUnavailableError } from './schema/schema-unavailable-error'
 import { BaseBranchUnresolvedError } from './utils/base-branch'
 import { getErrorMessage, redactCredentials } from './utils/error'
 import { canopyLogError } from './utils/logger'
 import { SiblingFileError } from './utils/sibling-file'
 
-/** Runs a read of `what` (a logical name, never a server path), wording its failure as above. */
+/**
+ * A page's own callbacks (`extract`, `filter`, `sort`), with whatever they throw remembered: that
+ * is the page's error, and a framework reads its own `notFound()` or redirect from it.
+ */
+export class CallerErrors {
+  private readonly thrown = new Set<unknown>()
+
+  wrap<A extends unknown[], R>(
+    callback: ((...args: A) => R) | undefined,
+  ): ((...args: A) => R) | undefined {
+    if (!callback) return undefined
+    return (...args) => {
+      try {
+        return callback(...args)
+      } catch (err) {
+        this.thrown.add(err)
+        throw err
+      }
+    }
+  }
+
+  has(err: unknown): boolean {
+    return this.thrown.has(err)
+  }
+}
+
+/**
+ * Runs a read of `what` (a logical name, never a server path), wording its failure as above.
+ * `callerErrors` holds what the caller's own callbacks threw, which passes through.
+ */
 export async function withSafeReadErrors<T>(
   config: CanopyConfig,
   what: string,
   read: () => Promise<T>,
+  callerErrors?: CallerErrors,
 ): Promise<T> {
   try {
     return await read()
   } catch (err) {
     if (
       readsFromCheckout(config) ||
+      callerErrors?.has(err) ||
+      err instanceof SchemaUnavailableError ||
       err instanceof ContentStoreError ||
       err instanceof SiblingFileError ||
       err instanceof BranchProvisioningBusyError

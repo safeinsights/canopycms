@@ -19,7 +19,9 @@ import { MergeConflictStore } from './merge-conflicts'
 import type { ContentId, LogicalPath, PhysicalPath, Slug } from './paths'
 import { BaseBranchUnresolvedError } from './utils/base-branch'
 import { withContentWriteLock } from './utils/content-write-lock'
+import { bumpResourceGeneration, readResourceGeneration } from './resource-generation'
 import { ProvisionLog } from './utils/provision-log'
+import { SchemaUnavailableError } from './schema/schema-unavailable-error'
 import { SchemaOps } from './schema/schema-store'
 import { createTestCanopyServices, type CanopyServices } from './services'
 
@@ -384,6 +386,16 @@ describe('symbolic links in a branch workspace', () => {
     expect(await snapshot(outside)).toEqual(before)
   })
 
+  it('reads a linked generation marker as never bumped', async () => {
+    await fs.writeFile(path.join(outside, 'token'), SECRET)
+    const marker = path.join(root, '.canopy-meta/x.generation')
+    await fs.symlink(path.join(outside, 'token'), marker)
+    expect(await readResourceGeneration(root, 'x')).toEqual({ ok: true, token: null })
+    const token = await bumpResourceGeneration(root, 'x')
+    expect(await readResourceGeneration(root, 'x')).toEqual({ ok: true, token })
+    expect(await fs.readFile(path.join(outside, 'token'), 'utf8')).toBe(SECRET)
+  })
+
   it('reads linked comments and conflict records as none', async () => {
     const thread = { id: 't', comments: [{ text: SECRET }] }
     await writeJson(path.join(outside, 'comments.json'), { version: 1, threads: { t: thread } })
@@ -576,11 +588,33 @@ describe('symbolic links in a branch workspace', () => {
       }
     })
 
-    it('a workspace still being made says so', async () => {
+    it.each([
+      ['a workspace still being made', new BranchProvisioningBusyError('main')],
+      [
+        'an entry type the running code lacks',
+        new SchemaUnavailableError('post', {
+          reason: 'unknown-schema',
+          schemaRef: 'post',
+          metaFile: 'content/.collection.json',
+        }),
+      ],
+    ])('%s says so', async (_what, original) => {
       const ctx = await context()
-      const busy = new BranchProvisioningBusyError('main')
-      vi.spyOn(services.branchSchemaCache, 'getSchema').mockRejectedValue(busy)
-      await expect(ctx.listEntries()).rejects.toBe(busy)
+      vi.spyOn(services.branchSchemaCache, 'getSchema').mockRejectedValue(original)
+      await expect(ctx.listEntries()).rejects.toBe(original)
+    })
+
+    it.each(['extract', 'filter', 'sort'])("keeps what a page's own %s throws", async (name) => {
+      await writeJson(path.join(posts, `post.other.${LINKED_ID}.json`), { title: 'other' })
+      const notFound = Object.assign(new Error('NEXT_HTTP_ERROR_FALLBACK;404'), { digest: 'd' })
+      const options = {
+        [name]: () => {
+          throw notFound
+        },
+      }
+      const ctx = await context()
+      await expect(ctx.listEntries(options)).rejects.toBe(notFound)
+      await expect(ctx.buildContentTree(options)).rejects.toBe(notFound)
     })
 
     it("leaves the framework's own errors from extractUser alone", async () => {

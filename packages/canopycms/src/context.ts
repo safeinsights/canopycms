@@ -32,7 +32,7 @@ import type { FlatSchemaItem } from './config'
 import { isDeployedStatic, isBuildMode, readsFromCheckout, STATIC_DEPLOY_USER } from './build-mode'
 import { createContentReaderInternal } from './content-reader'
 import { ContentStoreError } from './content-store'
-import { withSafeReadErrors } from './read-error'
+import { CallerErrors, withSafeReadErrors } from './read-error'
 import {
   createLogicalPath,
   namesNoWorkspace,
@@ -602,34 +602,50 @@ export function createCanopyContext(options: CanopyContextOptions) {
       options?: BuildContentTreeOptions<T, TEntryTypes> & { branch?: string },
     ) => {
       const { branch, ...treeOptions } = options ?? {}
-      return withSafeReadErrors(services.config, 'Content listing', async () => {
+      const callerErrors = new CallerErrors()
+      const guarded = {
+        ...treeOptions,
+        extract: callerErrors.wrap(treeOptions.extract),
+        filter: callerErrors.wrap(treeOptions.filter),
+        sort: callerErrors.wrap(treeOptions.sort),
+      }
+      const list = async () => {
         const source = await resolveListingSource(branch)
         if (!source) return []
         return buildContentTreeImpl<T, TEntryTypes>(
           source.branchRoot,
           source.flatSchema,
           source.contentRootName,
-          treeOptions,
+          guarded,
           source.visibility,
         )
-      })
+      }
+      return withSafeReadErrors(services.config, 'Content listing', list, callerErrors)
     }
 
     const listEntries: CanopyContext['listEntries'] = async <T = Record<string, unknown>>(
       options?: ListEntriesOptions<T> & { branch?: string },
     ) => {
       const { branch, ...listOptions } = options ?? {}
-      return withSafeReadErrors(services.config, 'Content listing', async () => {
+      const callerErrors = new CallerErrors()
+      const guarded = {
+        ...listOptions,
+        extract: callerErrors.wrap(listOptions.extract),
+        filter: callerErrors.wrap(listOptions.filter),
+        sort: callerErrors.wrap(listOptions.sort),
+      }
+      const list = async () => {
         const source = await resolveListingSource(branch)
         if (!source) return []
         return listEntriesImpl<T>(
           source.branchRoot,
           source.flatSchema,
           source.contentRootName,
-          listOptions,
+          guarded,
           source.visibility,
         )
-      })
+      }
+      return withSafeReadErrors(services.config, 'Content listing', list, callerErrors)
     }
 
     const readSibling: CanopyContext['readSibling'] = async (urlPath, name, options) => {

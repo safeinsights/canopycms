@@ -4,7 +4,7 @@
  * git writes a committed link into the workspace as a link, so every path below the workspace
  * root can be one. A link reads as if nothing were there: the last part of a path is refused by
  * the open itself, and the directories above it are checked after the open, so a link swapped in
- * between a check and the read is caught too.
+ * before the read is caught too, unless the directory is put back before that check.
  */
 import { constants } from 'node:fs'
 import fs from 'node:fs/promises'

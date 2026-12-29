@@ -2,8 +2,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { atomicWriteFile } from './utils/atomic-write'
-import { assertUnlinkedState } from './utils/contained-file'
-import { getErrorMessage, isNodeError } from './utils/error'
+import { assertUnlinkedState, openRegularFile } from './utils/contained-file'
+import { getErrorMessage } from './utils/error'
 import { createDebugLogger } from './utils/debug'
 import { canopyLogWarn } from './utils/logger'
 
@@ -103,10 +103,9 @@ export async function readResourceGeneration(
   resource: string,
 ): Promise<GenerationReadResult> {
   try {
-    const token = await fs.readFile(resourceGenerationPath(root, resource), 'utf-8')
-    return { ok: true, token }
+    const file = await openRegularFile(resourceGenerationPath(root, resource))
+    return { ok: true, token: file ? file.bytes.toString('utf8') : null }
   } catch (err) {
-    if (isNodeError(err) && err.code === 'ENOENT') return { ok: true, token: null }
     log.warn('generation', `Failed to read ${resource} generation for ${root}`, {
       error: getErrorMessage(err),
     })

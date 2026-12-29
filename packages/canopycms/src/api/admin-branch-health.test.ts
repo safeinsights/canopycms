@@ -1766,6 +1766,20 @@ describe('admin branch-health api', () => {
     })
   })
 
+  it('purges a branch whose metadata directory is a link without touching where it leads', async () => {
+    await createHealthyBranch('other')
+    await createOrphanBranch('feature')
+    const other = path.join(branchesRoot, 'other/.canopy-meta')
+    await fs.symlink('../other/.canopy-meta', path.join(branchesRoot, 'feature/.canopy-meta'))
+    const before = (await fs.readdir(other)).sort()
+
+    const result = await purgeHandler(ctx, req, { dirName: 'feature' })
+
+    expect(result).toMatchObject({ ok: true })
+    expect((await fs.readdir(other)).sort()).toEqual(before)
+    await expect(fs.lstat(path.join(branchesRoot, 'feature'))).rejects.toThrow()
+  })
+
   it.each([
     ['.canopy-meta', '../other/.canopy-meta'],
     ['.canopy-meta/branch.json', '../../other/.canopy-meta/branch.json'],

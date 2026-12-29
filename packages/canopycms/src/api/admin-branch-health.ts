@@ -363,7 +363,7 @@ const purgeBranchDirHandler = async (
   }
 
   try {
-    return await withOccFileLock(branchJsonPath, async (): Promise<PurgeBranchDirResponse> => {
+    const purge = async (): Promise<PurgeBranchDirResponse> => {
       // [M3] Re-verify classification inside the double hold: a concurrent
       // repair-metadata save() could have resurrected branch.json between
       // our pre-lock check and now.
@@ -393,7 +393,10 @@ const purgeBranchDirHandler = async (
       await ctx.services.registry?.invalidate()
 
       return { ok: true, status: 200, data: { trashedAs: trashName } }
-    })
+    }
+    // Through a link, the lock would be another place's. No writer takes it through one either.
+    if (!(await isUnlinkedWithin(dirPath, branchJsonPath))) return await purge()
+    return await withOccFileLock(branchJsonPath, purge)
   } catch (err: unknown) {
     return {
       ok: false,
@@ -473,7 +476,7 @@ const repairBranchDirHandler = async (
       ok: false,
       status: 409,
       error:
-        "This branch's metadata is a symbolic link, which repair can't fix. Remove the link from the branch on GitHub.",
+        "This branch's metadata is a symbolic link, which repair can't fix. Remove the link from the branch on GitHub, then purge this directory. The base branch's can't be purged, so an operator deletes it on the server.",
     }
   }
 
