@@ -87,6 +87,16 @@ function hasLoader(
   )
 }
 
+/** What a `layout` receives. */
+export interface PreviewLayoutProps {
+  children: ReactNode
+  chrome: boolean
+  /** The `?branch=` the editor named. */
+  branch: string | undefined
+  /** The entry the route is rendering, as read from that branch. */
+  entry: PreviewEntry
+}
+
 export interface CreatePreviewPageOptions {
   /**
    * The view for each entry type the preview route serves, keyed by entry type name, each made by
@@ -106,9 +116,11 @@ export interface CreatePreviewPageOptions {
    * receives the view as `children`, and `chrome`: whether to render them. Given a layout, the
    * editor's preview toolbar offers a "Show site header and footer" toggle, which adds
    * `?chrome=1` to the preview's URL; without it, `chrome` is `false` and the layout renders the
-   * page alone.
+   * page alone. `branch` and `entry` say what is being previewed, so a header built from content
+   * can read that branch with `onBranch(branch)`. They are plain data, never the context, so a
+   * `'use client'` layout works. It renders with the page, not on each draft edit.
    */
-  layout?: (props: { children: ReactNode; chrome: boolean }) => ReactNode
+  layout?: (props: PreviewLayoutProps) => ReactNode
 }
 
 /**
@@ -177,8 +189,6 @@ export function createPreviewPageFor(
     const branch = query.branch
     if (Array.isArray(branch)) return notFound()
     const Layout = options.layout
-    const inLayout = (view: ReactElement): ReactElement =>
-      Layout ? <Layout chrome={query.chrome === '1'}>{view}</Layout> : view
     const canopy = await getCanopy()
     // Branch ACLs can grant an anonymous user the base branch, and this route is deployed like the
     // editor's routes (canopycms-cdk's `attachTo` `previewPrefix`), outside any site-wide gate.
@@ -196,6 +206,23 @@ export function createPreviewPageFor(
     previewRequest().assetBase = previewAssetBase
     setServerPreviewAssetBaseGetter(readPreviewRequestAssetBase)
     const previewSiteChrome = Layout ? true : undefined
+    const { meta } = result
+    const entry: PreviewEntry = {
+      data: result.data,
+      slug: meta.slug,
+      urlPath: meta.urlPath,
+      path: result.path,
+      entryType: meta.entryType,
+      entryId: meta.entryId,
+    }
+    const inLayout = (view: ReactElement): ReactElement =>
+      Layout ? (
+        <Layout chrome={query.chrome === '1'} branch={branch} entry={entry}>
+          {view}
+        </Layout>
+      ) : (
+        view
+      )
     if (!hasLoader(viewEntry)) {
       const View: (props: CanopyPreviewProps<never> & PreviewRouteProps) => ReactNode = viewEntry
       return inLayout(
@@ -206,15 +233,6 @@ export function createPreviewPageFor(
           previewSiteChrome={previewSiteChrome}
         />,
       )
-    }
-    const { meta } = result
-    const entry: PreviewEntry = {
-      data: result.data,
-      slug: meta.slug,
-      urlPath: meta.urlPath,
-      path: result.path,
-      entryType: meta.entryType,
-      entryId: meta.entryId,
     }
     const extras = await viewEntry.load({ entry, canopy, branch })
     // The record erases `view` to `extras?: never`, so it cannot check `load`'s result against the

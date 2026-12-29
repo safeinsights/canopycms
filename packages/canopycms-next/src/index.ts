@@ -18,6 +18,7 @@ export {
   previewView,
   type CreatePreviewPageOptions,
   type PreviewEntry,
+  type PreviewLayoutProps,
   type PreviewLoadContext,
   type PreviewPageProps,
   type PreviewViewWithLoader,

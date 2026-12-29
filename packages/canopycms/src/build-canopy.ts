@@ -52,6 +52,7 @@ export async function createBuildCanopy(
     listEntries,
     read,
     readByUrlPath,
+    readSibling,
     onBranch,
     services: contextServices,
   } = await createCanopyContext({
@@ -64,6 +65,7 @@ export async function createBuildCanopy(
     listEntries,
     read,
     readByUrlPath,
+    readSibling,
     onBranch,
     services: contextServices,
   }

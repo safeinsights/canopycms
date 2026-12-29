@@ -172,7 +172,7 @@ export type BodyTransforms = Record<string, BodyTransformFn>
 /**
  * Context passed to an entry transform. Lets an adopter fold a colocated machine-generated
  * sibling artifact (e.g. `<contentId>.profile.json`) into the generated markdown — the AI-export
- * counterpart of reading a sibling from `meta.physicalPath` in a page render.
+ * counterpart of `CanopyContext.readSibling` in a page render.
  *
  * The transform sees a single entry plus its colocated sibling *files*; it cannot see other
  * entries. Cross-entry context (e.g. an index of all entries) must be built adopter-side.
