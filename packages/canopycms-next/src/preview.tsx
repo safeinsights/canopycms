@@ -1,8 +1,21 @@
 'use client'
 
 import type { ReactElement, ReactNode } from 'react'
-import { useCanopyPreview, usePreviewAssetBaseGate } from 'canopycms/preview'
+import {
+  PreviewErrorBoundary,
+  useCanopyPreview,
+  usePreviewAssetBaseGate,
+  type ReportPreviewError,
+} from 'canopycms/preview'
 import type { PreviewRouteProps } from './preview-route'
+
+export { PreviewBody, PreviewErrorBoundary, usePreviewBody } from 'canopycms/preview'
+export type {
+  PreviewBodyOptions,
+  PreviewBodyResult,
+  PreviewErrorBoundaryProps,
+  ReportPreviewError,
+} from 'canopycms/preview'
 
 /** What a preview view renders from: the editor's live draft, plus `useCanopyPreview`'s helpers. */
 export type CanopyPreviewViewProps<T> = ReturnType<typeof useCanopyPreview<T>>
@@ -20,11 +33,19 @@ export interface CanopyPreviewProps<T, X = undefined> {
   extras?: X
 }
 
+export interface WithCanopyPreviewOptions {
+  /**
+   * What the preview shows in place of a view that throws on a draft: your own rendering of the
+   * error, or `false` for no `PreviewErrorBoundary` around the view. Defaults to a plain sentence.
+   */
+  errorFallback?: ((error: Error) => ReactNode) | false
+}
+
 /**
  * Wraps a view so it renders the editor's live draft of `initialData`, through `useCanopyPreview`;
  * outside an editor frame it renders `initialData` unchanged. On `createPreviewPage`'s route the
  * view is not server-rendered: it renders right after hydration, with images behind the signed-in
- * asset route.
+ * asset route. A draft the view throws on shows `errorFallback`; see `PreviewErrorBoundary`.
  *
  * Call it in your own `'use client'` module and pass the result to `createPreviewPage`'s `views`,
  * or render it on a public page. The wrapping lives in your module, not in `createPreviewPage`,
@@ -37,6 +58,7 @@ export interface CanopyPreviewProps<T, X = undefined> {
  */
 export function withCanopyPreview<T, X = undefined>(
   View: (props: CanopyPreviewViewProps<T> & { extras: X | undefined }) => ReactNode,
+  { errorFallback }: WithCanopyPreviewOptions = {},
 ): (props: CanopyPreviewProps<T, X>) => ReactElement {
   return function CanopyPreview(props: CanopyPreviewProps<T, X>) {
     const { initialData, editorOrigin, extras } = props
@@ -57,6 +79,22 @@ export function withCanopyPreview<T, X = undefined>(
     if (previewNoView) return <p style={{ textAlign: 'center' }}>No preview for this entry.</p>
     // `extras` is a prop of its own, never spread into the hook's result, so it cannot shadow
     // `data` or `fieldProps`.
-    return open ? <View {...preview} extras={extras} /> : <></>
+    if (!open) return <></>
+    const view = <View {...preview} extras={extras} />
+    if (errorFallback === false) return view
+    // A view that threw has unmounted whole, so nothing is left to clear what it reported itself.
+    const reportViewError: ReportPreviewError = (message, fieldPath, source) => {
+      if (message !== null) preview.reportError(null)
+      preview.reportError(message, fieldPath, source)
+    }
+    return (
+      <PreviewErrorBoundary
+        reportError={reportViewError}
+        data={preview.data}
+        fallback={errorFallback}
+      >
+        {view}
+      </PreviewErrorBoundary>
+    )
   }
 }
