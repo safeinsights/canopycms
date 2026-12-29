@@ -283,6 +283,21 @@ describe('runFinalizePipeline - raster formats', () => {
     expect(result.meta.height).toBe(4)
   })
 
+  it('swaps width/height for a PNG carrying EXIF orientation 6, as its transforms come out', async () => {
+    const data = await sharp({
+      create: { width: 4, height: 8, channels: 3, background: { r: 10, g: 200, b: 30 } },
+    })
+      .png()
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+    const result = await runFinalizePipeline({ data: new Uint8Array(data), filename: 'photo.png' })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.meta.mime).toBe('image/png')
+    expect(result.meta.width).toBe(8)
+    expect(result.meta.height).toBe(4)
+  })
+
   it('rejects a header-valid but undecodable raster (422), the "accepted at upload, unrenderable forever" defect', async () => {
     // mockConsole even though this test doesn't assert on the log: rejecting
     // the upload deliberately warns with the real libvips reason, and the
@@ -475,6 +490,26 @@ describe('runFinalizePipeline - PDF', () => {
 })
 
 describe('runFinalizePipeline - SVG', () => {
+  it.each([
+    ['bare', '<noscript/>'],
+    ['spaced', '<noscript />'],
+    ['upper case', '<NOSCRIPT/>'],
+    ['a > in an attribute', '<noscript title="a>b" class=\'c\' />'],
+    ['a line break before the attribute', '<noscript\n  id="n"/>'],
+    ['two of them', '<noscript/><p>x</p><noscript/>'],
+  ])('keeps the drawing after a self-closing noscript in a foreignObject: %s', async (_l, tag) => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>${tag}hidden</div></foreignObject><rect width="7"></rect><text>after</text></svg>`
+    const result = await runFinalizePipeline({
+      data: new TextEncoder().encode(svg),
+      filename: 'chart.svg',
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(new TextDecoder().decode(result.data)).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg"><rect width="7"></rect><text>after</text></svg>',
+    )
+  })
+
   it('sanitizes a script/onload/foreignObject-laden SVG and still accepts it', async () => {
     const result = await runFinalizePipeline({
       data: new TextEncoder().encode(dirtySvg),
