@@ -11,6 +11,7 @@ import {
   RECREATED_NOT_LISTED_MESSAGE,
   SAVE_MAY_HAVE_LANDED_MESSAGE,
   SAVE_TIMED_OUT_MESSAGE,
+  draftStorageKey,
   useDraftManager,
 } from './useDraftManager'
 import type { RetryToastMessageProps } from '../components/RetryToastMessage'
@@ -44,23 +45,17 @@ vi.mock('@mantine/modals', () => ({
 }))
 
 /**
- * Read the persisted draft map, tolerating BOTH the legacy bare
- * `Record<contentId, FormValue>` shape and the current `{ v, drafts,
- * baseVersions }` envelope -- assertions are about which entries have drafts,
- * not about the serialization format.
+ * Read the persisted draft map -- assertions are about which entries have
+ * drafts, not about the serialization format.
  */
 const readPersistedDrafts = (branch: string): Record<string, unknown> => {
-  const raw = window.localStorage.getItem(`canopycms:drafts:${branch}`)
+  const raw = window.localStorage.getItem(draftStorageKey('user-1', branch))
   if (!raw) return {}
-  const parsed: unknown = JSON.parse(raw)
-  if (parsed && typeof parsed === 'object' && 'drafts' in parsed) {
-    return (parsed as { drafts: Record<string, unknown> }).drafts
-  }
-  return parsed as Record<string, unknown>
+  return (JSON.parse(raw) as { drafts: Record<string, unknown> }).drafts
 }
 
 const readPersistedBaseVersions = (branch: string): Record<string, number | null> => {
-  const raw = window.localStorage.getItem(`canopycms:drafts:${branch}`)
+  const raw = window.localStorage.getItem(draftStorageKey('user-1', branch))
   if (!raw) return {}
   const parsed: unknown = JSON.parse(raw)
   if (parsed && typeof parsed === 'object' && 'baseVersions' in parsed) {
@@ -87,6 +82,7 @@ describe('useDraftManager', () => {
   const mockSetBusy = vi.fn()
 
   const defaultOptions = {
+    userId: 'user-1',
     branchName: 'main',
     selectedPath: 'entry1',
     currentEntry: mockEntry,
@@ -352,18 +348,20 @@ describe('useDraftManager', () => {
 
   it('restores drafts from localStorage on mount', () => {
     window.localStorage.setItem(
-      'canopycms:drafts:main',
+      draftStorageKey('user-1', 'main'),
       JSON.stringify({
-        abc123def456: { title: 'Restored', body: 'From Storage' },
+        v: 2,
+        baseVersions: {},
+        drafts: {
+          abc123def456: { title: 'Restored', body: 'From Storage' },
+        },
       }),
     )
 
     const { result } = renderHook(() => useDraftManager(defaultOptions))
 
-    waitFor(() => {
-      expect(result.current.drafts).toEqual({
-        abc123def456: { title: 'Restored', body: 'From Storage' },
-      })
+    expect(result.current.drafts).toEqual({
+      abc123def456: { title: 'Restored', body: 'From Storage' },
     })
   })
 
@@ -438,7 +436,9 @@ describe('useDraftManager', () => {
     expect(result.current.drafts).not.toHaveProperty('abc123def456')
     expect(result.current.modifiedCount).toBe(0)
 
-    const stored = JSON.parse(window.localStorage.getItem('canopycms:drafts:main') ?? '{}')
+    const stored = JSON.parse(
+      window.localStorage.getItem(draftStorageKey('user-1', 'main')) ?? '{}',
+    )
     expect(stored).not.toHaveProperty('abc123def456')
   })
 
@@ -2277,12 +2277,12 @@ describe('useDraftManager', () => {
       result.current.setDrafts({ abc123def456: { title: 'Draft' } })
     })
 
-    expect(window.localStorage.getItem('canopycms:drafts:main')).toBeTruthy()
+    expect(window.localStorage.getItem(draftStorageKey('user-1', 'main'))).toBeTruthy()
 
     rerender({ ...defaultOptions, branchName: 'feature' })
 
     waitFor(() => {
-      expect(window.localStorage.getItem('canopycms:drafts:feature')).toBeTruthy()
+      expect(window.localStorage.getItem(draftStorageKey('user-1', 'feature'))).toBeTruthy()
     })
   })
 
@@ -2504,7 +2504,8 @@ describe('useDraftManager', () => {
     })
 
     const leakedWrites = setItemSpy.mock.calls.filter(
-      ([key, value]) => key === 'canopycms:drafts:feature' && value.includes('Branch A draft'),
+      ([key, value]) =>
+        key === draftStorageKey('user-1', 'feature') && value.includes('Branch A draft'),
     )
     expect(leakedWrites).toHaveLength(0)
   })
@@ -2515,7 +2516,7 @@ describe('useDraftManager', () => {
 
     const persistV2 = (drafts: Record<string, unknown>, baseVersions: Record<string, number>) => {
       window.localStorage.setItem(
-        'canopycms:drafts:main',
+        draftStorageKey('user-1', 'main'),
         JSON.stringify({ v: 2, drafts, baseVersions }),
       )
     }
@@ -2708,22 +2709,25 @@ describe('useDraftManager', () => {
       })
     })
 
-    describe('legacy draft with no recorded base version (pre-v2 storage)', () => {
-      /** Pre-v2 storage format: a bare map, no base versions anywhere. */
-      const persistLegacyDraft = () => {
+    describe('restored draft with no recorded base version', () => {
+      const persistBaselessDraft = () => {
         window.localStorage.setItem(
-          'canopycms:drafts:main',
-          JSON.stringify({ abc123def456: { title: 'Legacy draft' } }),
+          draftStorageKey('user-1', 'main'),
+          JSON.stringify({
+            v: 2,
+            drafts: { abc123def456: { title: 'Baseless draft' } },
+            baseVersions: {},
+          }),
         )
         mockGetEntryVersion.mockReturnValue(200)
       }
 
       it('asks before overwriting rather than saving silently', async () => {
         const { modals } = await import('@mantine/modals')
-        persistLegacyDraft()
+        persistBaselessDraft()
         const { result } = renderHook(() => useDraftManager(versionedOptions))
         await waitFor(() =>
-          expect(result.current.drafts.abc123def456).toEqual({ title: 'Legacy draft' }),
+          expect(result.current.drafts.abc123def456).toEqual({ title: 'Baseless draft' }),
         )
 
         await act(async () => {
@@ -2731,7 +2735,7 @@ describe('useDraftManager', () => {
         })
 
         expect(modals.openConfirmModal).toHaveBeenCalledWith(
-          expect.objectContaining({ title: 'Unsaved draft from an older editor version' }),
+          expect.objectContaining({ title: 'Save over the current version?' }),
         )
         const { children } = vi.mocked(modals.openConfirmModal).mock.calls.at(-1)![0] as {
           children: string
@@ -2747,10 +2751,10 @@ describe('useDraftManager', () => {
       // unsaveable by any sequence of actions - while the only advice given
       // (Reload / Discard) destroyed it.
       it('saves the draft once the overwrite is confirmed', async () => {
-        persistLegacyDraft()
+        persistBaselessDraft()
         const { result } = renderHook(() => useDraftManager(versionedOptions))
         await waitFor(() =>
-          expect(result.current.drafts.abc123def456).toEqual({ title: 'Legacy draft' }),
+          expect(result.current.drafts.abc123def456).toEqual({ title: 'Baseless draft' }),
         )
 
         await act(async () => {
@@ -2762,10 +2766,10 @@ describe('useDraftManager', () => {
 
       it('re-stamps the base on confirm so the next save is not asked again', async () => {
         const { modals } = await import('@mantine/modals')
-        persistLegacyDraft()
+        persistBaselessDraft()
         const { result } = renderHook(() => useDraftManager(versionedOptions))
         await waitFor(() =>
-          expect(result.current.drafts.abc123def456).toEqual({ title: 'Legacy draft' }),
+          expect(result.current.drafts.abc123def456).toEqual({ title: 'Baseless draft' }),
         )
 
         await act(async () => {
@@ -2788,7 +2792,7 @@ describe('useDraftManager', () => {
 
       it('keeps the draft and does not save when the overwrite is declined', async () => {
         const { modals } = await import('@mantine/modals')
-        persistLegacyDraft()
+        persistBaselessDraft()
         vi.mocked(modals.openConfirmModal).mockImplementationOnce(
           (options: { onCancel?: () => void }) => {
             options.onCancel?.()
@@ -2798,7 +2802,7 @@ describe('useDraftManager', () => {
 
         const { result } = renderHook(() => useDraftManager(versionedOptions))
         await waitFor(() =>
-          expect(result.current.drafts.abc123def456).toEqual({ title: 'Legacy draft' }),
+          expect(result.current.drafts.abc123def456).toEqual({ title: 'Baseless draft' }),
         )
 
         await act(async () => {
@@ -2806,7 +2810,7 @@ describe('useDraftManager', () => {
         })
 
         expect(mockSaveEntry).not.toHaveBeenCalled()
-        expect(result.current.drafts.abc123def456).toEqual({ title: 'Legacy draft' })
+        expect(result.current.drafts.abc123def456).toEqual({ title: 'Baseless draft' })
       })
 
       // Escape/overlay dismissal does not call onCancel in Mantine, so a
@@ -2814,7 +2818,7 @@ describe('useDraftManager', () => {
       // Save button would never come back.
       it('does not hang when the modal is dismissed without a button', async () => {
         const { modals } = await import('@mantine/modals')
-        persistLegacyDraft()
+        persistBaselessDraft()
         vi.mocked(modals.openConfirmModal).mockImplementationOnce(
           (options: { onClose?: () => void }) => {
             options.onClose?.()
@@ -2824,7 +2828,7 @@ describe('useDraftManager', () => {
 
         const { result } = renderHook(() => useDraftManager(versionedOptions))
         await waitFor(() =>
-          expect(result.current.drafts.abc123def456).toEqual({ title: 'Legacy draft' }),
+          expect(result.current.drafts.abc123def456).toEqual({ title: 'Baseless draft' }),
         )
 
         await act(async () => {
@@ -2861,16 +2865,20 @@ describe('useDraftManager', () => {
 
     act(() => {
       window.localStorage.setItem(
-        'canopycms:drafts:main',
+        draftStorageKey('user-1', 'main'),
         JSON.stringify({
-          abc123def456: { title: 'Other tab draft for same entry' },
-          xyz789uvw123: { title: 'Other tab draft for different entry' },
+          v: 2,
+          drafts: {
+            abc123def456: { title: 'Other tab draft for same entry' },
+            xyz789uvw123: { title: 'Other tab draft for different entry' },
+          },
+          baseVersions: {},
         }),
       )
       window.dispatchEvent(
         new StorageEvent('storage', {
-          key: 'canopycms:drafts:main',
-          newValue: window.localStorage.getItem('canopycms:drafts:main'),
+          key: draftStorageKey('user-1', 'main'),
+          newValue: window.localStorage.getItem(draftStorageKey('user-1', 'main')),
         }),
       )
     })
@@ -2898,7 +2906,7 @@ describe('useDraftManager', () => {
 
     const storeDrafts = (branch: string, drafts: Record<string, unknown>) => {
       window.localStorage.setItem(
-        `canopycms:drafts:${branch}`,
+        draftStorageKey('user-1', branch),
         JSON.stringify({
           v: 2,
           drafts,
@@ -3290,7 +3298,7 @@ describe('useDraftManager', () => {
       withItemKeys(teamSchema, { title: 'Hello', team: teamOf(...names) }, 'content')
     const storeDraft = (value: Record<string, unknown>) =>
       window.localStorage.setItem(
-        'canopycms:drafts:main',
+        draftStorageKey('user-1', 'main'),
         JSON.stringify({ v: 2, drafts: { [ID]: value }, baseVersions: { [ID]: 100 } }),
       )
     const options = { ...defaultOptions, currentEntry: teamEntry, entries: [teamEntry] }
@@ -3376,5 +3384,122 @@ describe('useDraftManager', () => {
       await waitFor(() => expect(result.current.modifiedCount).toBe(1))
       expect(result.current.drafts[ID]).toEqual({ ...keyed, title: 'Edited' })
     })
+  })
+})
+
+describe('draftStorageKey', () => {
+  it('is null until the user is known', () => {
+    expect(draftStorageKey(undefined, 'main')).toBeNull()
+    expect(draftStorageKey('', 'main')).toBeNull()
+  })
+
+  it('never gives two user and branch pairs one key, whatever the names contain', () => {
+    const names = [
+      'a',
+      'a:b',
+      'b:main',
+      'main',
+      'a","b',
+      '"',
+      '\\',
+      '\\"',
+      ',',
+      '[',
+      '%3A',
+      'é',
+      '',
+    ]
+    const pairs = names.flatMap((user) => (user ? names.map((branch) => [user, branch]) : []))
+    const keys = pairs.map(([user, branch]) => draftStorageKey(user, branch))
+    expect(new Set(keys).size).toBe(pairs.length)
+  })
+})
+
+describe('useDraftManager across users', () => {
+  const entry: EditorEntry = {
+    path: unsafeAsLogicalPath('entry1'),
+    contentId: unsafeAsContentId('abc123def456'),
+    label: 'Test Entry',
+    collectionPath: unsafeAsLogicalPath('posts'),
+    collectionName: 'posts',
+    slug: 'test',
+    type: 'entry',
+    format: 'mdx',
+    schema: [],
+  }
+  const renderFor = (userId: string | undefined) =>
+    renderHook(
+      (props: { userId: string | undefined }) =>
+        useDraftManager({
+          userId: props.userId,
+          branchName: 'main',
+          selectedPath: 'entry1',
+          currentEntry: entry,
+          entries: [entry],
+          loadEntry: vi.fn(),
+          saveEntry: vi.fn(),
+          setBusy: vi.fn(),
+        }),
+      { initialProps: { userId } },
+    )
+  const storedFor = (userId: string) =>
+    window.localStorage.getItem(draftStorageKey(userId, 'main')) ?? ''
+
+  beforeEach(() => window.localStorage.clear())
+
+  it("clears one user's drafts when the user changes, and restores them on the way back", async () => {
+    const { result, rerender } = renderFor('alice')
+    act(() => result.current.setDrafts({ [entry.contentId]: { title: 'Alice edit' } }))
+    await waitFor(() => expect(storedFor('alice')).toContain('Alice edit'))
+
+    rerender({ userId: 'bob' })
+    expect(result.current.drafts).toEqual({})
+    expect(storedFor('bob')).not.toContain('Alice edit')
+
+    act(() => result.current.handleDiscardDrafts())
+    expect(storedFor('alice')).toContain('Alice edit')
+
+    rerender({ userId: 'alice' })
+    expect(result.current.drafts).toEqual({ [entry.contentId]: { title: 'Alice edit' } })
+  })
+
+  it('clears the drafts when the user is no longer known', () => {
+    const { result, rerender } = renderFor('alice')
+    act(() => result.current.setDrafts({ [entry.contentId]: { title: 'Alice edit' } }))
+    rerender({ userId: undefined })
+    expect(result.current.drafts).toEqual({})
+    expect(storedFor('alice')).toContain('Alice edit')
+  })
+
+  it('stores nothing until the user is known, then stores what was typed as theirs', () => {
+    const { result, rerender } = renderFor(undefined)
+    act(() => result.current.setDrafts({ [entry.contentId]: { title: 'Early edit' } }))
+    expect(storedFor('alice')).toBe('')
+
+    rerender({ userId: 'alice' })
+    expect(result.current.drafts).toEqual({ [entry.contentId]: { title: 'Early edit' } })
+    expect(storedFor('alice')).toContain('Early edit')
+  })
+
+  it("merges another tab's drafts only when that tab is the same user's", () => {
+    const { result } = renderFor('alice')
+    const written = (userId: string, title: string) =>
+      act(() => {
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: draftStorageKey(userId, 'main'),
+            newValue: JSON.stringify({
+              v: 2,
+              drafts: { [entry.contentId]: { title } },
+              baseVersions: {},
+            }),
+          }),
+        )
+      })
+
+    written('bob', 'Bob edit')
+    expect(result.current.drafts).toEqual({})
+    written('alice', 'Alice edit elsewhere')
+    expect(result.current.drafts).toEqual({ [entry.contentId]: { title: 'Alice edit elsewhere' } })
   })
 })

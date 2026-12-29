@@ -13,6 +13,9 @@
  *   unsaved edits survive re-authentication. The request that 401'd is not retried.
  * - Re-authenticating as the same user keeps the editor and revalidates its SWR cache; as a
  *   different user the editor and its cache remount, because the SWRProvider is keyed by user id.
+ * - The session belongs to the browser, so another tab can sign a different user in without this
+ *   one seeing a 401. Coming back to a mounted editor therefore asks `whoami` again, and a changed
+ *   user remounts it before their session can save the previous user's edits.
  * - A re-check that fails for a non-auth reason keeps the sign-in UI up with the error and Retry,
  *   so a provider that has already reported sign-in is never left waiting on nothing.
  * - A response refusing the editor's mode (`EDITOR_MODE_MISMATCH`, see
@@ -22,6 +25,7 @@
 
 import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
 import { Alert, Box, Button, Center, Loader, Modal, Paper, Stack, Text, Title } from '@mantine/core'
+import equal from 'fast-deep-equal'
 import { useSWRConfig } from 'swr'
 
 import type { EditorSignInProps } from '../config'
@@ -56,6 +60,8 @@ interface GateState {
 
 type GateAction =
   | { type: 'accepted'; user: UserContext }
+  /** A mounted editor's re-check answered. Ignored once signed out: the sign-in flow decides then. */
+  | { type: 'reconfirmed'; user: UserContext }
   | { type: 'unauthorized'; afterSignIn: boolean }
   | { type: 'failed'; error: string }
   | { type: 'retry' }
@@ -68,6 +74,11 @@ const initialGateState: GateState = {
   error: undefined,
   reauthCount: 0,
   modeMismatch: false,
+}
+
+/** Keeps the held identity's reference when nothing in it changed, so the editor doesn't re-render. */
+function sameUser(a: UserContext | undefined, b: UserContext): boolean {
+  return a?.userId === b.userId && equal(a.groups, b.groups)
 }
 
 function gateReducer(state: GateState, action: GateAction): GateState {
@@ -83,6 +94,10 @@ function gateReducer(state: GateState, action: GateAction): GateState {
         error: undefined,
         reauthCount: state.phase === 'signed-out' ? state.reauthCount + 1 : state.reauthCount,
       }
+    case 'reconfirmed':
+      return state.phase !== 'signed-in' || sameUser(state.user, action.user)
+        ? state
+        : { ...state, user: action.user }
     case 'unauthorized': {
       // Sticky while signed out: the mounted editor keeps making requests behind the overlay,
       // they 401 too, and they must not clear a rejection the provider is showing.
@@ -164,6 +179,46 @@ export function EditorAuthGate({
   useEffect(() => {
     void check(false)
   }, [check])
+
+  const mounted = state.phase === 'signed-in'
+  useEffect(() => {
+    if (!mounted) return
+    // Only the latest answer counts: an older one can name the user before the latest sign-in.
+    let latest = 0
+    const recheck = async () => {
+      if (document.visibilityState === 'hidden') return
+      const seq = ++latest
+      try {
+        const result = await apiClient.user.whoami()
+        if (seq !== latest) return
+        if (result.code === 'EDITOR_MODE_MISMATCH') {
+          dispatch({ type: 'modeMismatch' })
+        } else if (result.ok && result.data) {
+          const { userId, groups } = result.data
+          dispatch({ type: 'reconfirmed', user: { userId, groups } })
+        } else if (result.status === 401) {
+          dispatch({ type: 'unauthorized', afterSignIn: false })
+        }
+      } catch {
+        // Unanswered, so nothing is known to have changed; the next return asks again.
+      }
+    }
+    const onReturn = () => void recheck()
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void recheck()
+    }
+    // `visibilitychange` covers tabs, `focus` side-by-side windows, `pageshow` the Back button
+    // restoring a page left before a sign-out.
+    window.addEventListener('focus', onReturn)
+    window.addEventListener('pageshow', onPageShow)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      latest = -1
+      window.removeEventListener('focus', onReturn)
+      window.removeEventListener('pageshow', onPageShow)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [mounted, apiClient])
 
   const onSignedIn = useCallback(() => {
     void check(true)

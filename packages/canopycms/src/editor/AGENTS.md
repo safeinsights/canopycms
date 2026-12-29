@@ -22,16 +22,17 @@ authoritative**. This file is the map.
 
 ## `Editor.tsx` is a composition root, not a god component
 
-Its size is mostly JSX: the logic has been extracted into `hooks/`, each hook with its own
-test. Do not split it before reading `hooks/`; what you are looking for is probably there.
+Its size is mostly JSX: the logic is in `hooks/`, each hook with its own test. Read those
+before splitting it.
 
 ## Signed-out users
 
 `EditorAuthGate` trusts the API's answers, a 401 or an `EDITOR_MODE_MISMATCH` 412; its header comment
 holds the rules.
-Two traps outside it:
+Three traps outside it:
 
 - A 401 after mount overlays the editor. Never remount it for the same identity; that loses unsaved edits.
+- A user's data in browser storage needs their id in its key (`draftStorageKey`).
 - Only a client the `ApiClientProvider` builds reports every 401. An injected `client` is
   seen only through the gate's `whoami`.
 

@@ -376,6 +376,65 @@ describe('EditorAuthGate', () => {
     })
   })
 
+  describe('on returning to a mounted editor', () => {
+    async function mountWithEdit() {
+      renderGate()
+      await screen.findByTestId('probe-user')
+      fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'unsaved edit' } })
+    }
+    const draftText = () => (screen.getByLabelText('draft') as HTMLInputElement).value
+    const restoredFromBackButton = () =>
+      Object.assign(new Event('pageshow'), { persisted: true }) as Event
+
+    it.each([
+      ['window focus', () => fireEvent.focus(window)],
+      ['tab visibility', () => fireEvent(document, new Event('visibilitychange'))],
+      ['the Back button', () => fireEvent(window, restoredFromBackButton())],
+    ])('remounts for a user another tab signed in, on %s', async (_name, comeBack) => {
+      await mountWithEdit()
+      whoamiReply = signedInAs('bob')
+      comeBack()
+
+      await waitFor(() => expect(screen.getByTestId('probe-user').textContent).toBe('bob'))
+      expect(draftText()).toBe('')
+    })
+
+    it('keeps the editor when the user is the same or the check gets no answer', async () => {
+      await mountWithEdit()
+      for (const reply of [signedInAs('alice'), unavailable, { status: 0, networkError: true }]) {
+        const before = calls.whoami
+        whoamiReply = reply
+        fireEvent.focus(window)
+        await waitFor(() => expect(calls.whoami).toBe(before + 1))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(screen.getByTestId('probe-user').textContent).toBe('alice')
+        expect(draftText()).toBe('unsaved edit')
+      }
+    })
+
+    it('overlays sign-in, keeping the edits, when another tab signed out', async () => {
+      await mountWithEdit()
+      whoamiReply = unauthorized
+      fireEvent.focus(window)
+
+      await screen.findByTestId('canopy-sign-in-overlay')
+      expect(draftText()).toBe('unsaved edit')
+      expect(screen.getByTestId('rejected').textContent).toBe('false')
+    })
+
+    it('leaves the check to the sign-in flow while signed out', async () => {
+      await mountWithEdit()
+      whoamiReply = unauthorized
+      fireEvent.focus(window)
+      await screen.findByTestId('canopy-sign-in-overlay')
+
+      const before = calls.whoami
+      fireEvent.focus(window)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(calls.whoami).toBe(before)
+    })
+  })
+
   describe('when the editor was built for the other mode than the server runs', () => {
     it('blocks with both modes and the build variable instead of offering sign-in', async () => {
       whoamiReply = modeMismatch('dev')
