@@ -3,7 +3,6 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { mdxFromMarkdown } from 'mdast-util-mdx'
-import { mdxjs } from 'micromark-extension-mdxjs'
 import remarkParse from 'remark-parse'
 import remarkRehype from 'remark-rehype'
 import { unified } from 'unified'
@@ -14,7 +13,8 @@ import { getErrorMessage } from '../utils/error'
 import { SAFE_HTML_TAGS, resolveMdxAllowlist } from '../validation/mdx-allowlist'
 import type { ResolvedMdxAllowlist } from '../validation/mdx-allowlist'
 import type { MdxIssue } from '../validation/mdx-node-policy'
-import { assertReasonable } from '../validation/mdx-limits'
+import { TooMuchToReadError, assertReadable, assertReasonable } from '../validation/mdx-limits'
+import { boundedMdxjs } from '../validation/mdx-syntax'
 import { isRecord } from '../validation/mdx-values'
 import { PLAIN_TAG, prepareHtml, refuseInMarkdown } from './apply-policy'
 import { BLOCKED_NAME, MDX_NODE_TYPES, unravelParagraphs } from './tree'
@@ -68,7 +68,7 @@ function DefaultPlaceholder({ issues }: MdxPlaceholderProps) {
 /** `remark-mdx` without its serializer: the MDX syntax for `remark-parse`. */
 function mdxSyntax(this: Processor) {
   const data = this.data()
-  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), mdxjs()]
+  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), boundedMdxjs()]
   data.fromMarkdownExtensions = [...(data.fromMarkdownExtensions ?? []), mdxFromMarkdown()]
 }
 
@@ -150,6 +150,7 @@ function failure(options: RenderMdxOptions, message: string, line?: number): Mdx
 }
 
 function parseFailure(options: RenderMdxOptions, err: unknown): MdxRenderResult {
+  if (err instanceof TooMuchToReadError) return convertFailure(options, err)
   const line = isRecord(err) && typeof err.line === 'number' ? err.line : undefined
   const reason = isRecord(err) && typeof err.reason === 'string' ? err.reason : getErrorMessage(err)
   const where = line === undefined ? '' : ` (line ${line})`
@@ -163,6 +164,7 @@ const convertFailure = (options: RenderMdxOptions, err: unknown) =>
 function start(body: string, options: RenderMdxOptions) {
   const allow = resolveMdxAllowlist(options.fieldAllow, options.allow)
   const { processor, issues } = createPipeline(options, allow)
+  assertReadable(body)
   const markdown = processor.parse(body)
   return {
     body,

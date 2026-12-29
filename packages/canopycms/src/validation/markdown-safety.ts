@@ -32,7 +32,6 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { mdxFromMarkdown } from 'mdast-util-mdx'
 import { gfm } from 'micromark-extension-gfm'
-import { mdxjs } from 'micromark-extension-mdxjs'
 
 import type { ContentFormat, EntrySchema, MdxAllowlist } from '../config'
 import { findBodyFieldName } from '../utils/body-field'
@@ -47,9 +46,15 @@ import {
   resolveMdxAllowlist,
 } from './mdx-allowlist'
 import type { MarkdownPolicy, ResolvedMdxAllowlist } from './mdx-allowlist'
-import { assertReasonable, assertReferencesFit } from './mdx-limits'
+import {
+  TooMuchToReadError,
+  assertReadable,
+  assertReasonable,
+  assertReferencesFit,
+} from './mdx-limits'
 import { collectDefinitions, nodeIssues } from './mdx-node-policy'
 import type { MdNode, MdxIssue } from './mdx-node-policy'
+import { boundedMdxjs } from './mdx-syntax'
 
 type MarkdownDialect = 'md' | 'mdx'
 
@@ -76,7 +81,7 @@ function checkNode(
 }
 
 function parse(source: string, dialect: MarkdownDialect, withGfm: boolean): MdNode {
-  const extensions = [...(withGfm ? [gfm()] : []), ...(dialect === 'mdx' ? [mdxjs()] : [])]
+  const extensions = [...(withGfm ? [gfm()] : []), ...(dialect === 'mdx' ? [boundedMdxjs()] : [])]
   const mdastExtensions = [
     ...(withGfm ? [gfmFromMarkdown()] : []),
     ...(dialect === 'mdx' ? [mdxFromMarkdown()] : []),
@@ -95,12 +100,20 @@ export function findUnsafeMarkdown(
 ): MarkdownSafetyIssue[] {
   // Line endings are not part of what MDX compiles, and a save may turn CRLF into LF.
   const field = source.replace(/\r\n?/g, '\n')
+  // The same text runs differently as markdown and as MDX, and a field may hold only what its own
+  // allowlist accepts, so both are part of the key.
+  const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   const parses: MarkdownSafetyIssue[][] = []
   for (const withGfm of [false, true]) {
     let tree: MdNode
     try {
+      assertReadable(field)
       tree = parse(field, dialect, withGfm)
     } catch (err: unknown) {
+      // Keyed: a stored body over the limit must not keep the rest of its entry from saving.
+      if (err instanceof TooMuchToReadError) {
+        return [{ message: `This body cannot be checked: ${err.message}`, key }]
+      }
       return [
         { message: `This MDX does not parse, so it cannot be checked: ${getErrorMessage(err)}` },
       ]
@@ -126,9 +139,6 @@ export function findUnsafeMarkdown(
     if (count > 0) unmatched.set(id(item), count - 1)
     else issues.push(item)
   }
-  // The same text runs differently as markdown and as MDX, and a field may hold only what its own
-  // allowlist accepts, so both are part of the key.
-  const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   return issues.map((item) => ({ ...item, key }))
 }
 

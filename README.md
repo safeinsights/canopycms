@@ -608,6 +608,8 @@ mdxAllow: {
 
 The editor's toolbar writes no tag a field refuses.
 
+A body too costly to parse is refused first, at save and by `renderMdx`: over 100,000 characters, or thousands of marks with no blank line between them, table cells, list items or `}` in a value. A stored one still saves unchanged.
+
 ##### Rendering MDX without running it
 
 **Never render a draft with MDX's `evaluate` or `run`**: a draft has not passed the save check, so they would run whatever an editor typed, as whoever opens the preview. `renderMdx` builds React elements from the syntax tree instead, with your components, your plugins and the same `mdxAllow`:

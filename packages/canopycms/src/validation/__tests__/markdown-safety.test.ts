@@ -18,7 +18,7 @@ describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
   })
 
   it('refuses a body nested too deeply to check, rather than throwing', () => {
-    const issues = mdx('>'.repeat(5000) + ' x')
+    const issues = mdx('<A>'.repeat(3000) + '</A>'.repeat(3000))
     expect(issues).toHaveLength(1)
     expect(issues[0]?.key).toBeUndefined()
   })

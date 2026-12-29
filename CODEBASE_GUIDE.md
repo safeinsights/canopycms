@@ -850,7 +850,8 @@ parse-versus-create-versus-cast conventions.
 - `mdx-element-rules.ts` — `elementProblems`, what no element may carry, authored or plugin-made
 - `mdx-node-policy.ts` — `nodeIssues`, MDX syntax and allowlist checks save and `mdx/` share
 - `mdx-values.ts` — `programLiteral` and URL schemes, read without running code
-- `mdx-limits.ts` — size and depth limits save and `mdx/` share
+- `mdx-limits.ts` — `assertReadable` before parsing, and size and depth limits after
+- `mdx-syntax.ts` — `boundedMdxjs`, the MDX syntax save and `mdx/` parse with
 - `deletion-checker.ts` — `findReferencingEntries`, the entries a delete would orphan
 - `block-structural-keys.ts` — which keys of a block item are structure rather than content
 

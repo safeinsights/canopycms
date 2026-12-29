@@ -1,4 +1,73 @@
-/** What a parsed body may not exceed, at save and as it renders, whatever it holds. */
+/**
+ * What a body may not exceed, at save and as it renders, whatever it holds: before it is parsed,
+ * where the parser's own time would grow faster than the body, and after.
+ */
+
+/** A body refused for its size, whose content nobody has checked. */
+export class TooMuchToReadError extends Error {}
+
+const MAX_LENGTH = 100_000
+
+/**
+ * Marks that open or close something, and line breaks, between two blank lines. The parser looks
+ * back from each over those before it.
+ */
+const MAX_MARKS = 2_000
+const MARKS = /[*_~[\]@.]/g
+
+/** `|` in the whole body: each cell of a table moves all that was read before it. */
+const MAX_CELLS = 10_000
+
+/** Quotes and lists opened on one line, each inside the one before. */
+const MAX_NESTED = 50
+
+/** Those opened in the whole body. */
+const MAX_OPENED = 10_000
+
+const NESTING = /[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$))/y
+
+function nestedAt(line: string): number {
+  NESTING.lastIndex = 0
+  let depth = 0
+  while (depth <= MAX_NESTED && NESTING.test(line)) depth++
+  return depth
+}
+
+/** Refuses a body the parser could take many seconds over. It must be called before parsing. */
+export function assertReadable(source: string): void {
+  if (source.length > MAX_LENGTH) {
+    throw new TooMuchToReadError(
+      `it is longer than ${MAX_LENGTH.toLocaleString('en')} characters. Split it up`,
+    )
+  }
+  let marks = 0
+  let cells = 0
+  let opened = 0
+  for (const [index, line] of source.split(/\r\n?|\n/).entries()) {
+    if (/^[ \t]*$/.test(line)) {
+      marks = 0
+      continue
+    }
+    marks += 1 + (line.match(MARKS)?.length ?? 0)
+    if (marks > MAX_MARKS) {
+      throw new TooMuchToReadError(
+        `the paragraph, list or table at line ${index + 1} is too long. Split it up with blank lines`,
+      )
+    }
+    const nested = nestedAt(line)
+    if (nested > MAX_NESTED) {
+      throw new TooMuchToReadError(`line ${index + 1} is too deeply nested`)
+    }
+    opened += nested
+    if (opened > MAX_OPENED) {
+      throw new TooMuchToReadError('it has too many list items and quotes. Split it up')
+    }
+    cells += line.split('|').length - 1
+    if (cells > MAX_CELLS) {
+      throw new TooMuchToReadError('its tables have too many cells. Remove some rows or columns')
+    }
+  }
+}
 
 /** A syntax-tree node, as far as its size goes. */
 interface SizedNode {
