@@ -493,7 +493,7 @@ describe('the wire format at the server', () => {
 
     expect(status).toBe(400)
     expect(body.length).toBeLessThan(1024)
-    expect(body).toContain('invalid_literal at state')
+    expect(body).toContain('invalid_value at state')
     expect(gateway.updatePullRequest).not.toHaveBeenCalled()
     const warned = consoleSpy.all().warn.join('\n')
     expect(warned.length).toBeLessThan(1024)

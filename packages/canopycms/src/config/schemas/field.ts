@@ -57,16 +57,19 @@ const mdxPropAllowSchema = z.union([
 ])
 
 /**
- * A record whose keys `keyError` checks. A key schema would do the same, but zod reports one that
- * fails only as "Invalid key in record".
+ * A record whose keys `keyError` checks, before any value. A key schema would do the same, but zod
+ * reports one that fails only as "Invalid key in record".
  */
 const recordOf = <V extends z.ZodType>(value: V, keyError: (key: string) => string | undefined) =>
-  z.record(z.string(), value).superRefine((record, ctx) => {
-    for (const key of Object.keys(record)) {
-      const message = keyError(key)
-      if (message !== undefined) ctx.addIssue({ code: 'custom', path: [key], message })
-    }
-  })
+  z
+    .record(z.string(), z.unknown())
+    .superRefine((record, ctx) => {
+      for (const key of Object.keys(record)) {
+        const message = keyError(key)
+        if (message !== undefined) ctx.addIssue({ code: 'custom', path: [key], message })
+      }
+    })
+    .pipe(z.record(z.string(), value))
 
 const componentNameError = (name: string): string | undefined =>
   isComponentName(name)

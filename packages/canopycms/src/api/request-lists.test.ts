@@ -11,13 +11,18 @@ const MAX_ISSUES = 30_000
 type Def = z.core.$ZodTypes['_zod']['def']
 const defOf = (schema: z.core.$ZodType): Def => (schema as z.core.$ZodTypes)._zod.def
 
+/** The list's limit, if zod applies it before the elements: only length checks may come first. */
 const maxLengthOf = (schema: z.core.$ZodType): number => {
-  const lengths = (defOf(schema).checks ?? []).flatMap((check) => {
+  for (const check of defOf(schema).checks ?? []) {
     const def = check._zod.def as z.core.$ZodCheckMaxLengthDef
-    return def.check === 'max_length' ? [def.maximum] : []
-  })
-  return lengths.length > 0 ? Math.min(...lengths) : Infinity
+    if (def.check === 'max_length') return def.maximum
+    if ((def.check as string) !== 'min_length') return Infinity
+  }
+  return Infinity
 }
+
+const isAnything = (schema: z.core.$ZodType): boolean =>
+  ['unknown', 'any'].includes(defOf(schema).type)
 
 /** The most issues one value of `schema` can produce, or Infinity when the value's size decides. */
 const worstCaseIssues = (schema: z.core.$ZodType): number => {
@@ -26,11 +31,13 @@ const worstCaseIssues = (schema: z.core.$ZodType): number => {
     case 'array':
       return maxLengthOf(schema) * worstCaseIssues(def.element)
     case 'object':
-      return Object.values(def.shape).reduce((sum, field) => sum + worstCaseIssues(field), 1)
+      return def.catchall && !isAnything(def.catchall) && defOf(def.catchall).type !== 'never'
+        ? Infinity
+        : Object.values(def.shape).reduce((sum, field) => sum + worstCaseIssues(field), 1)
     case 'union':
       return def.options.reduce((sum, option) => sum + worstCaseIssues(option), 1)
     case 'record':
-      return ['unknown', 'any'].includes(defOf(def.valueType).type) ? 2 : Infinity
+      return isAnything(def.valueType) && !defOf(def.keyType).checks?.length ? 2 : Infinity
     case 'optional':
     case 'nullable':
     case 'default':
@@ -52,6 +59,44 @@ const worstCaseIssues = (schema: z.core.$ZodType): number => {
   }
 }
 
+const MANY = 40_000
+const huge = [
+  new Array(MANY).fill(0),
+  Object.fromEntries(Array.from({ length: MANY }, (_, i) => [`k${i}`, 0])),
+  'a,'.repeat(MANY),
+]
+
+/** Values that put something huge at each place `schema` has, for the checks a walk can't read. */
+const attacks = (schema: z.core.$ZodType): unknown[] => {
+  const def = defOf(schema)
+  switch (def.type) {
+    case 'array':
+      return [...huge, ...attacks(def.element).map((value) => [value])]
+    case 'object': {
+      const fields = Object.entries(def.shape)
+      return [
+        ...huge,
+        ...fields.flatMap(([key, field]) => attacks(field).map((value) => ({ [key]: value }))),
+      ]
+    }
+    case 'union':
+      return def.options.flatMap(attacks)
+    case 'record':
+      return [...huge, ...attacks(def.valueType).map((value) => ({ key: value }))]
+    case 'optional':
+    case 'nullable':
+    case 'default':
+    case 'catch':
+      return attacks(def.innerType)
+    case 'pipe':
+      return attacks(def.in)
+    default:
+      return huge
+  }
+}
+const mostIssues = (schema: z.ZodType): number =>
+  Math.max(...attacks(schema).map((value) => schema.safeParse(value).error?.issues.length ?? 0))
+
 const bodies = getAllRoutes().flatMap((route) =>
   route.bodySchema ? [{ name: `${route.method} ${route.path}`, schema: route.bodySchema }] : [],
 )
@@ -70,11 +115,30 @@ describe('request bodies', () => {
     expect(worstCaseIssues(schema)).toBeLessThanOrEqual(MAX_ISSUES)
   })
 
-  it('counts an unbounded list, a typed record and nested limits as too many', () => {
-    expect(worstCaseIssues(z.object({ a: z.array(z.string()) }))).toBe(Infinity)
-    expect(worstCaseIssues(z.record(z.string(), z.string()))).toBe(Infinity)
-    const nested = z.array(z.object({ ids: z.array(z.string()).max(1000) })).max(1000)
-    expect(worstCaseIssues(nested)).toBeGreaterThan(MAX_ISSUES)
+  it.each(bodies)('$name reports few issues for huge values', ({ schema }) => {
+    expect(mostIssues(schema)).toBeLessThanOrEqual(MAX_ISSUES)
+  })
+
+  const issuePer = (parts: (value: never) => unknown[]) => (value: unknown, ctx: z.RefinementCtx) =>
+    parts(value as never).forEach(() => ctx.addIssue({ code: 'custom', message: 'no' }))
+  it.each<[string, z.ZodType]>([
+    ['a list with no limit', z.object({ a: z.array(z.string()) })],
+    ['nested limits', z.array(z.object({ a: z.array(z.string()).max(1000) })).max(1000)],
+    ['a limit after another check', z.array(z.string()).refine(Boolean).max(2000)],
+    ['a record of checked values', z.record(z.string(), z.string())],
+    ['a record of checked keys', z.record(z.string().regex(/^x/), z.unknown())],
+    ['checked unknown keys', z.object({}).catchall(z.string())],
+    [
+      'an issue per key',
+      z.record(z.string(), z.unknown()).superRefine(issuePer((v) => Object.keys(v))),
+    ],
+    [
+      'an issue per part of a string',
+      z.string().superRefine(issuePer((v: string) => v.split(','))),
+    ],
+    ['an issue per item in a transform', z.unknown().transform(issuePer((v) => Object.keys(v)))],
+  ])('would refuse %s', (_label, schema) => {
+    expect(Math.max(worstCaseIssues(schema), mostIssues(schema))).toBeGreaterThan(MAX_ISSUES)
   })
 
   it.each([
@@ -83,7 +147,10 @@ describe('request bodies', () => {
   ])('%s answers an oversized list of wrong items with one issue', (route, key) => {
     const result = bodyOf(route).safeParse({ [key]: new Array(MAX_REQUEST_LIST_ITEMS + 1).fill(0) })
     expect(result.error?.issues).toHaveLength(1)
-    expect(result.error?.issues[0]).toMatchObject({ code: 'too_big', path: [key] })
+    expect(result.error?.issues[0]).toMatchObject({
+      path: [key],
+      message: 'has too many items: one request can hold 2,000',
+    })
   })
 
   it('reports a list of wrong strings once, inside a rule too', () => {

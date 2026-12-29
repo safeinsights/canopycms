@@ -49,7 +49,7 @@ import { findIndexEntryIn, findEntryBySlugIn } from '../url-collision'
 import { isIndexSlug } from '../utils/entry-url'
 import { invalidateBranchContentCaches } from '../content-index-generation'
 import { generateId, isValidId } from '../id'
-import { MAX_REQUEST_LIST_ITEMS, stringListSchema } from '../utils/request-lists'
+import { objectListSchema, stringListSchema } from '../utils/request-lists'
 import {
   createLogicalPath,
   normalizeCollectionPath as stripContentRootPrefix,
@@ -141,10 +141,10 @@ const createCollectionInputSchema = z.object({
     .regex(SAFE_NAME_PATTERN, `Collection name ${SAFE_NAME_MESSAGE}`),
   label: z.string().max(MAX_LABEL_LENGTH).optional(),
   parentPath: z.string().optional(),
-  entries: z
-    .array(entryTypeInputSchema)
-    .min(1, 'Collection must have at least one entry type')
-    .max(MAX_REQUEST_LIST_ITEMS),
+  entries: objectListSchema(entryTypeInputSchema).min(
+    1,
+    'Collection must have at least one entry type',
+  ),
 })
 
 const updateCollectionInputSchema = z.object({

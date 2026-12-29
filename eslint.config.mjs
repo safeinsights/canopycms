@@ -278,11 +278,11 @@ const eslintConfig = [
             "Call matter(raw, {}) with an options object, or justify a single-argument call with an eslint-disable naming which hazard does not apply. gray-matter keeps a PROCESS-GLOBAL cache keyed by file content: (1) a cache hit returns an object with `.matter` missing, which made comment preservation a preserve-on-first-save/drop-on-every-save-after bug, and (2) every caller parsing the same bytes gets the SAME `data` instance, so mutating it in place leaks one entry's body into an unrelated later parse. Both have already shipped once.",
         },
         {
-          // Not `no-restricted-imports`: naming `z` there also refuses `import * as z`.
+          // Every form but `import * as z from 'zod'` and `import type`.
           selector:
-            "ImportDeclaration[source.value='zod'][importKind!='type'] ImportSpecifier[imported.name='z']",
+            ":matches(ImportDeclaration[source.value=/^zod(\\u002F|$)/][importKind!='type'] > :not(ImportNamespaceSpecifier, Literal), ExportNamedDeclaration[source.value=/^zod(\\u002F|$)/], ExportAllDeclaration[source.value=/^zod(\\u002F|$)/])",
           message:
-            "Write `import * as z from 'zod'`. The named `z` keeps all of zod, every language's messages included, in a browser bundle that reaches a config schema.",
+            "Write `import * as z from 'zod'`. Any other form can keep all of zod, every language's messages included, in a browser bundle that reaches a config schema.",
         },
       ],
     },

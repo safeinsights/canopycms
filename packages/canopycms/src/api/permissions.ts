@@ -12,7 +12,7 @@ import {
   SettingsFileConflictError,
 } from '../authorization'
 import { permissionPathSchema } from './validators'
-import { MAX_REQUEST_LIST_ITEMS, stringListSchema } from '../utils/request-lists'
+import { objectListSchema, stringListSchema } from '../utils/request-lists'
 import { MAX_ENTRIES_PER_PAGE } from './entries-constants'
 import { MAX_USER_METADATA_BATCH } from './users-constants'
 import { lookupUsersMetadata } from '../auth/user-metadata-lookup'
@@ -50,7 +50,7 @@ const pathPermissionSchema = z.object({
 })
 
 const updatePermissionsBodySchema = z.object({
-  permissions: z.array(pathPermissionSchema).max(MAX_REQUEST_LIST_ITEMS),
+  permissions: objectListSchema(pathPermissionSchema),
   expectedContentVersion: z.number().optional(),
 })
 
