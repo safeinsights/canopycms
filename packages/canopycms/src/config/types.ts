@@ -535,7 +535,7 @@ export type ValidateEntryHook = (
  * Validated CanopyConfig - the runtime configuration object.
  */
 export interface CanopyConfig {
-  media?: MediaConfig
+  media?: MediaConfig | undefined
   defaultBranchAccess?: DefaultBranchAccess
   defaultPathAccess?: DefaultPathAccess
   defaultBaseBranch?: DefaultBaseBranch
@@ -586,7 +586,7 @@ export interface CanopyConfig {
  * Input type for config authoring (allows looser types before validation)
  */
 export interface CanopyConfigInput {
-  media?: MediaConfig
+  media?: MediaConfig | undefined
   defaultBranchAccess?: DefaultBranchAccess
   defaultPathAccess?: DefaultPathAccess
   defaultBaseBranch?: string

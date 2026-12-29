@@ -13,8 +13,8 @@ export interface S3MediaEnvValues {
  * throw when only some are, since that server would start and then fail at the first upload. An
  * empty string counts as unset.
  *
- * Pass each value as a literal `process.env.X` read, which is all a browser bundle can inline: the
- * editor page imports the config file. Every value must come from a variable without a
+ * Pass each value as a literal `process.env.X` read, never `process.env[name]`: the editor page
+ * imports the config file, and a browser bundle can replace only the literal form. Every value must come from a variable without a
  * `NEXT_PUBLIC_` prefix. A constant, or one the browser can read, is a partial set there.
  *
  * @example

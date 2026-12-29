@@ -1112,7 +1112,7 @@ export const generateMetadata = async ({ params }): Promise<Metadata> => {
 }
 ```
 
-It returns `title`, `description`, `openGraph`, `twitter`, `alternates.canonical` and `robots`. Notes: **empty CMS fields count as unset**, since CanopyCMS writes optional fields present-but-empty (an untouched SEO group is `metaTitle: ''` on disk), so it falls back to `fallbackTitle`, `fallbackDescription` or `fallbackOgImage` (a URL or an `image` field's value) rather than emitting a blank; **an absolute `canonical` passes through verbatim**, which is how an entry points at a copy of itself hosted elsewhere, while only site-relative canonicals get the origin and trailing-slash treatment; **`noindex: true`** emits `robots: { index: false, follow: false }` _and_ drops the entry from the sitemap, but does **not** stop the page being built, so the URL still resolves for anyone holding the link; and `titleTemplate` from your root layout gives the `%s | Site` pattern.
+It returns `title`, `description`, `openGraph`, `twitter`, `alternates.canonical` and `robots`. Notes: **empty CMS fields count as unset**, since CanopyCMS writes optional fields present-but-empty (an untouched SEO group is `metaTitle: ''` on disk), so it falls back to `fallbackTitle`, `fallbackDescription` or `fallbackOgImage` (a URL, or an `image` field's value with its crop) rather than emitting a blank; **an absolute `canonical` passes through verbatim**, which is how an entry points at a copy of itself hosted elsewhere, while only site-relative canonicals get the origin and trailing-slash treatment; **`noindex: true`** emits `robots: { index: false, follow: false }` _and_ drops the entry from the sitemap, but does **not** stop the page being built, so the URL still resolves for anyone holding the link; and `titleTemplate` from your root layout gives the `%s | Site` pattern.
 
 > **Advanced (framework-agnostic):** the free `generateContentSitemap(buildCtx, options)` and `entryToMetadata(data, options)`, which take `seo` as an argument, are exported from `canopycms-next` directly, and the neutral core — `collectRoutableEntries`, `extractSeoFields`, `isNoindexEntry` — from `canopycms/server`, for non-Next frameworks.
 
@@ -1232,7 +1232,7 @@ When a deployment supplies the bucket through environment variables, `s3MediaFro
 import { defineCanopyConfig, s3MediaFromEnv } from 'canopycms'
 
 media: s3MediaFromEnv({
-  bucket: process.env.ASSET_BUCKET, // your names, read literally so the browser bundle can inline them
+  bucket: process.env.ASSET_BUCKET, // your own variable names, each read literally
   region: process.env.ASSET_REGION,
   uploadUrl: process.env.ASSET_UPLOAD_URL, // leave out if you set none
 }),

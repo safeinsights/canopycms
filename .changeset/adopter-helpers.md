@@ -18,7 +18,7 @@ row: Exports replacing common hand-written site helpers
 - `s3MediaFromEnv({ bucket, region, uploadUrl })`: S3 `media`, `undefined` when none is set, an error when only some are.
 - `parseTransformSrc(src)`: an image src's directives, hash and slug, or `undefined`.
 - `findMarkdownSafetyIssues` from `canopycms/server`: the editor's save-time markdown check.
-- `fallbackOgImage` on `entryToMetadata` and `extractSeoFields`, beside `fallbackTitle`.
+- `fallbackOgImage` on `entryToMetadata` and `extractSeoFields`, beside `fallbackTitle`. An `image` field's crop now applies to the social image too, the entry's own included.
 
 **To adopt.** Replace your own version with the import. Use `editorAuthMode` on both sides: `config.server.mode` with `CANOPY_AUTH_MODE` in `canopy.ts`, `config.client().mode` with `NEXT_PUBLIC_CANOPY_AUTH_MODE` in the edit page. See [Media Configuration](../README.md#media-configuration) for what `s3MediaFromEnv` may be given.
 
