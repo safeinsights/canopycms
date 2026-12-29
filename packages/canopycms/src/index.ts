@@ -1,4 +1,6 @@
 export { sanitizeHref } from './utils/sanitize-href'
+/** Whether a pathname belongs to the editor, for shared site code that must leave it alone. */
+export { isEditorPath, type IsEditorPathOptions } from './utils/editor-path'
 export * from './config'
 export * from './entry-schema'
 export * from './types'
