@@ -1691,7 +1691,7 @@ const renderBody = (body: string): PreviewBodyResult => {
 ;<PreviewBody body={data.body} render={renderBody} reportError={reportError} />
 ```
 
-**The renderer must never execute the draft.** MDX's `evaluate` would run whatever an editor typed, as whoever opens the preview; see [MDX content cannot run code](#mdx-content-cannot-run-code). For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error. Pair it with [`validateEntry`](#save-time-validation-validateentry) to refuse such saves too.
+**The renderer must never execute the draft.** MDX's `evaluate` would run whatever an editor typed, as whoever opens the preview; see [MDX content cannot run code](#mdx-content-cannot-run-code). For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error you reported yourself. Pair it with [`validateEntry`](#save-time-validation-validateentry) to refuse such saves too.
 
 **Previewing a static export.** A prerendered page cannot render a content branch, so set `editor.previewPrefix: '/preview'` and serve that route from your CMS build only:
 

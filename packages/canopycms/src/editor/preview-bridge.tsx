@@ -152,8 +152,16 @@ export interface PreviewErrorMessage {
   fieldPath?: string
 }
 
-/** Reports a draft's error to the editor, or with `null` clears one; see `useCanopyPreview`. */
-export type ReportPreviewError = (message: string | null, fieldPath?: string) => void
+/**
+ * Reports a draft's error to the editor, or with `null` clears one; see `useCanopyPreview`. A
+ * component that may be on the page more than once passes an object of its own as `source`, so it
+ * replaces and clears only what it reported itself.
+ */
+export type ReportPreviewError = (
+  message: string | null,
+  fieldPath?: string,
+  source?: object,
+) => void
 
 const resolvePreviewPath = (explicit?: string): string => {
   if (explicit) return explicit
@@ -190,34 +198,37 @@ export const useCanopyPreview = <T,>(opts: {
 
   const fieldProps = createFieldProps<T>()
 
-  // The errors not yet cleared, by field path (`''` for none), latest last. The editor shows one at
-  // a time, the last posted, so clearing it brings back the one before.
-  const outstanding = useRef(new Map<string, string>())
+  // The errors not yet cleared, by who reported them, latest last. The editor shows one at a time,
+  // the last posted, so clearing it brings back the one before.
+  const outstanding = useRef(new Map<object | string, { message: string; fieldPath?: string }>())
 
   /**
    * Report that the current draft fails to compile/render (the editor surfaces it
    * next to the preview). Call with null once the draft renders cleanly again: with a field path
-   * it clears that field's error, without one every error.
+   * it clears that field's error, without one every error reported without a `source`.
    * No-op outside an editor frame.
    */
   const reportError = useCallback<ReportPreviewError>(
-    (message, fieldPath) => {
+    (message, fieldPath, source) => {
       if (typeof window === 'undefined' || window.parent === window) return
       const target = resolveMessageOrigin(editorOrigin)
       if (isOpaqueOrigin(target)) return
       const errors = outstanding.current
-      const field = fieldPath ?? ''
-      const shown = [...errors.keys()].at(-1)
-      errors.delete(field)
-      if (message !== null) errors.set(field, message)
-      else if (!field) errors.clear()
-      else if (shown !== undefined && shown !== field) return
-      const next = message === null ? [...errors].at(-1) : undefined
-      const reported = next ? next[0] || undefined : fieldPath
+      const shown = [...errors.values()].at(-1)
+      const key = source ?? fieldPath ?? ''
+      errors.delete(key)
+      if (message !== null) {
+        errors.set(key, { message, fieldPath })
+      } else if (key === '') {
+        for (const other of [...errors.keys()]) if (typeof other === 'string') errors.delete(other)
+      }
+      const next = [...errors.values()].at(-1)
+      if (next && next === shown) return
+      const reported = next ? next.fieldPath : fieldPath
       const msg: PreviewErrorMessage = {
         type: CANOPY_PREVIEW_ERROR,
         path: resolvedPath,
-        message: next ? next[1] : message,
+        message: next?.message ?? null,
         ...(reported !== undefined ? { fieldPath: reported } : {}),
       }
       window.parent.postMessage(msg, target)

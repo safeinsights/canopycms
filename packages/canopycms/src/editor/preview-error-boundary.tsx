@@ -12,10 +12,7 @@ export interface PreviewErrorBoundaryProps {
   data: unknown
   /** Rendered in place of children that threw. Defaults to a plain sentence with the error. */
   fallback?: (error: Error) => ReactNode
-  /**
-   * The field the children render, for a boundary around one part of a page. Its report then names
-   * that field, and recovering clears only that field's error.
-   */
+  /** The field the children render, for a boundary around one part of a page. Its report names it. */
   fieldPath?: string
   children?: ReactNode
 }
@@ -65,7 +62,11 @@ export class PreviewErrorBoundary extends Component<
 
   private report(error: Error | null) {
     const { reportError, fieldPath } = this.props
-    reportError(error && `The preview could not render this draft: ${error.message}`, fieldPath)
+    reportError(
+      error && `The preview could not render this draft: ${error.message}`,
+      fieldPath,
+      this,
+    )
   }
 
   render() {

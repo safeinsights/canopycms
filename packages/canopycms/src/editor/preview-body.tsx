@@ -46,13 +46,14 @@ export const usePreviewBody = ({
     setLastGood({ source, content: result.content })
   }
 
+  const [reporter] = useState(() => ({}))
   const message =
     result.issues.join('; ') || (result.failed ? 'The preview could not render this text' : null)
   useEffect(() => {
-    reportError(message, fieldPath)
-  }, [message, reportError, fieldPath])
+    reportError(message, fieldPath, reporter)
+  }, [message, reportError, fieldPath, reporter])
   // Apart from the report, so one message replacing another never clears the alert between them.
-  useEffect(() => () => reportError(null, fieldPath), [reportError, fieldPath])
+  useEffect(() => () => reportError(null, undefined, reporter), [reportError, reporter])
 
   return result.failed && lastGood ? lastGood.content : result.content
 }

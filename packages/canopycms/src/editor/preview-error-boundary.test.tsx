@@ -1,10 +1,15 @@
-import React, { StrictMode, type ReactNode } from 'react'
+import React, { Component, StrictMode, type ReactNode } from 'react'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { mockConsole, type MockConsole } from '../test-utils/console-spy'
-import { usePreviewBody, type PreviewBodyResult } from './preview-body'
-import { CANOPY_PREVIEW_ERROR, CANOPY_PREVIEW_MESSAGE, useCanopyPreview } from './preview-bridge'
+import { PreviewBody, usePreviewBody, type PreviewBodyResult } from './preview-body'
+import {
+  CANOPY_PREVIEW_ERROR,
+  CANOPY_PREVIEW_MESSAGE,
+  useCanopyPreview,
+  type ReportPreviewError,
+} from './preview-bridge'
 import { PreviewErrorBoundary } from './preview-error-boundary'
 
 interface Draft {
@@ -61,7 +66,7 @@ describe('PreviewErrorBoundary', () => {
       </PreviewErrorBoundary>,
     )
     expect(container.textContent).toBe('This draft could not be shown: no hero')
-    expect(reportError.mock.calls).toEqual([[`${REPORT}no hero`, undefined]])
+    expect(reportError.mock.calls).toEqual([[`${REPORT}no hero`, undefined, expect.anything()]])
   })
 
   it('renders the given fallback with the error', () => {
@@ -113,12 +118,12 @@ describe('PreviewErrorBoundary', () => {
 
     rerender(at({ title: 'two', breaks: true }))
     expect(container.textContent).toContain('no two')
-    expect(reportError.mock.calls).toEqual([[`${REPORT}no two`, undefined]])
+    expect(reportError.mock.calls).toEqual([[`${REPORT}no two`, undefined, expect.anything()]])
 
     reportError.mockClear()
     rerender(at({ title: 'three' }))
     expect(container.innerHTML).toBe('<h1>three</h1>')
-    expect(reportError.mock.calls).toEqual([[null, undefined]])
+    expect(reportError.mock.calls).toEqual([[null, undefined, expect.anything()]])
 
     reportError.mockClear()
     rerender(at({ title: 'four' }))
@@ -134,9 +139,9 @@ describe('PreviewErrorBoundary', () => {
         <View data={data} />
       </PreviewErrorBoundary>,
     )
-    expect(reportError).toHaveBeenLastCalledWith(`${REPORT}no hero`, 'blocks[0]')
+    expect(reportError).toHaveBeenLastCalledWith(`${REPORT}no hero`, 'blocks[0]', expect.anything())
     unmount()
-    expect(reportError).toHaveBeenLastCalledWith(null, 'blocks[0]')
+    expect(reportError).toHaveBeenLastCalledWith(null, 'blocks[0]', expect.anything())
   })
 
   it('leaves the report standing after the unmount StrictMode simulates', () => {
@@ -151,8 +156,8 @@ describe('PreviewErrorBoundary', () => {
       </StrictMode>,
     )
     // The simulated unmount ran, so the last call is the one that matters.
-    expect(reportError).toHaveBeenCalledWith(null, undefined)
-    expect(reportError).toHaveBeenLastCalledWith(`${REPORT}no hero`, undefined)
+    expect(reportError).toHaveBeenCalledWith(null, undefined, expect.anything())
+    expect(reportError).toHaveBeenLastCalledWith(`${REPORT}no hero`, undefined, expect.anything())
   })
 
   it('rethrows outside a frame, so a public page fails as it would without it', () => {
@@ -187,7 +192,7 @@ describe('PreviewErrorBoundary', () => {
 
       rerender(at({ title: 'two' }, outer, inner))
       expect(container.innerHTML).toBe('<h1>two</h1>')
-      expect(inner).toHaveBeenLastCalledWith(null, undefined)
+      expect(inner).toHaveBeenLastCalledWith(null, undefined, expect.anything())
       expect(inner).toHaveBeenCalledTimes(2)
       expect(outer).not.toHaveBeenCalled()
     })
@@ -195,66 +200,166 @@ describe('PreviewErrorBoundary', () => {
 })
 
 describe('the alert the editor is left with', () => {
-  const renderBody = (body: string): PreviewBodyResult =>
-    body.startsWith('<')
+  /** What one draft holds: a body, and which of the named parts throw on it. */
+  interface Parts {
+    body?: string
+    broken?: string[]
+    blocks?: string[]
+  }
+  type PartsView = (props: { data: Parts; reportError: ReportPreviewError }) => ReactNode
+
+  const Part = ({ data, name }: { data: Parts; name: string }) => {
+    if (data.broken?.includes(name)) throw new Error(name)
+    return <b>{name}</b>
+  }
+  /** Reports an issue for a body starting `<`, and throws on `throw`. */
+  const renderBody = (body: string): PreviewBodyResult => {
+    if (body === 'throw') throw new Error('renderer')
+    return body.startsWith('<')
       ? { content: null, issues: [`unclosed ${body}`], failed: true }
       : { content: body, issues: [], failed: false }
-
-  const Page = () => {
-    const { data, reportError } = useCanopyPreview<Draft>({ initialData: { title: 'saved' } })
-    return (
-      <PreviewErrorBoundary data={data} reportError={reportError}>
-        <Article data={data} reportError={reportError} />
-      </PreviewErrorBoundary>
-    )
-  }
-  const Article = ({
-    data,
-    reportError,
-  }: {
-    data: Draft
-    reportError: (message: string | null, fieldPath?: string) => void
-  }) => {
-    const body = usePreviewBody({ body: data.body, render: renderBody, reportError })
-    return (
-      <>
-        <View data={data} />
-        {body}
-      </>
-    )
   }
 
-  const setup = () => {
+  /** `view` in a boundary, as `withCanopyPreview` puts it, on a page the editor sends drafts to. */
+  const setup = (view: PartsView) => {
     const { parentWin, post } = frame()
+    const View = view
+    const Page = () => {
+      const { data, reportError } = useCanopyPreview<Parts>({ initialData: {} })
+      return (
+        <PreviewErrorBoundary data={data} reportError={reportError}>
+          <View data={data} reportError={reportError} />
+        </PreviewErrorBoundary>
+      )
+    }
     render(<Page />)
-    return {
-      send: (data: Draft) =>
-        act(() => {
-          window.dispatchEvent(
-            new MessageEvent('message', {
-              data: { type: CANOPY_PREVIEW_MESSAGE, path: window.location.pathname, data },
-              origin: window.location.origin,
-              source: parentWin,
-            }),
-          )
-        }),
-      alert: () =>
-        post.mock.calls
-          .map(([message]) => message as { type: string; message: string | null })
-          .filter((message) => message.type === CANOPY_PREVIEW_ERROR)
-          .at(-1)?.message,
+    /** Sends a draft and reads the last thing the editor was told, as `[message, field]`. */
+    return (data: Parts) => {
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: CANOPY_PREVIEW_MESSAGE, path: window.location.pathname, data },
+            origin: window.location.origin,
+            source: parentWin,
+          }),
+        )
+      })
+      const last = post.mock.calls
+        .map(([sent]) => sent as { type: string; message: string | null; fieldPath?: string })
+        .filter((sent) => sent.type === CANOPY_PREVIEW_ERROR)
+        .at(-1)
+      return last?.message ? [last.message, last.fieldPath] : null
     }
   }
 
   it('is the thrown error over a body issue, then the body issue once the view renders', () => {
-    const { send, alert } = setup()
-    send({ title: 'a', body: '<Foo' })
-    expect(alert()).toBe('unclosed <Foo')
-    send({ title: 'b', body: '<Foo', breaks: true })
-    expect(alert()).toBe(`${REPORT}no b`)
-    send({ title: 'c', body: '<Foo' })
-    expect(alert()).toBe('unclosed <Foo')
-    send({ title: 'd', body: 'fine' })
-    expect(alert()).toBeNull()
+    const send = setup(({ data, reportError }) => {
+      const body = usePreviewBody({ body: data.body, render: renderBody, reportError })
+      return (
+        <>
+          <Part data={data} name="view" />
+          {body}
+        </>
+      )
+    })
+    expect(send({ body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
+    expect(send({ body: '<Foo', broken: ['view'] })).toEqual([`${REPORT}view`, undefined])
+    expect(send({ body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
+    expect(send({ body: 'fine' })).toBeNull()
+  })
+
+  it("is the inner boundary's error when it breaks on the draft the outer one recovers on", () => {
+    const send = setup(({ data, reportError }) => (
+      <>
+        <Part data={data} name="outside" />
+        <PreviewErrorBoundary data={data} reportError={reportError} fieldPath="blocks[0]">
+          <Part data={data} name="inside" />
+        </PreviewErrorBoundary>
+      </>
+    ))
+    expect(send({ broken: ['outside'] })).toEqual([`${REPORT}outside`, undefined])
+    expect(send({ broken: ['inside'] })).toEqual([`${REPORT}inside`, 'blocks[0]'])
+    expect(send({})).toBeNull()
+  })
+
+  it("is the site's own inner boundary's error, reported with no source", () => {
+    class SiteBoundary extends Component<
+      { data: Parts; reportError: ReportPreviewError; children: ReactNode },
+      { failed: boolean; data?: Parts }
+    > {
+      state: { failed: boolean; data?: Parts } = { failed: false }
+      static getDerivedStateFromProps(props: { data: Parts }, state: { data?: Parts }) {
+        return props.data === state.data ? null : { failed: false, data: props.data }
+      }
+      static getDerivedStateFromError() {
+        return { failed: true }
+      }
+      componentDidCatch(error: Error) {
+        this.props.reportError(`site: ${error.message}`)
+      }
+      componentDidUpdate(_props: unknown, before: { failed: boolean }) {
+        if (before.failed && !this.state.failed) this.props.reportError(null)
+      }
+      render() {
+        return this.state.failed ? null : this.props.children
+      }
+    }
+    const send = setup(({ data, reportError }) => (
+      <>
+        <Part data={data} name="outside" />
+        <PreviewBody body={data.body} render={renderBody} reportError={reportError} />
+        <SiteBoundary data={data} reportError={reportError}>
+          <Part data={data} name="inside" />
+        </SiteBoundary>
+      </>
+    ))
+    expect(send({ broken: ['outside'] })).toEqual([`${REPORT}outside`, undefined])
+    expect(send({ broken: ['inside'] })).toEqual(['site: inside', undefined])
+    expect(send({ broken: ['inside'], body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
+    // The site's `reportError(null)` leaves the body's issue, which nothing would report again.
+    expect(send({ body: '<Foo' })).toEqual(['unclosed <Foo', 'body'])
+    expect(send({ body: 'fine' })).toBeNull()
+  })
+
+  it('is the one still broken of two boundaries side by side', () => {
+    const send = setup(({ data, reportError }) =>
+      ['a', 'b'].map((name) => (
+        <PreviewErrorBoundary key={name} data={data} reportError={reportError}>
+          <Part data={data} name={name} />
+        </PreviewErrorBoundary>
+      )),
+    )
+    expect(send({ broken: ['b'] })).toEqual([`${REPORT}b`, undefined])
+    expect(send({ broken: ['a'] })).toEqual([`${REPORT}a`, undefined])
+    expect(send({})).toBeNull()
+  })
+
+  it('outlives the unmount of a body with the same field', () => {
+    const send = setup(({ data, reportError }) => (
+      <PreviewErrorBoundary data={data} reportError={reportError} fieldPath="body">
+        <PreviewBody body={data.body} render={renderBody} reportError={reportError} />
+      </PreviewErrorBoundary>
+    ))
+    expect(send({ body: 'fine' })).toBeNull()
+    expect(send({ body: 'throw' })).toEqual([`${REPORT}renderer`, 'body'])
+    expect(send({ body: 'fine' })).toBeNull()
+  })
+
+  it('follows a broken block that moves, and clears once it is fixed', () => {
+    const send = setup(({ data, reportError }) =>
+      (data.blocks ?? []).map((name, index) => (
+        <PreviewErrorBoundary
+          key={name}
+          data={data}
+          reportError={reportError}
+          fieldPath={`blocks[${index}]`}
+        >
+          <Part data={data} name={name} />
+        </PreviewErrorBoundary>
+      )),
+    )
+    expect(send({ blocks: ['a', 'b'], broken: ['b'] })).toEqual([`${REPORT}b`, 'blocks[1]'])
+    expect(send({ blocks: ['b'], broken: ['b'] })).toEqual([`${REPORT}b`, 'blocks[0]'])
+    expect(send({ blocks: ['b'] })).toBeNull()
   })
 })

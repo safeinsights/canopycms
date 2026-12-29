@@ -19,13 +19,14 @@ const renderBody = (body: string): PreviewBodyResult => {
 }
 
 const setup = (body: string | undefined, fieldPath?: string) => {
-  const reportError = vi.fn()
+  const reports = vi.fn()
+  const reportError = (message: string | null, field?: string) => reports(message, field)
   const at = (next: string | undefined, field = fieldPath) => (
     <PreviewBody body={next} render={renderBody} reportError={reportError} fieldPath={field} />
   )
   const { container, rerender, unmount } = render(at(body))
   return {
-    reportError,
+    reports,
     unmount,
     html: () => container.innerHTML,
     update: (next: string | undefined, field?: string) => rerender(at(next, field)),
@@ -59,39 +60,40 @@ describe('PreviewBody', () => {
   })
 
   it('reports issues under `body`, and clears them once there are none', () => {
-    const { reportError, update } = setup('<Foo')
-    expect(reportError.mock.calls).toEqual([['unclosed tag; line 1', 'body']])
+    const { reports, update } = setup('<Foo')
+    expect(reports.mock.calls).toEqual([['unclosed tag; line 1', 'body']])
     update('<Fooo')
-    expect(reportError).toHaveBeenCalledTimes(1)
+    expect(reports).toHaveBeenCalledTimes(1)
     // One message replaces another with no clearing between, which would flash the alert.
     update('new!')
-    expect(reportError.mock.calls.slice(1)).toEqual([['refused new!', 'body']])
+    expect(reports.mock.calls.slice(1)).toEqual([['refused new!', 'body']])
     update('fine')
-    expect(reportError.mock.calls.slice(2)).toEqual([[null, 'body']])
+    expect(reports.mock.calls.slice(2)).toEqual([[null, 'body']])
   })
 
   it('reports a failure its renderer gave no issue for', () => {
     const reportError = vi.fn()
     const silent = () => ({ content: null, issues: [], failed: true })
     render(<PreviewBody body="<Foo" render={silent} reportError={reportError} />)
-    expect(reportError).toHaveBeenCalledWith('The preview could not render this text', 'body')
+    expect(reportError).toHaveBeenCalledWith(
+      'The preview could not render this text',
+      'body',
+      expect.anything(),
+    )
   })
 
-  it('reports against the given field, and clears the old one when it changes', () => {
-    const { reportError, update } = setup('a!', 'intro')
-    expect(reportError.mock.calls).toEqual([['refused a!', 'intro']])
+  it('reports against the given field, and again when it changes', () => {
+    const { reports, update } = setup('a!', 'intro')
+    expect(reports.mock.calls).toEqual([['refused a!', 'intro']])
     update('a!', 'summary')
-    expect(reportError.mock.calls.slice(1)).toEqual([
-      [null, 'intro'],
-      ['refused a!', 'summary'],
-    ])
+    expect(reports.mock.calls.slice(1)).toEqual([['refused a!', 'summary']])
   })
 
   it('clears its report when it leaves the page', () => {
-    const { reportError, unmount } = setup('a!')
-    reportError.mockClear()
+    const { reports, unmount } = setup('a!')
+    reports.mockClear()
     unmount()
-    expect(reportError.mock.calls).toEqual([[null, 'body']])
+    expect(reports.mock.calls).toEqual([[null, undefined]])
   })
 
   it('leaves its report standing after the unmount StrictMode simulates', () => {
@@ -101,8 +103,8 @@ describe('PreviewBody', () => {
         <PreviewBody body="a!" render={renderBody} reportError={reportError} />
       </StrictMode>,
     )
-    expect(reportError).toHaveBeenCalledWith(null, 'body')
-    expect(reportError).toHaveBeenLastCalledWith('refused a!', 'body')
+    expect(reportError).toHaveBeenCalledWith(null, undefined, expect.anything())
+    expect(reportError).toHaveBeenLastCalledWith('refused a!', 'body', expect.anything())
   })
 
   it('settles under a renderer that is a new function every render', () => {
