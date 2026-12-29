@@ -127,6 +127,12 @@ describe.each(Object.entries(REFUSED))('%s', (_name, body) => {
   })
 })
 
+it('marks a tag the editor will not render, by name, for its label', async () => {
+  const { content } = await draw('<iframe src="https://example.com/" />', false)
+  // MarkdownField's stylesheet labels this attribute; without it the tag is an unexplained gap.
+  expect(content?.querySelector('[data-mdx-blocked-tag="iframe"]')).not.toBeNull()
+})
+
 /** Bodies mixing HTML with syntax that plain markdown and MDX read differently. */
 const AMBIGUOUS: Record<string, string> = {
   'a comment before an element': '<!-- note -->\n\n<iframe srcdoc="x" />',
@@ -136,6 +142,8 @@ const AMBIGUOUS: Record<string, string> = {
   'an expression that does not parse': '{a b}\n\n<iframe srcdoc="x" />',
   'highlighted text': '==Text <iframe srcdoc="x" />==',
   'struck text': '~Text <iframe srcdoc="x" />~',
+  'a footnote label holding an element, beside a table':
+    '`x\n[^<iframe{...{}}srcdoc="x" />]: a\n`\n\n| `a | [^<iframe{...{}}srcdoc="x" />] | ` |\n|---|---|---|',
   'a footnote': 'Text[^1]\n\n[^1]: <iframe srcdoc="x" />',
 }
 

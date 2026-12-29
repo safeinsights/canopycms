@@ -29,6 +29,8 @@
  * editable, and removing the code is always accepted.
  */
 
+import { Parser } from 'acorn'
+import acornJsx from 'acorn-jsx'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { mdxFromMarkdown } from 'mdast-util-mdx'
@@ -588,16 +590,55 @@ const HTML_NAME = /^[a-z][a-z0-9]*$/
 const BASE_ALLOW = resolveMdxAllowlist(undefined, undefined)
 
 /**
+ * Characters of `{…}` and `import`/`export` code one `editorHtmlIssues` parse may read, counting
+ * each time the MDX syntax reads an unfinished one again from its start.
+ */
+const MAX_CODE_READ = 2_000_000
+
+const JsxParser = Parser.extend(acornJsx())
+
+/** Ends the parse from inside: the MDX syntax catches what acorn throws, then reads its `pos`. */
+class TooComplexError extends Error {
+  get pos(): never {
+    throw this
+  }
+}
+
+/** `mdxjs()` that gives up, with a `TooComplexError`, once acorn has read `limit` characters. */
+function boundedMdxjs(limit: number): ReturnType<typeof mdxjs> {
+  let read = 0
+  const spend = (code: string) => {
+    read += code.length
+    if (read > limit) throw new TooComplexError('too much {…} or import/export code')
+  }
+  return mdxjs({
+    acorn: {
+      parse(code, options) {
+        spend(code)
+        return JsxParser.parse(code, options)
+      },
+      parseExpressionAt(code, at, options) {
+        spend(code)
+        return JsxParser.parseExpressionAt(code, at, options)
+      },
+    },
+  })
+}
+
+/** The rich-text editor reads tables, strikethrough, task lists and bare URLs, but no footnotes. */
+const NO_FOOTNOTES = {
+  disable: { null: ['gfmFootnoteDefinition', 'gfmFootnoteCall', 'gfmPotentialFootnoteCall'] },
+}
+
+/**
  * The HTML tags the editor would draw that the base policy refuses. The rich-text editor parses
  * every body as MDX, trimmed when it mounts and as given after, and draws its HTML tags as
- * elements, so this reads the body the same way. One that does not parse so has none: the editor
- * opens it as source. MDX as given is `checkNode`'s, so only its trimmed form is read here.
+ * elements, so this reads the body with the editor's own syntax. One that does not parse so has
+ * none: the editor opens it as source. `checkNode` reads MDX already, so MDX is read again here
+ * only where the editor's reading can differ: a trim or a footnote.
  */
-function editorHtmlIssues(
-  source: string,
-  dialect: MarkdownDialect,
-  withGfm: boolean,
-): MarkdownSafetyIssue[] {
+function editorHtmlIssues(source: string, dialect: MarkdownDialect): MarkdownSafetyIssue[] {
+  if (!/<[a-z]/.test(source)) return []
   const visit = (node: MdNode): MarkdownSafetyIssue[] => {
     const isTag = node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement'
     const own: MarkdownSafetyIssue[] = []
@@ -607,7 +648,7 @@ function editorHtmlIssues(
         own.push(
           issue(
             node,
-            `<${node.name}> is not allowed: it is not one of the HTML tags markdown may use, so remove it, or put it in backticks to show it as text`,
+            `The <${node.name}> tag is not allowed in markdown. Remove it, or format it as code to show it as text`,
           ),
         )
       }
@@ -618,16 +659,19 @@ function editorHtmlIssues(
   const lead = source.length - source.trimStart().length
   // Line endings around a body do not change how it parses.
   const trimMatters = /[^\n]/.test(source.slice(0, lead) + source.slice(lead + trimmed.length))
-  for (const text of [...(dialect === 'md' ? [source] : []), ...(trimMatters ? [trimmed] : [])]) {
+  const readAsGiven = dialect === 'md' || source.includes('[^')
+  for (const text of [...(readAsGiven ? [source] : []), ...(trimMatters ? [trimmed] : [])]) {
     let tree: MdNode
     try {
-      tree = parse(text, 'mdx', withGfm)
+      tree = fromMarkdown(text, {
+        extensions: [gfm(), NO_FOOTNOTES, boundedMdxjs(MAX_CODE_READ)],
+        mdastExtensions: [gfmFromMarkdown(), mdxFromMarkdown()],
+      })
     } catch (err: unknown) {
-      // Exhausting the stack says nothing about what the editor's own parse would do.
+      // Neither exhausting the stack nor stopping early says what the editor's own parse would do.
       // The expression parser's own RangeError arrives as the parse error's cause.
-      if (err instanceof RangeError || (isRecord(err) && err.cause instanceof RangeError)) {
-        throw err
-      }
+      const gaveUp = (e: unknown) => e instanceof RangeError || e instanceof TooComplexError
+      if (gaveUp(err) || (isRecord(err) && gaveUp(err.cause))) throw err
       continue
     }
     const issues = visit(tree)
@@ -660,9 +704,6 @@ export function findUnsafeMarkdown(
     let found: MarkdownSafetyIssue[]
     try {
       found = checkNode(tree, collectDefinitions(tree), allow)
-      if (dialect === 'md' || found.length === 0) {
-        found.push(...editorHtmlIssues(field, dialect, withGfm))
-      }
     } catch (err: unknown) {
       // Nesting deep enough to exhaust the stack.
       return [{ message: `This body is too deeply nested to check: ${getErrorMessage(err)}` }]
@@ -679,6 +720,13 @@ export function findUnsafeMarkdown(
     const count = unmatched.get(id(item)) ?? 0
     if (count > 0) unmatched.set(id(item), count - 1)
     else issues.push(item)
+  }
+  if (dialect === 'md' || issues.length === 0) {
+    try {
+      issues.push(...editorHtmlIssues(field, dialect))
+    } catch (err: unknown) {
+      return [{ message: `This body is too complex to check: ${getErrorMessage(err)}` }]
+    }
   }
   // The same text runs differently as markdown and as MDX, and a field may hold only what its own
   // allowlist accepts, so both are part of the key.

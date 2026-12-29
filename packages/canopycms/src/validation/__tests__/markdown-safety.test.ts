@@ -260,9 +260,30 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
 
   it.each([
     ['tags', '<b>'.repeat(20_000) + 'x' + '</b>'.repeat(20_000)],
-    ['an expression', `{${'['.repeat(20_000)}${']'.repeat(20_000)}}`],
+    ['an expression', `{${'['.repeat(20_000)}${']'.repeat(20_000)}} <b>x</b>`],
   ])('refuses a body with %s nested too deeply to check', (_label, source) => {
-    expect(md(source)[0]?.message).toMatch(/too deeply nested/)
+    expect(md(source)[0]?.message).toMatch(/too complex to check/)
+  })
+
+  it.each([
+    ['an expression', '{"' + '}'.repeat(40_000)],
+    ['an export', 'export const a = `\n' + '\n'.repeat(40_000)],
+  ])('caps the reading of %s that never ends', (_label, source) => {
+    const started = performance.now()
+    expect(md(`${source}<b>x</b>`)[0]?.message).toMatch(/too complex to check/)
+    expect(performance.now() - started).toBeLessThan(10_000)
+  })
+
+  it('reads no code in a body without a tag', () => {
+    expect(md('{"' + '}'.repeat(40_000))).toEqual([])
+  })
+
+  it.each([
+    ['md', md],
+    ['mdx', mdx],
+  ])('reads a footnote label as the editor does, as text and tags, in %s', (_dialect, check) => {
+    const label = '[^<canvas{...{}}tabindex="0">x</canvas>]'
+    expect(check(`\`x\n${label}: a\n\`\n\n| \`a | ${label} | \` |\n|---|---|---|`)).not.toEqual([])
   })
 
   it('refuses in MDX too a tag that parses once trimmed', () => {
@@ -275,7 +296,7 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     expect(md('One\n\n<iframe src="/x" />')).toEqual([
       expect.objectContaining({
         line: 3,
-        message: expect.stringMatching(/^<iframe> is not allowed.*backticks.*\(line 3\)$/),
+        message: expect.stringMatching(/^The <iframe> tag is not allowed.*as code.*\(line 3\)$/),
       }),
     ])
   })

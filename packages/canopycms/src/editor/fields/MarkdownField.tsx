@@ -319,11 +319,13 @@ const editorWrapperStyle: React.CSSProperties = {
  * dark mode its drop shadow vanishes over a subtle panel, so popups take a dropdown's border.
  * Its popups portal into `<body>` at z-index 2, under the editor shell; they take the layer between
  * the shell and Mantine's drawers and modals, so a drawer or modal still covers them.
- * An image keeps the `class` its markdown gives it, which must not lay it over the page.
+ * An element keeps the `class` its markdown gives it; `contain` and the wrapper's `overflow` hold
+ * whatever that class positions inside the content area. MDXEditor draws a tag it will not render as
+ * an empty placeholder, which is labelled here so that its reader can find it and remove it.
  */
 const EditorContentStyles: React.FC = () => (
   <style>{`
-    .canopy-mdx-content { min-height: 120px; padding: 8px 12px; }
+    .canopy-mdx-content { min-height: 120px; padding: 8px 12px; contain: layout; }
     .mdxeditor .canopy-mdx-toolbar { flex-wrap: wrap; overflow-x: visible; }
     .mdxeditor { --basePageBg: var(--mantine-color-body); }
     .mdxeditor-popup-container { --basePageBg: var(--canopy-surface-subtle); }
@@ -352,12 +354,19 @@ const EditorContentStyles: React.FC = () => (
     .canopy-mdx-content hr { border: none; border-top: 1px solid var(--mantine-color-default-border); margin: 1em 0; }
     .canopy-mdx-content p { margin: 0.75em 0; }
     .canopy-mdx-content a { color: var(--mantine-color-anchor); text-decoration: underline; }
-    .canopy-mdx-content img { max-width: 100%; height: auto; position: static !important; }
+    .canopy-mdx-content img { max-width: 100%; height: auto; }
     .canopy-mdx-content .canopy-mdx-jsx {
       border: 1px dashed var(--mantine-color-default-border);
       border-radius: 4px;
       padding: 2px 8px;
       margin: 0.5em 0;
+    }
+    .canopy-mdx-content [data-mdx-blocked-tag] { border: 1px dashed var(--mantine-color-default-border); border-radius: 4px; padding: 2px 8px; }
+    .canopy-mdx-content [data-mdx-blocked-tag]::before {
+      content: '<' attr(data-mdx-blocked-tag) '>';
+      font-family: var(--mantine-font-family-monospace, monospace);
+      font-size: 0.8em;
+      color: var(--mantine-color-dimmed);
     }
     .canopy-mdx-content .canopy-mdx-jsx-inline { display: inline-block; margin: 0 2px; }
     .canopy-mdx-content .canopy-mdx-jsx-tag {
