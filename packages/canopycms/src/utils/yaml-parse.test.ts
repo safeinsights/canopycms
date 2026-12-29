@@ -60,6 +60,14 @@ describe('stringifyYaml', () => {
     expect(parse(stringifyYaml(data))).toEqual(data)
   })
 
+  it.each([' \n', ' \n\t\n', '\n \n', '\t\n\n  '])(
+    'writes %j, only blanks, so that it reads back',
+    (text) => {
+      const data = { text, list: [text], key: { [text]: 'v' } }
+      expect(parse(stringifyYaml(data))).toEqual(data)
+    },
+  )
+
   it('unfolds such a string a file holds folded', () => {
     const doc = parseYamlDocument('t: >-\n  a\n\n  b\n')
     doc.set('t', Object.assign(new Scalar('a\n \nb'), { type: Scalar.BLOCK_FOLDED }))

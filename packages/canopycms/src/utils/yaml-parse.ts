@@ -40,14 +40,23 @@ export function parseYaml(text: string): unknown {
   return doc.toJS()
 }
 
+/** Only blanks, in more than one line: `yaml` writes some as a block that reads back changed, or not at all. */
+const isBlankLines = (text: string) => /^\s+$/.test(text) && /\n/.test(text) && /[ \t]/.test(text)
+
 /**
- * `doc.toString()`, with any string `yaml` could fold that has a whitespace-only line written as a literal block
- * (`|`). Folding one is what takes quadratic time, and it reads back with a line break too many.
+ * `doc.toString()`, with any string `yaml` could fold that has a whitespace-only line written as a
+ * literal block (`|`), and one of only blank lines in quotes. Folding the first is what takes
+ * quadratic time, and it reads back with a line break too many.
  */
 export function printYaml(doc: Document, options?: ToStringOptions): string {
   visit(doc, {
     Scalar(position, scalar) {
-      if (typeof scalar.value !== 'string' || !/\n[ \t]+\n/.test(scalar.value)) return
+      if (typeof scalar.value !== 'string') return
+      if (isBlankLines(scalar.value)) {
+        scalar.type = Scalar.QUOTE_DOUBLE
+        return
+      }
+      if (!/\n[ \t]+\n/.test(scalar.value)) return
       const folds = scalar.type === undefined || scalar.type === Scalar.PLAIN
       if (scalar.type === Scalar.BLOCK_FOLDED || (folds && position !== 'key')) {
         scalar.type = Scalar.BLOCK_LITERAL
