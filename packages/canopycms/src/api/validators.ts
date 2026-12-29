@@ -5,7 +5,7 @@
  * and cast them to branded types for type-safe handling in API handlers.
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 import {
   parseBranchName,
   parseLogicalPath,
@@ -29,7 +29,7 @@ export const branchNameSchema = z
     const result = parseBranchName(val)
     if (!result.ok) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: result.error,
       })
       return z.NEVER
@@ -49,7 +49,7 @@ export const logicalPathSchema = z
     const result = parseLogicalPath(val)
     if (!result.ok) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: result.error,
       })
       return z.NEVER
@@ -65,7 +65,7 @@ export const contentIdSchema = z.string().transform((val, ctx) => {
   const result = parseContentId(val)
   if (!result.ok) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: result.error,
     })
     return z.NEVER
@@ -84,7 +84,7 @@ export const slugSchema = z
     const result = parseSlug(val)
     if (!result.ok) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: result.error,
       })
       return z.NEVER
@@ -112,7 +112,7 @@ export const permissionPathSchema = z
     const result = parsePermissionPath(val)
     if (!result.ok) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: result.error,
       })
       return z.NEVER

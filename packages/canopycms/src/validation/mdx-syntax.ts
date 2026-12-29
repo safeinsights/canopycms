@@ -7,6 +7,7 @@ import { Parser } from 'acorn'
 import acornJsx from 'acorn-jsx'
 import { mdxjs } from 'micromark-extension-mdxjs'
 
+import { getErrorMessage } from '../utils/error'
 import { TooMuchToReadError, opening } from './mdx-limits'
 import type { ReadingBudget } from './mdx-limits'
 
@@ -49,6 +50,29 @@ class StopReadingError extends TooMuchToReadError {
   }
 }
 
+/** Ends the parse from inside, as `StopReadingError` does, for code that is wrong however it ends. */
+class NeverParsesError extends Error {
+  get pos(): never {
+    throw this
+  }
+}
+
+/**
+ * True when `code` holds a token no expression can have there, whatever follows, as `{% note %}`,
+ * `{# note #}` and `{{ a.b }}` do. An error at the end may be code cut short at a `}` inside it; the
+ * MDX syntax may have added two characters there. Only these messages are about something already
+ * read whole.
+ */
+function neverParses(err: unknown, code: string): boolean {
+  return (
+    err instanceof SyntaxError &&
+    /^Unexpected (token|character)/.test(err.message) &&
+    'raisedAt' in err &&
+    typeof err.raisedAt === 'number' &&
+    err.raisedAt < code.length - 2
+  )
+}
+
 interface BoundedSyntaxOptions {
   budget: ReadingBudget
   /**
@@ -58,7 +82,10 @@ interface BoundedSyntaxOptions {
   readEsm: boolean
 }
 
-/** `mdxjs()`, which throws a `TooMuchToReadError` once `budget` is spent. */
+/**
+ * `mdxjs()`, which throws a `TooMuchToReadError` once `budget` is spent, and fails at the first `}`
+ * of an expression that never parses rather than at each later one.
+ */
 export function boundedMdxjs({ budget, readEsm }: BoundedSyntaxOptions): ReturnType<typeof mdxjs> {
   let spent = 0
   const spend = (code: string) => {
@@ -84,7 +111,11 @@ export function boundedMdxjs({ budget, readEsm }: BoundedSyntaxOptions): ReturnT
       },
       parseExpressionAt(code, at, options) {
         spend(code)
-        return JsxParser.parseExpressionAt(code, at, options)
+        try {
+          return JsxParser.parseExpressionAt(code, at, options)
+        } catch (err: unknown) {
+          throw neverParses(err, code) ? new NeverParsesError(getErrorMessage(err)) : err
+        }
       },
     },
   })

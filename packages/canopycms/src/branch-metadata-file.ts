@@ -10,7 +10,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { ContentId } from './paths/types'
 import type {
@@ -47,7 +47,7 @@ const branchMetadataFilePath = (branchRoot: string): string =>
 const UNKNOWN_TIME = new Date(0).toISOString()
 
 /** A zod enum of every member of `T`: the mapped type refuses to compile if one is left out. */
-const enumOf = <T extends string>(values: { [K in T]: K }) => z.nativeEnum(values)
+const enumOf = <T extends string>(values: { [K in T]: K }) => z.enum(values)
 
 /** One entry of `access.excluded` or `access.excludedGroups`. */
 const exclusionSchema = z
@@ -184,15 +184,16 @@ const branchMetadataFileSchema = z
   })
   .passthrough()
 
-/** The schema failures, by field and without values, so no file content reaches a client. */
-function describeSchemaIssues(issues: z.ZodIssue[]): string {
+/**
+ * The schema failures, by field and without values, so no file content reaches a client. The issues
+ * must come from a parse with `reportInput`, which is what tells a missing field from a wrong one.
+ */
+function describeSchemaIssues(issues: readonly z.core.$ZodIssue[]): string {
   const missing = new Set<string>()
   const invalid = new Set<string>()
   for (const issue of issues) {
     const field = issue.path.length > 0 ? issue.path.join('.') : 'the file'
-    const isMissing =
-      issue.code === z.ZodIssueCode.invalid_type && issue.received === z.ZodParsedType.undefined
-    ;(isMissing ? missing : invalid).add(field)
+    ;(issue.input === undefined ? missing : invalid).add(field)
   }
   const parts: string[] = []
   if (missing.size > 0) parts.push(`Missing: ${[...missing].join(', ')}`)
@@ -250,7 +251,7 @@ function parseBranchMetadataFile(branchRoot: string, raw: string): BranchMetadat
   } catch (err: unknown) {
     throw new BranchMetadataCorruptError(branchRoot, `Not valid JSON: ${getErrorMessage(err)}`)
   }
-  const result = branchMetadataFileSchema.safeParse(json)
+  const result = branchMetadataFileSchema.safeParse(json, { reportInput: true })
   if (!result.success) {
     throw new BranchMetadataCorruptError(branchRoot, describeSchemaIssues(result.error.issues))
   }
@@ -352,7 +353,10 @@ const has = (record: object, key: string): boolean =>
 const unreadable = Symbol('unreadable')
 
 /** `value` through `schema`, or `unreadable` when it fails. */
-function readField<T>(schema: z.ZodType<T>, value: unknown): T | typeof unreadable {
+function readField<S extends z.ZodType>(
+  schema: S,
+  value: unknown,
+): z.output<S> | typeof unreadable {
   const result = schema.safeParse(value)
   return result.success ? result.data : unreadable
 }

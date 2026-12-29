@@ -29,6 +29,10 @@ try {
 | `isNotFoundError(err)`   | `ENOENT`                                |
 | `isPermissionError(err)` | `EACCES`                                |
 
+### Running Git
+
+Outside tests, make simple-git instances only with `createGit()` or `createGitIn()` (`src/utils/git-client.ts`), naming each config key and `GIT_*` variable needed. Before deleting or overwriting because git failed, match the exact answer you need, as `repoExistsAt` does.
+
 ### Path Handling with Branded Types
 
 `src/paths/` carries two branded path types, and mixing them up is a class of bug the types exist to stop:
@@ -137,9 +141,9 @@ if (isDeployedStatic(services.config) || isBuildMode()) {
 
 ### Static-Export Helpers (`generateStaticParams`)
 
-Prefer the framework helper over a hand-rolled `generateStaticParams`. `generateContentStaticParams(opts)` is a bound method on the `createNextCanopyContext()` result: it closes over the guarded build context, so page modules enumerate routable content without importing the admin `getCanopyForBuild`. Adopters call it as `contentStaticParams` from `lib/canopy` — [README.md](README.md#static-export-with-generatestaticparams) has the adopter recipe and the option list.
+Prefer the framework helper over a hand-rolled `generateStaticParams`. `generateContentStaticParams(opts)` is a bound method on the `createNextCanopyContext()` result: it closes over the guarded build context, so page modules enumerate routable content without importing the admin `getCanopyForBuild`. Adopters call it as `contentStaticParams` from `lib/canopy` — [README.md](README.md#static-export-with-generatestaticparams) has the recipe and options.
 
-Under the hood the bound method calls the framework-agnostic `collectStaticParams(buildCtx, opts)` (`canopycms-next`), which maps the neutral `StaticPathEntry[]` descriptors returned by core `collectStaticPaths(ctx, opts)` (`canopycms/server`). Reach for those free helpers only when building a non-Next adapter.
+Under the hood the bound method calls the framework-agnostic `collectStaticParams(buildCtx, opts)` (`canopycms-next`), which maps the neutral `StaticPathEntry[]` descriptors returned by core `collectStaticPaths(ctx, opts)` (`canopycms/server`). Those free helpers are for a non-Next adapter.
 
 `apps/example1/app/posts/[slug]/page.tsx` (single-segment) and `apps/example1/app/docs/[[...slug]]/page.tsx` (nested catch-all with `basePath`) are the worked examples.
 
@@ -153,7 +157,7 @@ There are three ways to read a single entry:
 | `getCanopy().read/readByUrlPath`         | Request, build, static | Branch-aware ACLs at request               | Server-component rendering  |
 | `getCanopyForBuild().read/readByUrlPath` | Build, dev, static     | Synthetic admin, no ACLs                   | Escape hatch: build scripts |
 
-Outside a build, a `server` deployment's `getCanopy()` needs a request: it calls `headers()`. Page code uses the phase-selecting reads and `contentStaticParams` rather than picking a context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context, which has the same not-build signature as the request-time footgun.
+Outside a build, a `server` deployment's `getCanopy()` needs a request: it calls `headers()`. Page code uses the phase-selecting reads and `contentStaticParams` rather than picking a context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context.
 
 ### Branch Identity
 
@@ -704,6 +708,8 @@ Add a new rule's case once, to `REFUSED_MDX` or `ACCEPTED_MDX` in `src/validatio
 
 Rebase behavior — conflict resolution, upstream tracking, dirty-tree detection — is too nuanced to mock reliably, and real repos in temp directories are fast, so the worker's rebase logic is tested against actual git. `initTestRepo()` (`src/test-utils/git-helpers.ts`) sets `canopycms.managed=true` plus a test identity so the repo works with `GitManager.ensureAuthor()`.
 
+simple-git refuses `--git-dir`, so open a bare repository with `openBareRepo(path)`. `pathWithGitFailingOnce(dir, match)` returns a `PATH` whose git fails once, on a matching command.
+
 **Local remote pattern** (from `cms-worker-rebase.test.ts`): build a local "remote" repo, then clone it into a branch workspace layout.
 
 ```typescript
@@ -717,7 +723,7 @@ await remoteGit.commit('initial commit')
 
 const branchPath = path.join(tmpDir, 'content-branches', 'my-feature')
 await simpleGit().clone(remotePath, branchPath)
-const branchGit = simpleGit({ baseDir: branchPath })
+const branchGit = simpleGit({ baseDir: branchPath, unsafe: { allowUnsafeEditor: true } })
 await branchGit.addConfig('user.name', 'Test Bot')
 await branchGit.addConfig('user.email', 'test@canopycms.test')
 await branchGit.addConfig('core.editor', 'true') // no interactive editor on rebase --continue
@@ -758,8 +764,6 @@ Filter on `file.working_dir` (simple-git's name for the working-tree column), **
 - To stall or kill only git, put a `git` shim first on the child's `PATH`.
 
 `setProvisioningTestHooks({ beforePublish, inspectBlocked })` (`@internal`, module-level; call it with no argument to clear) injects behaviour around the publish step in-process.
-
-A simple-git instance that clones or checks out must fail on a signal exit: in `git-manager.ts` pass `errors: failOnSignalExit`. It is not exported yet; see safeinsights/canopycms#845.
 
 ### Extracting from a Class Whose Tests Reach Through the Instance
 
@@ -1128,7 +1132,7 @@ The stack sets `RemovalPolicy.DESTROY` and `autoDeleteObjects: true` — deploy 
 
 Templates are `.template` files under `src/cli/template-files/`, located at runtime relative to the script via `import.meta.url`. The directory is named `template-files` rather than `templates` to avoid an ESM directory-import collision with `templates.ts`. Because `tsc` compiles only `.ts`, they are copied separately by the `postbuild` script (`cp -r src/cli/template-files dist/cli/template-files`) — new template files are picked up automatically, but renaming the directory or changing the copy target means updating both `templates.ts`'s `TEMPLATES_DIR` and `postbuild`.
 
-`init.integration.test.ts` runs the binary from both source and `dist/`. The dist block needs `pnpm build` to have run first; its `beforeAll` checks for `dist/cli/init.js` and throws a clear error when it is missing. **When you change the set of files `canopycms init` creates, update the `expectedFiles` array in both the source and dist blocks.** `init.test.ts` executes the generated edit layout (`runEditLayout`) instead of matching its text.
+`init.integration.test.ts` runs the binary from both source and `dist/`. The dist block needs `pnpm build` to have run first; its `beforeAll` checks for `dist/cli/init.js` and throws a clear error when it is missing. **When you change the set of files `canopycms init` creates, update the `expectedFiles` array in both the source and dist blocks.** `init.test.ts` executes the generated edit layout (`runEditLayout`).
 
 `examples/aws-deployment/`'s non-README files are generated from the `init-deploy aws` templates (`cdk.json`, `cdk-app.ts`, `cms-stack.ts`, `cdk-tsconfig.json`, `deploy-cms.yml`). **After editing one, run `pnpm generate:aws-example` from the repo root and commit the result**; otherwise `src/cli/aws-deploy-example.test.ts` fails, naming the file and first differing line.
 
@@ -1194,14 +1198,18 @@ release commit and publishes the rest, under the `superseded` dist-tag if a
 newer release is already out. If the push itself is refused because `main` moved, nothing was
 published, and the next push to `main` releases.
 
-## Dependency Overrides (`pnpm.overrides`)
+## Dependency Overrides (`overrides`)
 
-Root `package.json` pins several transitive dependencies to force in a security fix ahead of whatever the dependency tree would otherwise resolve. JSON carries no comments, so the rationale for each pin lives here — check this list before removing or loosening one, and re-check that `pnpm why <pkg>` still resolves to a non-vulnerable version if you do.
+`overrides` in `pnpm-workspace.yaml` (its comment says why there) pins transitive dependencies to security fixes. Before loosening one, check that `pnpm why <pkg>` still shows a fixed version.
+
+Add an override only when a parent's range excludes the fix. Otherwise re-resolve: `pnpm update -r --depth Infinity --no-save --lockfile-only <pkg>`. If old copies remain, add a temporary override, run `pnpm install --lockfile-only`, remove the override and run it again; the new version stays.
+
+Overrides affect only this workspace. For adopters to get a direct dependency's fix, raise its range in the published package's `package.json`.
 
 - `ws@^8.20.1` — GHSA-58qx-3vcg-4xpx (CVE-2026-45736): uninitialized memory disclosure before 8.20.1.
 - `uuid@^11.1.1` — GHSA-w5hq-g745-h8pq (CVE-2026-41907): missing buffer bounds check in v3/v5/v6 when a `buf` is supplied; fixed in 11.1.1.
 - `js-cookie@^3.0.7` — GHSA-qjx8-664m-686j (CVE-2026-46625): per-instance prototype hijack in `assign()` enables cookie-attribute injection in <= 3.0.5.
-- `fast-xml-parser@^5.7.0` — GHSA-gh4j-gqv2-49f6 (CVE-2026-41650): XMLBuilder comment/CDATA injection via unescaped delimiters; fixed in 5.7.0.
+- `fast-xml-parser@^5.7.0` — GHSA-gh4j-gqv2-49f6 (CVE-2026-41650): XMLBuilder comment/CDATA injection via unescaped delimiters; fixed in 5.7.0. Nothing depends on it; this guards its return.
 - `brace-expansion@^2.0.3` — GHSA-v6h2-p8h4-qcjw (CVE-2025-5889): ReDoS in `expand()`; keeps the 2.x line above the vulnerable <= 2.0.1 range.
 - `picomatch@^4.0.4` — GHSA-c2c7-rcm5-vvqj (CVE-2026-33671) and GHSA-3v7f-55p6-f55p (CVE-2026-33672): extglob ReDoS and a POSIX-class method-injection bug, both fixed in 4.0.4.
 - `postcss@^8.5.10` — GHSA-qx2v-qp2m-jg93 (CVE-2026-41305): XSS via unescaped `</style>` in stringify output; fixed in 8.5.10.

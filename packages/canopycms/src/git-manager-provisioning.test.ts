@@ -7,11 +7,11 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simpleGit } from 'simple-git'
 
 import { GitManager, type InitializeWorkspaceOptions } from './git-manager'
-import { initTestRepo } from './test-utils'
+import { initTestRepo, openBareRepo, pathWithGitFailingOnce } from './test-utils'
 
 let tmpDir: string
 let savedTrace: string | undefined
@@ -157,6 +157,128 @@ describe('GitManager.initializeWorkspace provisioning', () => {
   })
 })
 
+describe('a workspace whose repository git cannot open', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    [
+      'its config is unreadable',
+      async (gitDir: string) => {
+        await fs.appendFile(path.join(gitDir, 'config'), '[core\n')
+      },
+    ],
+    [
+      'git is not on PATH',
+      async () => {
+        vi.stubEnv('PATH', path.join(tmpDir, 'nothing-here'))
+      },
+    ],
+    // Root may read anything, so these are no obstacle to it.
+    ...(process.getuid?.() === 0
+      ? []
+      : ([
+          ['HEAD', 0o000],
+          ['objects', 0o000],
+          ['objects', 0o644],
+          ['refs', 0o000],
+          ['refs', 0o644],
+        ] as const)
+    ).map(([entry, mode]): [string, (gitDir: string) => Promise<void>] => [
+      `${entry} has mode ${mode.toString(8)}`,
+      (gitDir) => fs.chmod(path.join(gitDir, entry), mode),
+    ]),
+    ['HEAD is empty', (gitDir: string) => fs.writeFile(path.join(gitDir, 'HEAD'), '')],
+    ['HEAD is missing', (gitDir: string) => fs.rm(path.join(gitDir, 'HEAD'))],
+    [
+      'HEAD is a symbolic link to itself',
+      async (gitDir: string) => {
+        await fs.rm(path.join(gitDir, 'HEAD'))
+        await fs.symlink('HEAD', path.join(gitDir, 'HEAD'))
+      },
+    ],
+  ])('keeps its .git when %s', async (_label, breakIt) => {
+    const options = workspaceOptions(await makeRemote(), 'feature-x')
+    await GitManager.initializeWorkspace(options)
+    const gitDir = path.join(options.workspacePath, '.git')
+    const everything = async () => (await fs.readdir(gitDir, { recursive: true })).sort()
+
+    await breakIt(gitDir)
+    const modes = ['objects', 'refs'].map((entry) => path.join(gitDir, entry))
+    const before = await Promise.all(modes.map(async (dir) => (await fs.stat(dir)).mode))
+
+    await expect(GitManager.initializeWorkspace(options)).rejects.toThrow()
+
+    // Still there with the modes it was given; then readable again, to compare the contents.
+    expect(await Promise.all(modes.map(async (dir) => (await fs.stat(dir)).mode))).toEqual(before)
+    await Promise.all(modes.map((dir) => fs.chmod(dir, 0o755)))
+    const left = await everything()
+    expect(left).toContain('config')
+    expect(left.some((name) => /^objects\/([0-9a-f]{2}|pack)\/./.test(name))).toBe(true)
+  })
+})
+
+describe('the remedy named for a .git that git cannot open', () => {
+  it('clones again once the whole workspace is moved aside', async () => {
+    const options = workspaceOptions(await makeRemote(), 'feature-x')
+    await GitManager.initializeWorkspace(options)
+    await fs.writeFile(path.join(options.workspacePath, '.git', 'HEAD'), '')
+
+    await expect(GitManager.initializeWorkspace(options)).rejects.toThrow(
+      `move ${options.workspacePath} aside whole`,
+    )
+
+    await fs.rename(options.workspacePath, `${options.workspacePath}-aside`)
+    await GitManager.initializeWorkspace(options)
+    expect(await GitManager.repoExistsAt(options.workspacePath)).toBe(true)
+  })
+})
+
+describe('GitManager.repoExistsAt', () => {
+  it.each([
+    ['a missing directory', async () => {}],
+    ['a file', async (at: string) => fs.writeFile(at, 'x')],
+    ['an empty directory', async (at: string) => void (await fs.mkdir(at))],
+    [
+      'an empty .git',
+      async (at: string) => void (await fs.mkdir(path.join(at, '.git'), { recursive: true })),
+    ],
+    [
+      'a .git file naming nothing',
+      async (at: string) => {
+        await fs.mkdir(at)
+        await fs.writeFile(path.join(at, '.git'), 'garbage')
+      },
+    ],
+  ])('says there is none for %s', async (_label, make) => {
+    const at = path.join(tmpDir, 'probe')
+    await make(at)
+    expect(await GitManager.repoExistsAt(at)).toBe(false)
+  })
+})
+
+describe('a workspace whose repository probe is killed', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('keeps its .git and the commits only it holds, and opens on the next try', async () => {
+    const options = workspaceOptions(await makeRemote(), 'feature-x')
+    await GitManager.initializeWorkspace(options)
+    const wsGit = simpleGit({ baseDir: options.workspacePath })
+    await wsGit.raw(['commit', '-q', '--allow-empty', '-m', 'unpushed'])
+    const head = (await wsGit.revparse(['HEAD'])).trim()
+
+    vi.stubEnv('PATH', await pathWithGitFailingOnce(tmpDir, 'rev-parse --git-dir'))
+    await expect(GitManager.initializeWorkspace(options)).rejects.toThrow(/killed by a signal/)
+    expect((await wsGit.revparse(['HEAD'])).trim()).toBe(head)
+
+    await GitManager.initializeWorkspace(options)
+    expect((await wsGit.revparse(['HEAD'])).trim()).toBe(head)
+  })
+})
+
 describe('auto-gc around a GitManager', () => {
   it("never runs gc or auto-maintenance in the GitManager's own repo", async () => {
     const repo = path.join(tmpDir, 'repo')
@@ -192,7 +314,7 @@ describe('auto-gc around a GitManager', () => {
   // worker's remote.git config has to (cms-worker-remote-git-upkeep.test.ts).
   it("does not reach receive-pack: a push still runs the remote's own auto-gc", async () => {
     const remotePath = await makeRemote()
-    const remote = simpleGit()
+    const remote = openBareRepo(remotePath)
     for (const [key, value] of [
       ['receive.autogc', 'true'],
       ['gc.auto', '1'],
@@ -200,9 +322,9 @@ describe('auto-gc around a GitManager', () => {
       ['gc.autoDetach', 'false'],
       ['transfer.unpackLimit', '1'],
     ]) {
-      await remote.raw(['--git-dir', remotePath, 'config', key, value])
+      await remote.raw(['config', key, value])
     }
-    await remote.raw(['--git-dir', remotePath, 'repack', '-a', '-d', '-q'])
+    await remote.raw(['repack', '-a', '-d', '-q'])
     const options = workspaceOptions(remotePath, 'feature-x')
     const trace = traceGit('push')
     const manager = await GitManager.initializeWorkspace(options)

@@ -6,11 +6,11 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { simpleGit } from 'simple-git'
 import { invalidateBranchContentCaches } from './content-index-generation'
 import { withContentWriteLock, type ContentWriteLease } from './utils/content-write-lock'
 import { filePathExists } from './utils/fs'
 import { isCanopyInternalPath, stageAllExceptCanopyState } from './utils/git'
+import { createGit } from './utils/git-client'
 
 /** Git tag marking the last known sync point, used as the merge base for `sync both` 3-way merges. */
 export const SYNC_BASE_TAG = 'canopycms-sync-base'
@@ -199,7 +199,7 @@ async function replaceWorkspaceContent(
   lease: ContentWriteLease,
 ): Promise<{ fileCount: number; savedEditorState: boolean }> {
   const { srcContentDir, branchPath, commitMessage, baseTag, saveEditorStateMessage } = options
-  const wsGit = simpleGit({ baseDir: branchPath })
+  const wsGit = createGit({ baseDir: branchPath })
 
   let savedEditorState = false
   if (saveEditorStateMessage) {

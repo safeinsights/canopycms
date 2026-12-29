@@ -1299,6 +1299,36 @@ describe('basePath', () => {
   })
 })
 
+describe('defaultBaseBranch', () => {
+  it.each([
+    '--upload-pack=touch /tmp/x;',
+    '--upload-p=x',
+    '--exec=x',
+    '-c',
+    'main:refs/heads/other',
+    'a b',
+    'a..b',
+    'main@{1}',
+    'HEAD',
+    'x\n--exec=y',
+    'main.lock',
+  ])('refuses %j, which git would not take as a branch', (defaultBaseBranch) => {
+    expect(() => validateCanopyConfig({ ...gitAuthor, defaultBaseBranch })).toThrow(
+      /defaultBaseBranch: Branch name|defaultBaseBranch: Invalid branch name/,
+    )
+  })
+
+  it.each(['main', 'release/2026.12', 'team--docs', 'a_b-c.d'])('takes %j', (defaultBaseBranch) => {
+    expect(validateCanopyConfig({ ...gitAuthor, defaultBaseBranch }).defaultBaseBranch).toBe(
+      defaultBaseBranch,
+    )
+  })
+
+  it('takes an empty string, which means unset', () => {
+    expect(validateCanopyConfig({ ...gitAuthor, defaultBaseBranch: '' }).defaultBaseBranch).toBe('')
+  })
+})
+
 describe('defineCanopyConfig().client()', () => {
   it('carries a configured basePath through to the client config', () => {
     const { client } = defineCanopyConfig({ ...gitAuthor, basePath: '/preview-123' })
@@ -1443,6 +1473,23 @@ describe('editor.preview validation', () => {
     ['a non-boolean default', { default: 'off' }],
   ])('refuses %s, saying what it takes', (_name, preview) => {
     expect(() => withPreview(preview)).toThrow(/editor\.preview must be true, false, or/)
+  })
+})
+
+describe('fields with no default', () => {
+  it.each([
+    'defaultBaseBranch',
+    'defaultRemoteName',
+    'deploymentName',
+    'githubTokenEnvVar',
+    'dev',
+  ] as const)('leaves an unset %s undefined, so what resolves it can tell', (key) => {
+    expect(validateCanopyConfig(gitAuthor)[key]).toBeUndefined()
+    expect(validateCanopyConfig({ ...gitAuthor, [key]: undefined })[key]).toBeUndefined()
+  })
+
+  it('leaves an unset dev.contentSync undefined', () => {
+    expect(validateCanopyConfig({ ...gitAuthor, dev: {} }).dev).toEqual({})
   })
 })
 

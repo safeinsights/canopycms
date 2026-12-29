@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { GatewayRefusalError, MAX_LEGACY_BRANCHES, MAX_PROTECTED_BRANCHES } from './branch-policy'
 import { GitHubPushError, MAX_FETCH_HAVE } from './github-gateway'
@@ -175,7 +175,7 @@ export const answers = {
             .strict(),
         )
         .max(1_000_000),
-      memberships: z.record(z.array(name).max(100_000)),
+      memberships: z.record(z.string(), z.array(name).max(100_000)),
     })
     .strict(),
   termination: z
@@ -328,7 +328,7 @@ const errorEnvelope = z.discriminatedUnion('kind', [
       /** Octokit's `response`, when the error carried one: the headers that cross, and its body. */
       response: z
         .object({
-          headers: z.record(z.string().max(1024)),
+          headers: z.record(z.string(), z.string().max(1024)),
           data: z.unknown().optional(),
         })
         .strict()

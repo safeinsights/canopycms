@@ -1,5 +1,6 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import type { CanopyUserId, CanopyGroupId } from '../../types'
+import { settingsUpdatedAtSchema } from '../settings-updated-at'
 import { parsePermissionPath } from '../validation'
 import type { PermissionPath } from '../types'
 
@@ -16,7 +17,7 @@ const permissionPathSchema = z
     const result = parsePermissionPath(val)
     if (!result.ok) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: result.error,
       })
       return z.NEVER
@@ -34,7 +35,7 @@ export const PermissionsFileSchema = z.object({
   // silently stripped by this non-strict zod parse.
   version: z.number().int().nonnegative().optional(),
   writeId: z.string().optional(),
-  updatedAt: z.string().datetime(),
+  updatedAt: settingsUpdatedAtSchema,
   updatedBy: z.string() as z.ZodType<CanopyUserId>,
   pathPermissions: z.array(
     z.object({

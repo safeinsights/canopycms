@@ -11,6 +11,7 @@ import { simpleGit } from 'simple-git'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  openBareRepo,
   mockConsole,
   serverRequestOption,
   useLocalGitHubGateway,
@@ -130,7 +131,7 @@ describe('CmsWorker base branch', () => {
 
   it('fails to start, naming CANOPYCMS_BASE_BRANCH, when remote.git HEAD names no branch', async () => {
     await simpleGit().raw(['clone', '-q', '--bare', githubFixture, remoteGitPath])
-    await simpleGit().raw(['--git-dir', remoteGitPath, 'symbolic-ref', 'HEAD', 'refs/heads/gone'])
+    await openBareRepo(remoteGitPath).raw(['symbolic-ref', 'HEAD', 'refs/heads/gone'])
 
     const worker = makeWorker()
     try {
@@ -148,7 +149,7 @@ describe('CmsWorker base branch', () => {
 
     it("warns when the detected base is neither configured nor GitHub's default", async () => {
       await simpleGit().raw(['clone', '-q', '--bare', githubFixture, remoteGitPath])
-      await simpleGit().raw(['--git-dir', remoteGitPath, 'symbolic-ref', 'HEAD', 'refs/heads/main'])
+      await openBareRepo(remoteGitPath).raw(['symbolic-ref', 'HEAD', 'refs/heads/main'])
 
       expect(await boot(makeWorker())).toBe('main')
 
@@ -158,16 +159,10 @@ describe('CmsWorker base branch', () => {
 
     it("does not warn for a listed base, nor for one that is GitHub's default", async () => {
       await simpleGit().raw(['clone', '-q', '--bare', githubFixture, remoteGitPath])
-      await simpleGit().raw(['--git-dir', remoteGitPath, 'symbolic-ref', 'HEAD', 'refs/heads/main'])
+      await openBareRepo(remoteGitPath).raw(['symbolic-ref', 'HEAD', 'refs/heads/main'])
 
       expect(await boot(makeWorker({ protectedBranches: ['ma*'] }))).toBe('main')
-      await simpleGit().raw([
-        '--git-dir',
-        remoteGitPath,
-        'symbolic-ref',
-        'HEAD',
-        'refs/heads/production',
-      ])
+      await openBareRepo(remoteGitPath).raw(['symbolic-ref', 'HEAD', 'refs/heads/production'])
       expect(await boot(makeWorker())).toBe('production')
 
       expect(warnings()).toEqual([])

@@ -22,15 +22,15 @@
  * (b) The git commit+push deliberately runs OUTSIDE this lock: it is slow
  *     network I/O, and only the working-tree write needs the lock.
  * (c) So two writers' save-then-commit sequences can interleave and the second
- *     `git commit` can hit an already-clean tree. Benign with simple-git 3.36,
- *     whose task-error detection reads stderr while a clean-tree commit exits
- *     1 with "nothing to commit" on stdout only. Re-verify on upgrade.
+ *     `git commit` can hit an already-clean tree. Benign: simple-git fails a
+ *     task on stderr, and a clean-tree commit exits 1 with "nothing to commit"
+ *     on stdout only.
  */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { withLock } from '../utils/async-mutex'
 import {

@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 
 import {
   CHANGES_KEPT_MESSAGE,
@@ -163,7 +163,7 @@ const MAX_CONTENT_BODY_CHARS = 2_000_000 // ~2MB of markdown/mdx body text
 const MAX_CONTENT_DATA_BYTES = 2_000_000 // ~2MB of structured field data (serialized)
 
 const boundedContentDataSchema = z
-  .record(z.unknown())
+  .record(z.string(), z.unknown())
   // TextEncoder measures actual UTF-8 bytes; String#length counts UTF-16 code
   // units and undercounts multi-byte content by up to 3x.
   .refine(

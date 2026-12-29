@@ -182,6 +182,14 @@ function isSafeUrlBearingValue(value: string): boolean {
 }
 
 /**
+ * A self-closing `<noscript/>`. sanitize-html looks for a literal `</noscript` to end one inside
+ * a discarded element, even in xmlMode, so this form would discard the rest of the document.
+ * `<` ends every part of the pattern and each repeat is capped, so hostile input stays cheap.
+ */
+const SELF_CLOSING_NOSCRIPT =
+  /<(noscript)((?:\s(?:[^<>"']|"[^"<]{0,999}"|'[^'<]{0,999}'){0,999})?)\/>/gi
+
+/**
  * Sanitize an SVG document (as text). Strips scripts, event-handler attributes,
  * `<foreignObject>` (and its content), inline `<style>` (CSS injection surface),
  * any `href`/`xlink:href` that isn't a local fragment reference, and any
@@ -192,7 +200,7 @@ function isSafeUrlBearingValue(value: string): boolean {
  * pipeline.ts) - this function does not re-validate the root element.
  */
 export function sanitizeSvg(svgText: string): string {
-  return sanitizeHtml(svgText, {
+  return sanitizeHtml(svgText.replace(SELF_CLOSING_NOSCRIPT, '<$1$2></$1>'), {
     allowedTags: ALLOWED_SVG_TAGS,
     allowedAttributes: { '*': ALLOWED_SVG_ATTRS },
     nonTextTags: NON_TEXT_TAGS,

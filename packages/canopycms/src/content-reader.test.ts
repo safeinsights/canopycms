@@ -3,7 +3,6 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
-import { simpleGit } from 'simple-git'
 
 import { createContentReader, type ContentReaderOptions } from './content-reader'
 import { createTestServices } from './config-test'
@@ -14,6 +13,7 @@ import { ContentStoreError } from './content-store'
 import { resolveBranchPath } from './paths'
 import { buildInitialBranchMetadata } from './branch-metadata'
 import { unsafeAsLogicalPath, unsafeAsSlug } from './paths/test-utils'
+import { initTestRepo } from './test-utils'
 
 const tmpDir = async () => fs.mkdtemp(path.join(os.tmpdir(), 'canopycms-content-reader-'))
 
@@ -402,8 +402,7 @@ describe('createContentReader', () => {
     // Mock process.cwd() to isolate test from parent git repo
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(root)
 
-    const git = simpleGit({ baseDir: root })
-    await git.init()
+    const git = await initTestRepo(root)
     await git.raw(['branch', '-M', 'main'])
     await fs.mkdir(path.join(root, 'content/pages'), { recursive: true })
     await fs.writeFile(

@@ -249,8 +249,7 @@ const eslintConfig = [
   // relevant rule was disabled, and the project-wide rule (above) would not have
   // helped anyway: it already allows warn/error/info.
   //
-  // Two invariants that were prose-only until 2026-08-23, both with silent,
-  // data-shaped failure modes that no test would notice.
+  // Invariants with silent failure modes that no test would notice.
   //
   // `ignores` deliberately excludes `**/worker/**`: flat config REPLACES a rule's
   // options rather than merging them, so the worker block below (which sets its
@@ -278,6 +277,13 @@ const eslintConfig = [
             "CallExpression[callee.name='matter'], CallExpression[callee.object.name='matter'][callee.property.name='read']",
           message:
             'Parse with parseFrontmatter (utils/frontmatter.ts), which reads YAML and JSON only. matter() accepts more, and without options keeps a process-global cache that hands every caller the same `data`.',
+        },
+        {
+          // Every form but `import * as z from 'zod'` and `import type`.
+          selector:
+            ":matches(ImportDeclaration[source.value=/^zod(\\u002F|$)/][importKind!='type'] > :not(ImportNamespaceSpecifier, Literal), ExportNamedDeclaration[source.value=/^zod(\\u002F|$)/], ExportAllDeclaration[source.value=/^zod(\\u002F|$)/])",
+          message:
+            "Write `import * as z from 'zod'`. Any other form can keep all of zod, every language's messages included, in a browser bundle that reaches a config schema.",
         },
       ],
     },
@@ -329,6 +335,12 @@ const eslintConfig = [
               allowTypeImports: true,
               message:
                 "Reach MDXEditor only through MarkdownField.tsx's lazy import('@mdxeditor/editor'), passing the module to whatever needs it, and use `import type` for its types. A named import can enter MDXEditor's jsx import cycle mid-cycle, which Turbopack can evaluate twice (see editor/fields/mdx-jsx-support.tsx).",
+            },
+            {
+              name: 'simple-git',
+              allowTypeImports: true,
+              message:
+                'Make every simple-git instance with createGit() or createGitIn() from canopycms/src/utils/git-client.ts, and use `import type` for its types. A bare simpleGit() resolves when a signal kills git, so an unfinished merge or push reads as done, and it takes any config key simple-git does not know to be unsafe.',
             },
           ],
         },

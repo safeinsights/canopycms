@@ -10,8 +10,8 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { simpleGit } from 'simple-git'
 import { filePathExists } from '../utils/fs'
+import { createGit } from '../utils/git-client'
 
 export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'yarn-berry'
 
@@ -217,7 +217,7 @@ export async function detectGitHubRepo(projectDir: string): Promise<GitHubRepo |
  */
 async function gitRaw(projectDir: string, args: string[]): Promise<string | null> {
   try {
-    const output = await simpleGit({ baseDir: projectDir }).raw(args)
+    const output = await createGit({ baseDir: projectDir }).raw(args)
     const trimmed = output.trim()
     return trimmed.length > 0 ? trimmed : null
   } catch {

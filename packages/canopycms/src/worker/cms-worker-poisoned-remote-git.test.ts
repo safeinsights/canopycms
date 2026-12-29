@@ -11,7 +11,13 @@ import path from 'node:path'
 import { simpleGit } from 'simple-git'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { initTestRepo, mockConsole, useLocalGitHubGateway, type MockConsole } from '../test-utils'
+import {
+  openBareRepo,
+  initTestRepo,
+  mockConsole,
+  useLocalGitHubGateway,
+  type MockConsole,
+} from '../test-utils'
 import { readHeadBranch } from '../utils/git'
 import { CmsWorker, type CmsWorkerConfig } from './cms-worker'
 import type { GitHubGateway } from './github-gateway'
@@ -88,7 +94,7 @@ async function push(repo: string, refspec: string): Promise<void> {
 }
 
 async function refsIn(repo: string): Promise<string[]> {
-  const out = await simpleGit().raw(['--git-dir', repo, 'for-each-ref', '--format=%(refname)'])
+  const out = await openBareRepo(repo).raw(['for-each-ref', '--format=%(refname)'])
   return out.split('\n').filter(Boolean)
 }
 
@@ -173,9 +179,7 @@ describe('swapping in the replacement', () => {
     expect(kept).toHaveLength(1)
     expect(
       (
-        await simpleGit().raw([
-          '--git-dir',
-          path.join(workspacePath, kept[0]),
+        await openBareRepo(path.join(workspacePath, kept[0])).raw([
           'rev-parse',
           'canopycms-settings-prod',
         ])
@@ -221,9 +225,7 @@ describe('a poisoned remote.git that is kept', () => {
     )
     await expect(attempt).rejects.not.toThrow(/on-github/)
     expect(
-      (
-        await simpleGit().raw(['--git-dir', remoteGitPath, 'rev-parse', 'canopycms-settings-prod'])
-      ).trim(),
+      (await openBareRepo(remoteGitPath).raw(['rev-parse', 'canopycms-settings-prod'])).trim(),
     ).toBe(settings)
     expect(await workspaceEntries()).toEqual(['remote.git'])
   })
@@ -376,16 +378,14 @@ describe('the replacement decision follows what the seed holds', () => {
     await push(githubFixture, 'HEAD:refs/heads/feature')
     await push(remoteGitPath, 'HEAD:refs/heads/feature')
     const worker = movedAfterFetch((mirror) =>
-      simpleGit().raw(['--git-dir', mirror, 'update-ref', '-d', 'refs/heads/feature']).then(),
+      openBareRepo(mirror).raw(['update-ref', '-d', 'refs/heads/feature']).then(),
     )
 
     await internals(worker).ensureRemoteGit()
 
     expect(await refsIn(remoteGitPath)).toEqual(['refs/heads/feature', 'refs/heads/main'])
     expect(
-      (
-        await simpleGit().raw(['--git-dir', remoteGitPath, 'rev-parse', 'refs/heads/feature'])
-      ).trim(),
+      (await openBareRepo(remoteGitPath).raw(['rev-parse', 'refs/heads/feature'])).trim(),
     ).toBe(onGitHub)
     expect(await workspaceEntries()).toEqual(['remote.git'])
   })
@@ -397,8 +397,8 @@ describe('the replacement decision follows what the seed holds', () => {
     const onlyHere = await commit('local.md')
     await push(remoteGitPath, 'HEAD:refs/heads/local')
     const worker = movedAfterFetch((mirror) =>
-      simpleGit()
-        .raw(['--git-dir', mirror, 'fetch', '-q', remoteGitPath, `${onlyHere}:refs/heads/sneaked`])
+      openBareRepo(mirror)
+        .raw(['fetch', '-q', remoteGitPath, `${onlyHere}:refs/heads/sneaked`])
         .then(),
     )
 

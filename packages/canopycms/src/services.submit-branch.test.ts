@@ -74,7 +74,7 @@ describe('services submitBranch', () => {
     // workspaces are provisioned -- the remote-tracking ref for any OTHER
     // branch does not exist in this clone.
     await simpleGit().clone(remotePath, localPath, ['--branch', 'main', '--single-branch'])
-    const localRaw = simpleGit({ baseDir: localPath })
+    const localRaw = await initTestRepo(localPath)
     await localRaw.addConfig('canopycms.managed', 'true')
     // Real branch workspaces exclude the runtime metadata dir via
     // initializeWorkspace's gitExcludePattern; replicate that here so the
@@ -314,7 +314,13 @@ describe('services submitBranch', () => {
       botIdentity: string
       trailers: string
     }> {
-      const git = simpleGit({ baseDir: localPath })
+      const git = simpleGit({
+        baseDir: localPath,
+        allowEnvironment: ['AUTHOR', 'COMMITTER'].flatMap((who) => [
+          `GIT_${who}_NAME`,
+          `GIT_${who}_EMAIL`,
+        ]),
+      })
       // The identity git resolves for this workspace: the configured bot, or the
       // GIT_AUTHOR_*/GIT_COMMITTER_* env CI sets, which take precedence over it.
       const ident = async (v: string) => (await git.raw(['var', v])).replace(/>.*$/s, '>').trim()

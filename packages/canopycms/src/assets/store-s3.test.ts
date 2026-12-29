@@ -41,7 +41,7 @@ beforeAll(() => {
 // would otherwise see these fail for a reason unrelated to their change.
 //
 // Two sources, not one. The env vars are the obvious half; the shared config file is the half
-// that is easy to miss, because `@smithy/middleware-endpoint` gives `endpoint_url` a
+// that is easy to miss, because `@smithy/core/endpoints` gives `endpoint_url` a
 // `configFileSelector` as well as an `environmentVariableSelector` — so `~/.aws/config`
 // carrying `endpoint_url` defeats an env-only fix. Pointing the SDK at paths that do not exist
 // is what actually neutralizes it.

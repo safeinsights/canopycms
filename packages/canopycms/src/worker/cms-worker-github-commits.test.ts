@@ -21,7 +21,7 @@ import { BranchMetadataFileManager } from '../branch-metadata'
 import { SCHEMA_GENERATION_RESOURCE } from '../branch-schema-cache'
 import { readResourceGeneration } from '../resource-generation'
 import { listTasks } from '../task-queue/cms-task-queue'
-import { initTestRepo, mockConsole } from '../test-utils'
+import { openBareRepo, initTestRepo, mockConsole } from '../test-utils'
 import { useLocalGitHubGateway } from '../test-utils/worker-gateway'
 import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
 import type { BranchMetadata } from '../types'
@@ -97,7 +97,7 @@ async function createSetup(workspace: string): Promise<Setup> {
   const contentBranches = path.join(workspace, 'content-branches')
   const branchPath = path.join(contentBranches, BRANCH)
   await simpleGit().raw(['init', '--bare', '--initial-branch', BASE, remoteGit])
-  const bare = (args: string[]) => simpleGit().raw(['--git-dir', remoteGit, ...args])
+  const bare = (args: string[]) => openBareRepo(remoteGit).raw([...args])
 
   const seedPath = path.join(workspace, 'seed')
   await fs.mkdir(seedPath, { recursive: true })
@@ -952,7 +952,7 @@ describe("a same-named ref in remote.git that is no work of the branch's", () =>
   })
 
   const pointRef = (sha: string | null) =>
-    simpleGit().raw(['--git-dir', s.remoteGit, 'update-ref', `refs/heads/${BRANCH}`, sha ?? ''])
+    openBareRepo(s.remoteGit).raw(['update-ref', `refs/heads/${BRANCH}`, sha ?? ''])
   const expectUntouched = async (ref: string | null) => {
     expect(await s.remoteSha(`refs/heads/${BRANCH}`)).toBe(ref)
     expect(await queued(s, 'push-branch')).toEqual([])
@@ -1808,7 +1808,7 @@ describe('bringing commits made on GitHub into a branch clone', () => {
     await s.moveGitHubOnly({ 'fix.txt': 'fix\n' })
     const lastSeen = 'e'.repeat(40)
     await writeMeta(s, { lastGitHubTip: lastSeen })
-    // simple-git resolves empty on a killed git, so this is one with nothing on stderr.
+    // simple-git resolves empty when git fails with nothing on stderr.
     const proto = Object.getPrototypeOf(s.clone) as { raw(args: string[]): Promise<string> }
     const raw = proto.raw
     const killed = vi.spyOn(proto, 'raw').mockImplementation(function (
@@ -2581,7 +2581,7 @@ describe('a merge on GitHub that leaves an item under a key naming another', () 
     `${JSON.stringify({ title, items }, null, 2)}\n`
   const keysIn = async (s: Setup, ref: string) =>
     (
-      JSON.parse(await simpleGit().raw(['--git-dir', s.remoteGit, 'show', `${ref}:${LIST}`])) as {
+      JSON.parse(await openBareRepo(s.remoteGit).raw(['show', `${ref}:${LIST}`])) as {
         items: Array<{ _key?: string }>
       }
     ).items.map((i) => i._key)
@@ -2682,9 +2682,10 @@ describe('a merge on GitHub that leaves an item under a key naming another', () 
 
   it('leaves an entry a later commit on GitHub changed again as that commit wrote it', async () => {
     const merge = await distinct()
-    const fixed = (
-      await simpleGit().raw(['--git-dir', s.remoteGit, 'show', `${merge}:${LIST}`])
-    ).replace('"L-branch"', '"L-fix"')
+    const fixed = (await openBareRepo(s.remoteGit).raw(['show', `${merge}:${LIST}`])).replace(
+      '"L-branch"',
+      '"L-fix"',
+    )
     await s.commitOnGitHub({ [LIST]: fixed })
 
     await cycle(s)
@@ -2891,9 +2892,9 @@ describe('a merge on GitHub that leaves an item under a key naming another', () 
       await s.save({ [ENTRY]: '{"title":"saved"}\n' })
       await cycle(s)
       // Nothing the clone can't move to is published.
-      expect(
-        await simpleGit().raw(['--git-dir', s.remoteGit, 'log', '--format=%s', BRANCH]),
-      ).not.toContain(REKEY)
+      expect(await openBareRepo(s.remoteGit).raw(['log', '--format=%s', BRANCH])).not.toContain(
+        REKEY,
+      )
       await s.save({ [LIST]: mine })
       await cycle(s)
       await s.commit({ [ENTRY]: '{"title":"saved"}\n', [LIST]: mine }, 'submit of the saves')
@@ -2915,9 +2916,7 @@ describe('a merge on GitHub that leaves an item under a key naming another', () 
 
     expect(await s.file(ENTRY)).toBeNull()
     expect(await s.head()).toBe(head)
-    expect(
-      await simpleGit().raw(['--git-dir', s.remoteGit, 'log', '--format=%s', BRANCH]),
-    ).not.toContain(REKEY)
+    expect(await openBareRepo(s.remoteGit).raw(['log', '--format=%s', BRANCH])).not.toContain(REKEY)
   })
 
   it('notes what a landing kept over GitHub when a merge of the base replaces it', async () => {

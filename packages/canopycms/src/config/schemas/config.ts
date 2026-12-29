@@ -2,12 +2,13 @@
  * Main CanopyConfig Zod schema - composes all sub-schemas.
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { AuthPlugin } from '../../auth/plugin'
 import type { EntryLinkUrlResolver } from '../../entry-link-resolver'
 import type { SeoFields } from '../../static/seo'
 import type { EditorSessionObserverProps, EditorSignInProps, ValidateEntryHook } from '../types'
+import { parseBranchRef } from '../../paths/validation'
 import { relativePathSchema } from './collection'
 import { mdxAllowlistSchema } from './field'
 import { mediaSchema } from './media'
@@ -28,12 +29,18 @@ const defaultPathAccessLevelsSchema = z
 const defaultPathAccessSchema = z
   .union([defaultPathAccessLevelSchema, defaultPathAccessLevelsSchema])
   .default('deny')
-const defaultBaseBranchSchema = z.string().default('main')
-const defaultRemoteNameSchema = z.string().default('origin')
+// The name reaches git as an argument, so it must be one git takes as a branch. An empty string
+// stays legal and means unset, as `resolveBaseBranch` (utils/git.ts) reads it.
+const defaultBaseBranchSchema = z.string().superRefine((name, ctx) => {
+  if (name === '') return
+  const parsed = parseBranchRef(name)
+  if (!parsed.ok) {
+    ctx.addIssue({ code: 'custom', message: `defaultBaseBranch: ${parsed.error}` })
+  }
+})
 const defaultRemoteUrlSchema = z.string().min(1)
 const gitBotAuthorNameSchema = z.string().min(1)
 const gitBotAuthorEmailSchema = z.string().email()
-const githubTokenEnvVarSchema = z.string().default('GITHUB_BOT_TOKEN')
 const operatingModeSchema = z.enum(['prod', 'dev'])
 const deployedAsSchema = z.enum(['static', 'server']).default('server')
 const contentRootSchema = relativePathSchema.default('content')
@@ -49,40 +56,44 @@ const basePathSchema = z
     message: 'basePath must not be empty or only whitespace',
   })
   .optional()
-const deploymentNameSchema = z.string().default('prod')
-const devContentSyncSchema = z.enum(['off', 'warn']).default('warn')
 
 // Dev-mode-only behavior. Ignored when mode !== 'dev'.
 const devConfigSchema = z.object({
-  contentSync: devContentSyncSchema.optional(),
+  contentSync: z.enum(['off', 'warn']).optional(),
 })
 
 const editorPreviewMessage =
   'editor.preview must be true, false, or { default?: boolean, entryTypes?: { <entry type>: boolean } }'
-// Strict, so a type name written beside `entryTypes` rather than in it fails the parse. The message
-// is given to both: a union reports a stray key as the object's own error, not as its own.
+// Strict, so a type name written beside `entryTypes` rather than in it fails the parse.
 const editorPreviewSchema = z.union(
   [
     z.boolean(),
-    z
-      .object({
+    // The message is given to both: a union reports a stray key as the object's own error.
+    z.strictObject(
+      {
         default: z.boolean().optional(),
-        entryTypes: z.record(z.boolean()).optional(),
-      })
-      .strict(editorPreviewMessage),
+        entryTypes: z.record(z.string(), z.boolean()).optional(),
+      },
+      { error: editorPreviewMessage },
+    ),
   ],
-  { errorMap: () => ({ message: editorPreviewMessage }) },
+  { error: editorPreviewMessage },
+)
+
+const handlerSchema = z.custom<() => void>(
+  (value) => typeof value === 'function',
+  'must be a function',
 )
 
 const editorConfigSchema = z.object({
   title: z.string().optional(),
   theme: z.unknown().optional(),
-  previewBase: z.record(z.union([z.string(), z.literal(false)])).optional(),
+  previewBase: z.record(z.string(), z.union([z.string(), z.literal(false)])).optional(),
   previewPrefix: previewPrefixSchema.optional(),
   preview: editorPreviewSchema.optional(),
   // UI handler functions (runtime only, don't serialize)
-  onAccountClick: z.function().returns(z.void()).optional(),
-  onLogoutClick: z.function().returns(z.void()).optional(),
+  onAccountClick: handlerSchema.optional(),
+  onLogoutClick: handlerSchema.optional(),
   // Optional: custom account component (e.g., Clerk's UserButton)
   AccountComponent: z.custom<React.ComponentType>().optional(),
   // Optional: provider sign-in UI for signed-out users (see EditorSignInProps)
@@ -122,12 +133,12 @@ export const CanopyConfigSchema = z
     // undefined (resolved to 'deny' at read time by resolveDefaultPathAccess).
     defaultBranchAccess: defaultBranchAccessSchema,
     defaultPathAccess: defaultPathAccessSchema,
-    // .optional() deliberately defeats defaultBaseBranchSchema's .default('main'):
-    // unset must stay undefined after parsing so dev and prod can detect the
-    // fork point (see resolveBaseBranch in utils/git.ts).
+    // No .default() on this or any field below that must stay undefined when unset: zod fills a
+    // default in even inside .optional(). Unset lets dev and prod detect the fork point (see
+    // resolveBaseBranch in utils/git.ts).
     defaultBaseBranch: defaultBaseBranchSchema.optional(),
     defaultActiveBranch: z.string().min(1).optional(),
-    defaultRemoteName: defaultRemoteNameSchema.optional(),
+    defaultRemoteName: z.string().optional(),
     defaultRemoteUrl: defaultRemoteUrlSchema.optional(),
     gitBotAuthorName: gitBotAuthorNameSchema,
     gitBotAuthorEmail: gitBotAuthorEmailSchema,
@@ -142,7 +153,7 @@ export const CanopyConfigSchema = z
       })
       .strict()
       .optional(),
-    githubTokenEnvVar: githubTokenEnvVarSchema.optional(),
+    githubTokenEnvVar: z.string().optional(),
     // Required by design (follow-up to SEC-C1): a prod deploy that omits `mode` must fail
     // validation loudly rather than silently running header-trusting dev auth semantics.
     mode: operatingModeSchema,
@@ -152,12 +163,10 @@ export const CanopyConfigSchema = z
     // Default false/unset — the standard AWS Lambda+worker topology must leave this unset.
     allowNetworkRemoteInProd: z.boolean().optional(),
     settingsBranch: z.string().optional(),
-    // `.optional()`, NOT bare `deploymentNameSchema`: its own `.default('prod')` would make
-    // `parse(undefined)` resolve to 'prod' instead of staying `undefined`, collapsing the
-    // env > config > modeDefault precedence chain `resolveDeploymentName`
-    // (operating-mode/deployment-name.ts) implements — config would always "win" over
-    // modeDefault, masking dev's real default of 'local'. Do not remove `.optional()`.
-    deploymentName: deploymentNameSchema.optional(),
+    // Never a .default(): it would collapse the env > config > modeDefault precedence chain
+    // `resolveDeploymentName` (operating-mode/deployment-name.ts) implements — config would
+    // always "win" over modeDefault, masking dev's real default of 'local'.
+    deploymentName: z.string().optional(),
     // Checked where it is resolved (operating-mode/branch-namespace.ts), with the deployment name.
     branchNamespace: z.string().optional(),
     contentRoot: contentRootSchema.default('content'),
@@ -189,14 +198,13 @@ export const DEFAULT_PROD_WORKSPACE = '/mnt/efs'
 // (only `services.ts` reads `.remoteName`), and its real default is mode-dependent — 'prod' for
 // ProdStrategy, 'local' for DevStrategy (see resolveDeploymentName, used by
 // operating-mode/client-unsafe-strategy.ts's getSettingsBranchName) — so this accessor has no
-// mode to pick between them. Emitting `deploymentNameSchema.parse(undefined)` ('prod') here
-// would silently lie for dev mode.
+// mode to pick between them. Emitting 'prod' here would silently lie for dev mode.
 export const getConfigDefaults = () => ({
-  baseBranch: defaultBaseBranchSchema.parse(undefined),
-  remoteName: defaultRemoteNameSchema.parse(undefined),
+  baseBranch: 'main',
+  remoteName: 'origin',
   pathAccess: defaultPathAccessSchema.parse(undefined),
   branchAccess: defaultBranchAccessSchema.parse(undefined),
   contentRoot: contentRootSchema.parse(undefined),
-  githubTokenEnvVar: githubTokenEnvVarSchema.parse(undefined),
+  githubTokenEnvVar: 'GITHUB_BOT_TOKEN',
   prodWorkspace: DEFAULT_PROD_WORKSPACE,
 })

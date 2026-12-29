@@ -7,8 +7,7 @@ span files.
 ## Where each rule lives
 
 - `base-branch.ts` (`baseBranchOf`): each prod read of the base branch; it throws rather
-  than assume `'main'`. services.ts resolves it through `GitManager.detectBaseBranch`, from the
-  `remote.git` HEAD worker/cms-worker.ts records.
+  than assume `'main'`. services.ts resolves it through `GitManager.detectBaseBranch`.
 - `content-serialize.ts` (module header, `looksLikeSameItem`): `ContentStore.write`'s
   source-preserving write path, printed by `yaml-source-splice.ts`/`markdown-body-splice.ts`,
   which restyles edited blocks to `markdown-export-options.ts` (rules: `markdown-restyle.ts`);
@@ -22,8 +21,9 @@ span files.
 - `error.ts` (`sanitizeErrorMessage`): owns the `[REDACT]` tag; grep it for every site that
   serves raw error text to a browser.
 - `git.ts` (each predicate's comment): `isNonFastForwardRejection` serves api/branch-status.ts
-  and worker/task-runner.ts and needs git-manager.ts's `LC_ALL=C`; `isRebaseInProgress` serves
+  and worker/task-runner.ts and needs git-client.ts's `LC_ALL=C`; `isRebaseInProgress` serves
   worker/rebase.ts and branch-health.ts.
+- `git-client.ts` (module header): makes every simple-git instance, and git's env.
 - `logger.ts` (module header): `canopyLog*` for code that runs in both the worker and Lambda;
   worker/log.ts owns the timestamp invariant.
 - `occ-json-write.ts` (module header): OCC JSON writes for comment-store.ts and

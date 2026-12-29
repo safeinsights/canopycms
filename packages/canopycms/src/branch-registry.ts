@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { BranchContext } from './types'
 // The leaf, NOT './branch-metadata': that module imports this one back, so the

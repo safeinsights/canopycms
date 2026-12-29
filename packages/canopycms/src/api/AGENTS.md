@@ -31,6 +31,8 @@ Available guards: `branch`, `branchAccess`, `schema`, `branchAccessWithSchema`, 
 
 ## Adding New API Endpoints
 
+Bound every list in a body: `utils/request-lists.ts`.
+
 When adding a new API endpoint with a request body, follow these steps to ensure full type safety:
 
 1. **Export the body type** in the endpoint's module (e.g., `permissions.ts`, `comments.ts`)

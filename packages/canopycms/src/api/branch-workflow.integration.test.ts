@@ -130,8 +130,7 @@ describe('PR Workflow Integration', () => {
     await initBareRepo(remotePath)
 
     await fs.mkdir(seedPath, { recursive: true })
-    const seedGit = simpleGit({ baseDir: seedPath })
-    await seedGit.init()
+    const seedGit = await initTestRepo(seedPath)
     await seedGit.raw(['branch', '-M', 'main'])
     await fs.mkdir(path.join(seedPath, 'content'), { recursive: true })
     await fs.writeFile(path.join(seedPath, 'README.md'), '# Test Repo\n', 'utf8')
@@ -452,8 +451,7 @@ describe('PR Workflow Integration', () => {
     // Setup remote and seed
     await initBareRepo(remotePath)
     await fs.mkdir(seedPath, { recursive: true })
-    const seedGit = simpleGit({ baseDir: seedPath })
-    await seedGit.init()
+    const seedGit = await initTestRepo(seedPath)
     await seedGit.raw(['branch', '-M', 'main'])
     await fs.writeFile(path.join(seedPath, 'README.md'), '# Draft Test\n', 'utf8')
     await seedGit.add(['.'])

@@ -8,7 +8,7 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import type { Task, QueueStats, CorruptTaskFile } from '../task-queue/cms-task-queue'
