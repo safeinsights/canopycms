@@ -59,18 +59,21 @@ This creates:
 
 ### Dual Build Support
 
-Your `next.config.ts` needs to support two build modes:
+Your `next.config.ts` needs to support two build modes, which `withCanopy()`'s `build` option switches:
 
 ```typescript
 import { withCanopy } from 'canopycms-next/config'
 
-export default withCanopy({
-  output: process.env.CANOPY_BUILD === 'cms' ? 'standalone' : 'export',
-})
+export default withCanopy(
+  {}, // your Next.js config
+  { build: process.env.CANOPY_BUILD, editorAssetPrefix: '/edit-assets' },
+)
 ```
 
-- `npm run build` → static export for S3 (public site)
+- `CANOPY_BUILD=static npm run build` → static export for S3 (public site)
 - `CANOPY_BUILD=cms npm run build` → standalone server for Lambda (CMS)
+
+`editorAssetPrefix` is for a [distribution you already own](#serving-the-editor-from-a-distribution-you-already-own); leave it out when the editor has a hostname of its own.
 
 **sharp in the standalone image.** For the CMS build, `withCanopy()` also adds sharp's libvips shared library to Next's file tracing. Next can miss that library for sharp 0.35 ([vercel/next.js#97973](https://github.com/vercel/next.js/issues/97973)). An image built without it fails to load sharp at runtime with `ERR_DLOPEN_FAILED`. The include fixes Turbopack builds, Next 16's default. It does not fix a webpack build (Next 13 to 15, or `next build --webpack`): on Next 15.5.21 with pnpm, Next bundles sharp's JavaScript into a server chunk, so image transforms fail with or without the include. Other Next versions, Next 16's `--webpack` and npm installs have not been checked (safeinsights/canopycms#891).
 
@@ -99,30 +102,41 @@ For a content route shared by both builds (e.g. `app/[slug]/`, or a fixed page l
 //   plus `export const dynamic = 'force-dynamic'` (no generateStaticParams)
 ```
 
-`withCanopy(nextConfig, { staticBuild })` picks the matching variant per build (see [README Dual-Build Sites](../README.md#dual-build-sites-static-export--cms-server) for the full example).
+`withCanopy()` picks the matching variant per build (see [README Dual-Build Sites](../README.md#dual-build-sites-static-export--cms-server) for the full example).
 
 Anonymous/public read on the CMS Lambda also needs `defaultPathAccess: { read: 'allow' }` in `canopycms.config.ts` (see [README Permission Model](../README.md#permission-model)); without it, forbidden reads render a 404 instead of a 500, but genuinely public content still needs the explicit allow.
 
-**Where a Clerk (or any auth SDK) provider goes.** A dual-build adopter cannot mount `<ClerkProvider>` in the app's root layout: the root layout is shared by both builds, so merely importing `@clerk/nextjs` there reaches the static export too — and in practice this is worse than dead code shipping to public visitors, because `ClerkProvider` pulls in React Server Actions internally, which `output: 'export'` rejects outright (`next build` fails with "Server Actions are not supported with static export"). Put the provider in a layout scoped to the editor subtree instead, named under the CMS-only extension, e.g. `app/edit/layout.server.tsx`. This works because `withCanopy()`'s `pageExtensions` handling is **additive, not subtractive**: `staticBuild: true` adds `static.ts`/`static.tsx` to `pageExtensions` _instead of_ `server.ts`/`server.tsx` — nothing is removed from a shared list, the two build flavors just add different extensions on top of Next's defaults. Next's app-dir loader resolves every special file (`layout`, `page`, `route`, `loading`, `error`, …) through that same `pageExtensions`-derived resolver, with no special case for `layout` — so a `layout.server.tsx` is picked up as a real layout, scoped to its subtree, exactly like `page.server.tsx` is picked up as a page, whenever `server.tsx` is present, and is invisible whenever it isn't. `apps/dual-build-fixture` enforces both halves of this in CI (`dual-build.test.ts`): the CMS build's compiled `/edit` output must reference `@clerk/nextjs`, and the static build's output must not contain a single byte of it — so this is a guarantee the build enforces, not just advice you have to trust.
+**Where a Clerk (or any auth SDK) provider goes.** A dual-build site cannot mount `<ClerkProvider>` in the app's root layout: both builds share it, so importing `@clerk/nextjs` there reaches the static export, and `ClerkProvider` contains React Server Actions, which `output: 'export'` rejects outright (`next build` fails with "Server Actions are not supported with static export"). Put the provider in a layout scoped to the editor subtree instead, named under the CMS-only extension, e.g. `app/edit/layout.server.tsx`. This works because `withCanopy()`'s `pageExtensions` handling is **additive, not subtractive**: `staticBuild: true` adds `static.ts`/`static.tsx` to `pageExtensions` _instead of_ `server.ts`/`server.tsx` — nothing is removed from a shared list, the two build flavors just add different extensions on top of Next's defaults. Next's app-dir loader resolves every special file (`layout`, `page`, `route`, `loading`, `error`, …) through that same `pageExtensions`-derived resolver, with no special case for `layout` — so a `layout.server.tsx` is picked up as a real layout, scoped to its subtree, exactly like `page.server.tsx` is picked up as a page, whenever `server.tsx` is present, and is invisible whenever it isn't. `apps/dual-build-fixture` enforces both halves of this in CI (`dual-build.test.ts`): the CMS build's compiled `/edit` output must reference `@clerk/nextjs`, and the static build's output must not contain a single byte of it — so this is a guarantee the build enforces, not just advice you have to trust.
 
-**One image for every Clerk tier.** `<ClerkProvider>` takes an explicit `publishableKey` prop, and `@clerk/nextjs` prefers it over `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, so the editor layout can read the key from a plain run-time variable instead of baking it into the image:
+**One image for every Clerk tier.** `<ClerkProvider>` takes an explicit `publishableKey` prop, and `@clerk/nextjs` prefers it over `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, so the editor layout can read the key from a plain run-time variable instead of baking it into the image. `canopycms init --auth clerk --dual-build` writes this file:
 
 ```tsx
 // app/edit/layout.server.tsx
+import type { ReactNode } from 'react'
 import { ClerkProvider } from '@clerk/nextjs'
 
 // Render per request. Without this, Next prerenders /edit at `next build`
 // and bakes in whatever the variable held then.
 export const dynamic = 'force-dynamic'
 
-export default function EditLayout({ children }: { children: React.ReactNode }) {
+export default function EditLayout({ children }: { children: ReactNode }) {
+  const publishableKey =
+    process.env.CLERK_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+
+  // `next dev` loads this file too, with dev auth and no key, where ClerkProvider throws.
+  if (!publishableKey) return <>{children}</>
+
   return (
-    <ClerkProvider publishableKey={process.env.CLERK_PUBLISHABLE_KEY}>{children}</ClerkProvider>
+    <ClerkProvider publishableKey={publishableKey} afterSignOutUrl="/edit">
+      {children}
+    </ClerkProvider>
   )
 }
 ```
 
-The `dynamic` export has to be in the layout. The scaffolded edit page is a `'use client'` module, and a `dynamic` export from a `'use client'` page didn't stop the prerender when measured on Next 15.5. `apps/dual-build-fixture` builds without the variable, serves with it, and checks that `/edit` carries the served key. Two more things make the image tier-independent:
+`afterSignOutUrl` returns a signed-out editor to the editor's own sign-in; Clerk's default is `/`, the public site.
+
+The `dynamic` export has to be in the layout. The scaffolded edit page is a `'use client'` module, and a `dynamic` export from a `'use client'` page didn't stop the prerender when measured on Next 15.5. Two more things make the image tier-independent:
 
 - **No `clerkMiddleware`.** Keep the passthrough `middleware.ts` that `canopycms init` generates. `clerkMiddleware` reads the build-time key rather than the provider's prop, and it needs `CLERK_SECRET_KEY` on the Lambda (see [Security Model](#security-model)). CanopyCMS doesn't depend on it: `createNextCanopyContext` wraps the Clerk plugin in `CachingAuthPlugin`, which verifies each request's token (an `Authorization` bearer or the `__session` cookie) with `CLERK_JWT_KEY` alone. What you give up is having signed-out requests turned away before they reach the app: a signed-out visitor to `/edit` gets the editor's own sign-in screen instead (Clerk's `<SignIn>`, which `useClerkAuthConfig()` supplies), and a session that lapses mid-edit brings it back over the open editor.
 - **Per-tier values in the Lambda's `environment`.** Pass the publishable-key variable to `CanopyCmsService` alongside `CLERK_JWT_KEY`; both are public. The `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` build arg then no longer decides which Clerk instance the editor uses. Other `NEXT_PUBLIC_CLERK_*` settings are inlined at build the same way, and the common ones (`signInUrl`, `proxyUrl`, `domain`) have matching provider props.
@@ -364,10 +378,9 @@ It appends `/edit`, `/edit/*` and `/api/canopycms/*` (not `/edit*`, which matche
 `x-forwarded-host` function and must set that header itself. Synth fails if an
 earlier behavior matches an editor route.
 
-Set Next's `assetPrefix` to the same value in the CMS build's `next.config` only
-(e.g. under `CANOPY_BUILD === 'cms'`). Without it the editor loads its chunks from
-`/_next/static/*`, which the site serves, and they 404; with it, `attachTo` routes
-`/edit-assets/*` to the Lambda with a year-long cache.
+Pass the same `editorAssetPrefix` to [`withCanopy()`](#dual-build-support). Without it the
+editor loads its chunks from `/_next/static/*`, which the site serves, and they 404; with it,
+`attachTo` routes `/edit-assets/*` to the Lambda with a year-long cache.
 
 **Custom error responses** are distribution-wide, so a site's "404 → `/404.html`" also
 replaces the API's JSON errors and the editor reports "Unexpected response from

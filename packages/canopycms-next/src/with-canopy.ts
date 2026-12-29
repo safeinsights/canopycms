@@ -475,9 +475,8 @@ function sharpTracingConfig(
  * - Resolves React to one copy from your project root, avoiding "Invalid hook call" crashes when
  *   canopycms packages are linked via `file:`/`npm link` (the bundler would otherwise follow the
  *   symlink to a second React copy); a no-op otherwise, since it resolves to the React you already use.
- * - With `build`, sets `output` for each half of a dual-build site and `assetPrefix` for the editor's.
- * - With `staticBuild: true` (or `build: 'static'`), honors `CANOPY_BUILD_ID` as a reproducible build id (Next
- *   defaults to a random one); unset, or off a static build, Next's default stands.
+ * - With `build`, sets each half of a dual-build site's `output`, and the editor's `assetPrefix`.
+ * - In a static build, uses `CANOPY_BUILD_ID` when set, where Next's own build id is random.
  * - Outside a static export, adds sharp's libvips directory to `outputFileTracingIncludes['/**']`
  *   (kept under `experimental` on Next 13/14 or legacy spellings; your own includes stay), so a
  *   Turbopack `output: 'standalone'` server can load sharp — Next's tracing misses that library

@@ -173,6 +173,7 @@ the dependency-free modules above.
 - `types.ts` — `CanopyUser`, `AuthPluginConfig`, `AuthenticationResult`, `GroupMetadata`, `PermissionGroupOption`
 - `person-name.ts` — `personName`: no name when blank or the id
 - `find-user-by-email.ts` — `findUserByEmail`: exact match, falling back to `searchUsers`
+- `editor-auth-mode.ts` — `editorAuthMode`, Clerk or dev
 - `context-helpers.ts` — auth context helpers, `extractHeaders` and `isCanopyRequest`
 - `caching-auth-plugin.ts` — `CachingAuthPlugin`, `AuthCacheProvider`, `TokenVerifier`: local token verify plus cached metadata
 - `file-based-auth-cache.ts` — `FileBasedAuthCache` reads the EFS JSON cache; `writeAuthCacheSnapshot` writes it atomically
@@ -288,7 +289,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#task-queue-async-github-operations).
 - `cli.ts` — entrypoint: arg parsing, command routing, `isKnownAuthMode`, `passthroughArgs`, `findMultiValuedMaterializeFlag`
 - `init.ts` — `init()`, `initDeployAws()`, `workerRunOnce()` as library functions, no CLI logic
 - `templates.ts` — template generators tailored by `authProvider` and `staticBuild`
-- `template-files/` — the scaffolded files themselves: config, routes, edit page, middleware, Dockerfile, workflow, CDK app
+- `template-files/` — the scaffolded files themselves: config, routes, edit page and layout, middleware, Dockerfile, workflow, CDK app
 - `project-detect.ts` — detects package manager, default branch, GitHub repo, missing CDK deps; exports `PLACEHOLDER_GITHUB_REPO`
 - `aws-deploy-example.ts` — `renderAwsDeployExample()` renders `examples/aws-deployment/` (`pnpm generate:aws-example`)
 - `project-root.ts` — `findProjectRoot`, walks up to the nearest `canopycms.config.ts`
@@ -342,11 +343,12 @@ What each construct creates, the `deploymentName` prop, and the operational deta
 
 **Location**: `packages/canopycms-next/src/`
 
-- `with-canopy.ts` — `withCanopy()` Next config wrapper: package detection, transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build page extensions, sharp tracing
+- `with-canopy.ts` — `withCanopy()` Next config wrapper: package detection, transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build `build`/`editorAssetPrefix` and page extensions, sharp tracing
 - `sharp-tracing.ts` — locates sharp's libvips directories the way a bundler would, for Next's file tracing
 - `adapter.ts` — `createCanopyCatchAllHandler()` and `wrapNextRequest()` for the catch-all API route
 - `context-wrapper.ts` — `createNextCanopyContext()`: request-scoped `getCanopy`, `getCanopyForBuild`, phase-selecting reads, bound static helpers, `createPreviewPage`, `guardBuildContext`
 - `static.ts` — `collectStaticParams`, `generateContentSitemap`, `entryToMetadata`
+- `request-cache.ts` — React's `cache`, or a pass-through
 - `client.tsx` — `NextCanopyEditorPage`, reads URL search params itself
 - `preview.tsx` — `withCanopyPreview(View)` renders `useCanopyPreview`'s live draft plus server `extras`
 - `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else `notFound()`; passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
@@ -360,17 +362,9 @@ and CJS, for `next.config.ts` on Next 13/14).
 ### Dual-Build Support
 
 CMS-only files use `.server.ts` / `.server.tsx`; static-export-only page variants use `.static.ts` /
-`.static.tsx`. `staticBuild: false` (default) adds the `server` extensions to `pageExtensions`;
-`staticBuild: true` adds the `static` ones instead, so one repo produces a full CMS build and a
-static export with zero editor code.
-
-```typescript
-const isCmsBuild = process.env.CANOPY_BUILD === 'cms'
-export default withCanopy(
-  { output: isCmsBuild ? 'standalone' : 'export' },
-  { staticBuild: !isCmsBuild },
-)
-```
+`.static.tsx`. `withCanopy(config, { build: process.env.CANOPY_BUILD })` adds the `static` extensions
+to `pageExtensions` for `'static'` and the `server` ones otherwise,
+so one repo produces a full CMS build and a static export with zero editor code.
 
 A content route can ship both page variants for one URL. See
 [ARCHITECTURE.md](ARCHITECTURE.md#why-split-a-dual-build-content-route-into-static-and-server-page-variants)
@@ -400,7 +394,7 @@ reachable from client bundles and builds; everything else here is server-only (`
 - `transform-directives.ts` — transform-URL parser/formatter, `TransformWidthPolicy` (`allowlist` | `any`), `MAX_INPUT_PIXELS`, `roundCropRect`, `canonicalizeTransformPath`
 - `sharp-loader.ts` — `loadSharp()`, the package's only runtime load of `sharp`, memoized
 - `transform.ts` — `applyTransform`: resize, crop, reformat, EXIF-strip
-- `asset-url.ts` — `assetUrl` / `assetSrcSet`, isomorphic; `baseUrl` applies at render time only; `AssetRef.crop` honored
+- `asset-url.ts` — `assetUrl` / `assetSrcSet` / `parseTransformSrc`, isomorphic; `baseUrl` applies at render time only; `AssetRef.crop` honored
 - `materialize.ts` — `storeTransform`, `storeEditorThumbnails`, `materializeAssets` (`outputPrefix`, `assertValidOutputPrefix`, `MaterializeReport.schemaVersion`): writing transform outputs
 - `index.ts` — internal server-side barrel, not a package entrypoint
 
@@ -408,7 +402,7 @@ Design: [On-Demand Image Transforms](ARCHITECTURE.md#on-demand-image-transforms)
 Rendered Asset URLs](ARCHITECTURE.md#stored-vs-rendered-asset-urls); adopter configuration:
 [README.md](README.md#media-configuration).
 
-`assetUrl`, `assetSrcSet` and the transform types are re-exported from the main entry; `canonicalizeTransformPath` from `canopycms/server`.
+`assetUrl`, `assetSrcSet`, `parseTransformSrc` and the transform types are re-exported from the main entry; `canonicalizeTransformPath` from `canopycms/server`.
 
 ## Content Store
 
@@ -471,6 +465,7 @@ see [README.md](README.md#listing-entries) and
 - `schemas/collection.ts` — Zod schemas for collections and entry types
 - `schemas/permissions.ts` — Zod schemas for permissions
 - `schemas/media.ts` — Zod schema for media config; each branch is `.strict()`, since the outer `.strict()` does not recurse
+- `s3-media-from-env.ts` — `s3MediaFromEnv`
 - `schemas/url.ts` — `uploadTargetUrlSchema` and `previewPrefixSchema` over `isHttpUrlOrSameOriginPath`
 - `flatten.ts` — schema flattening for O(1) lookups
 - `validation.ts` — `ensureReferenceFieldsHaveScope`, `ensureNoGroupsInsideComplexFields`, `forEachReferenceField`
@@ -906,6 +901,7 @@ in `server.ts` and `client.ts`. See
 - `base-branch.ts` — `baseBranchOf`, resolved base branch; prod throws `BaseBranchUnresolvedError`
 - `fs.ts` — `filePathExists`
 - `sanitize-href.ts` — `sanitizeHref` for content, `isHttpUrlOrSameOriginPath` for config, `neutralizeImplicitOffOrigin`
+- `editor-path.ts` — `isEditorPath`
 - `url-prefix.ts` — `joinUrlPrefix`, the single render-time prefix join, plus `isAbsoluteUrl`, `stripTrailingSlashes`, `withTrailingSlash`, `matchTrailingSlash` and `readTrailingSlashEnv` (`CANOPY_TRAILING_SLASH` at build time)
 - `async-mutex.ts` — `withLock` / `withLocks`, the FIFO per-key in-process mutex
 - `occ-json-write.ts` — `writeOccJsonFile`, `withOccRetry`, `withOccFileLock`, the OCC JSON write layer
