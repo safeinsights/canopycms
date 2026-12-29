@@ -175,6 +175,12 @@ describe('a workspace whose repository git cannot open', () => {
         vi.stubEnv('PATH', path.join(tmpDir, 'nothing-here'))
       },
     ],
+    [
+      'it may not read HEAD',
+      async (gitDir: string) => {
+        await fs.chmod(path.join(gitDir, 'HEAD'), 0o000)
+      },
+    ],
   ])('keeps its .git when %s', async (_label, breakIt) => {
     const options = workspaceOptions(await makeRemote(), 'feature-x')
     await GitManager.initializeWorkspace(options)
@@ -185,6 +191,29 @@ describe('a workspace whose repository git cannot open', () => {
 
     await expect(GitManager.initializeWorkspace(options)).rejects.toThrow()
     expect(await fs.readdir(path.join(gitDir, 'objects'))).toEqual(objects)
+  })
+})
+
+describe('GitManager.repoExistsAt', () => {
+  it.each([
+    ['a missing directory', async () => {}],
+    ['a file', async (at: string) => fs.writeFile(at, 'x')],
+    ['an empty directory', async (at: string) => void (await fs.mkdir(at))],
+    [
+      'an empty .git',
+      async (at: string) => void (await fs.mkdir(path.join(at, '.git'), { recursive: true })),
+    ],
+    [
+      'a .git file naming nothing',
+      async (at: string) => {
+        await fs.mkdir(at)
+        await fs.writeFile(path.join(at, '.git'), 'garbage')
+      },
+    ],
+  ])('says there is none for %s', async (_label, make) => {
+    const at = path.join(tmpDir, 'probe')
+    await make(at)
+    expect(await GitManager.repoExistsAt(at)).toBe(false)
   })
 })
 

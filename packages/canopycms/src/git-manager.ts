@@ -26,7 +26,13 @@ import { invalidateBranchContentCaches } from './content-index-generation'
 import type { OperatingMode } from './operating-mode'
 import type { WorkerStartupFailure } from './task-queue/worker-status'
 import { createDebugLogger } from './utils/debug'
-import { getErrorMessage, isNodeError, isNotFoundError, redactCredentials } from './utils/error'
+import {
+  getErrorMessage,
+  isNodeError,
+  isNotFoundError,
+  isPermissionError,
+  redactCredentials,
+} from './utils/error'
 import {
   isMissingRemoteRefFailure,
   isNetworkRemoteUrl,
@@ -1245,13 +1251,18 @@ export class GitManager {
    * must know whether a settings workspace ALREADY exists before touching it —
    * re-initializing one under a different name wipes permissions.json/groups.json.
    *
-   * False only on git's own "not a git repository", which is also its answer for a `.git` missing
-   * its HEAD or objects: `initializeWorkspace` deletes `.git` on false, with any commit only it
-   * holds. A git that could not start, was killed, or refuses the repository (ownership, an
-   * unreadable config) has not said there is none, so that throws.
+   * False only when there is nothing to lose, since `initializeWorkspace` deletes `.git` on false,
+   * with any commit only it holds: git says there is no repository (its answer for a `.git` missing
+   * its HEAD or objects too), and not because it may not read one. A git that could not start, was
+   * killed, or refuses the repository (ownership, an unreadable config) throws.
    */
   static async repoExistsAt(workspacePath: string): Promise<boolean> {
-    if (await fs.stat(workspacePath).then(() => false, isNotFoundError)) return false
+    try {
+      if (!(await fs.stat(workspacePath)).isDirectory()) return false
+    } catch (err: unknown) {
+      if (isNotFoundError(err)) return false
+      throw err
+    }
     try {
       const checkGit = createGit({
         baseDir: workspacePath,
@@ -1260,8 +1271,15 @@ export class GitManager {
       await checkGit.raw(['rev-parse', '--git-dir'])
       return true
     } catch (err) {
-      if (/not a git repository/.test(getErrorMessage(err))) return false
-      throw err
+      if (!/not a git repository|invalid gitfile format/.test(getErrorMessage(err))) throw err
+      for (const entry of ['HEAD', 'objects']) {
+        await fs
+          .access(path.join(workspacePath, '.git', entry), fs.constants.R_OK)
+          .catch((accessErr: unknown) => {
+            if (isPermissionError(accessErr)) throw accessErr
+          })
+      }
+      return false
     }
   }
 

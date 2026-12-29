@@ -15,7 +15,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { simpleGit, type SimpleGit } from 'simple-git'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GitManager, REMOTE_GIT_CONFIG, ensureRemoteGitConfig } from '../git-manager'
 import { readHeadBranch } from '../utils/git'
@@ -693,6 +693,18 @@ describe('the pins, with the check skipped (a key planted after it ran)', () => 
     await expect(assertSharedRepoConfig(clone, 'worktree')).rejects.toThrow(
       /filter\.planted\.smudge/,
     )
+  })
+
+  it("pin the rebase backend over the host's own config", async () => {
+    const { clone } = await sharedPair()
+    await fs.writeFile(path.join(root, '.gitconfig'), '[rebase]\n\tbackend = apply\n')
+    vi.stubEnv('HOME', root)
+    try {
+      const read = await sharedRepoGit(clone, 'worktree').raw(['config', '--get', 'rebase.backend'])
+      expect(read.trim()).toBe('merge')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('are each safe to pass through sh -c, as the pinned pack commands are', () => {

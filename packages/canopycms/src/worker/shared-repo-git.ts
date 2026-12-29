@@ -99,6 +99,8 @@ const SHARED_REPO_PINS: readonly string[] = [
   'gpg.program=false',
   'gpg.ssh.program=false',
   'gpg.x509.program=false',
+  // The other backend detaches HEAD before it records that a rebase is under way.
+  'rebase.backend=merge',
   // Negotiating a push runs the destination's upload-pack, unpinned.
   'push.negotiate=false',
   'submodule.recurse=false',

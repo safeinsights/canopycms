@@ -55,24 +55,26 @@ export function openBareRepo(remotePath: string): SimpleGit {
 
 /**
  * A `PATH` whose `git` fails once, on the first run whose arguments contain `match`, and is the real
- * git otherwise: `killed` by SIGKILL before it does anything, `killed-after` it has done it all, or
- * `silent`, exiting non-zero with no output. The shim lives in `dir`, which must exist and hold no
+ * git otherwise: `killed` by SIGKILL before it does anything, `killed-after` it has done it all,
+ * killed after it ran `instead`, or `silent`, exiting non-zero with no output. The shim lives in `dir`, which must exist and hold no
  * `bin`.
  */
 export async function pathWithGitFailingOnce(
   dir: string,
   match: string,
-  how: 'killed' | 'killed-after' | 'silent' = 'killed',
+  how: 'killed' | 'killed-after' | 'silent' | { instead: string } = 'killed',
 ): Promise<string> {
   const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
   const bin = path.join(dir, 'bin')
   await fs.mkdir(bin)
   const spent = path.join(bin, 'spent')
-  const fail = {
+  const modes = {
     killed: 'kill -9 $$',
     'killed-after': `'${real}' "$@" >/dev/null 2>&1; kill -9 $$`,
     silent: 'exit 1',
-  }[how]
+  }
+  const fail =
+    typeof how === 'string' ? modes[how] : `'${real}' ${how.instead} >/dev/null 2>&1; kill -9 $$`
   await fs.writeFile(
     path.join(bin, 'git'),
     `#!/bin/sh\ncase "$*" in *'${match}'*) [ -e '${spent}' ] || { : > '${spent}'; ${fail}; } ;; esac\n` +

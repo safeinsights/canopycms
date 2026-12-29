@@ -317,12 +317,38 @@ describe('CmsWorker.rebaseActiveBranches() publishes rewritten history', () => {
       vi.unstubAllEnvs()
     }
 
+    // Not vacuous: the shim marks that it was asked, and died.
+    await expect(fs.access(path.join(tmpDir, 'bin', 'spent'))).resolves.toBeUndefined()
     const head = (await s.branchGit.revparse(['HEAD'])).trim()
     expect(head).not.toBe(published)
     expect(await s.remoteSha('refs/heads/feature')).toBe(head)
     expect((await readMeta(s.branchPath))?.historyRewrittenFrom).toBe(published)
     await s.commitToBranch({ 'more.txt': 'more\n' })
     await expect(s.submit()).resolves.toBeUndefined()
+  })
+
+  it('publishes nothing from a rebase killed with HEAD detached on the base', async () => {
+    const s = await createPublishSetup(tmpDir, 'feature')
+    await s.commitToBranch({ 'mine.txt': 'mine\n' })
+    await s.submit()
+    await writeMeta(s.branchPath, s.contentBranchesPath)
+    const published = await s.remoteSha('refs/heads/feature')
+    await s.advanceBase({ 'theirs.txt': 'theirs\n' })
+    const base = await s.remoteSha(`refs/heads/${BASE_BRANCH}`)
+
+    const instead = `checkout -q --detach ${base}`
+    vi.stubEnv('PATH', await pathWithGitFailingOnce(tmpDir, ' rebase ', { instead }))
+    try {
+      await runRebase(makeWorker(s.workspacePath))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    // The state the test is about: moved, holding base, and no rebase on record.
+    expect((await s.branchGit.revparse(['HEAD'])).trim()).toBe(base)
+    expect(await s.remoteSha('refs/heads/feature')).toBe(published)
+    expect((await readMeta(s.branchPath))?.historyRewrittenFrom).toBeUndefined()
+    expect((await readMeta(s.branchPath))?.rebaseFailure).toBeDefined()
   })
 
   it('reports a rebase killed before it did anything, and leaves the branch where it was', async () => {
