@@ -15,7 +15,7 @@ span files.
   evidence search reads `validation/block-structural-keys.ts`.
 - `content-write-lock.ts` (module header): [SYNC-C1]; taken by `ContentStore.write`/`delete`/
   `renameEntry` (mapped to `BranchSyncingError`) and by `rebaseActiveBranches`; reads never take
-  it. Layering: [docs/concurrency.md](../../../../docs/concurrency.md).
+  it, and every write under it goes through its lease. Layering: [docs/concurrency.md](../../../../docs/concurrency.md).
 - `entry-url.ts` (`isIndexSlug`): the one index-slug decision; `computeEntryUrl`,
   `content-tree.ts`, `content-reader.ts`, the editor preview, `resolveUrlPathCandidates` and
   `canopycms-next` all route through it.

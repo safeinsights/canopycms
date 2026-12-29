@@ -1,9 +1,15 @@
 /** What one entry's structured data may hold: a save's cost grows with these, not only its bytes. */
 
-/** Every list item and object member counts, containers included. */
+/**
+ * Every list item and object member counts, containers included.
+ * @internal
+ */
 export const MAX_ENTRY_VALUES = 50_000
 
-/** Lists and objects inside one another; writing nested YAML costs its indentation again per line. */
+/**
+ * Lists and objects inside one another; writing nested YAML costs its indentation again per line.
+ * @internal
+ */
 export const MAX_ENTRY_DEPTH = 100
 
 /** Why `data` is too large to save, in words for its author, or undefined when it is not. */

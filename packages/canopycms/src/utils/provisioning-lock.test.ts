@@ -38,6 +38,20 @@ describe('provisioning lock', () => {
     }
   })
 
+  it('releasing leaves a marker another process has taken over, and reports it', async () => {
+    const lost = vi.fn()
+    const release = await tryAcquireProvisioningLock(branchesRoot, '.branch-a.init.lock', lost)
+    const marker = path.join(branchesRoot, '.branch-a.init.lock')
+    await fs.rmdir(marker)
+    await fs.mkdir(marker)
+    const theirs = new Date(Date.now() + 90_000)
+    await fs.utimes(marker, theirs, theirs)
+
+    await release()
+    expect(lost).toHaveBeenCalledOnce()
+    await expect(fs.stat(marker)).resolves.toBeDefined()
+  })
+
   // Regression: proper-lockfile keys its module-level `locks{}` bookkeeping by
   // the TARGET path passed to lock(), not by `lockfilePath`. Anchoring on the
   // shared branches directory made every branch under one root share a single
