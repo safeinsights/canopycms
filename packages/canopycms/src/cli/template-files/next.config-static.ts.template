@@ -1,20 +1,17 @@
 import { withCanopy } from 'canopycms-next/config'
 
-// Dual-build via CANOPY_BUILD:
-//   CANOPY_BUILD=static -> static export of the public site (editor/API excluded)
-//   CANOPY_BUILD=cms    -> standalone Node.js server for the CMS
-//   unset (next dev, or a plain `next build`) -> regular server build with the editor included
-// If deploying the CMS build to Vercel or another platform that doesn't use standalone,
-// change 'standalone' to the appropriate output mode for your platform.
-const buildFlavor = process.env.CANOPY_BUILD
-
 export default withCanopy(
   {
-    ...(buildFlavor === 'static'
-      ? { output: 'export' as const }
-      : buildFlavor === 'cms'
-        ? { output: 'standalone' as const }
-        : {}),
+    // Your Next.js config here
   },
-  { staticBuild: buildFlavor === 'static' },
+  {
+    // CANOPY_BUILD=static -> static export of the public site (editor/API excluded)
+    // CANOPY_BUILD=cms    -> standalone Node.js server for the CMS
+    // unset (next dev, or a plain `next build`) -> regular server build with the editor included
+    // On a platform that builds its own server bundle, such as Vercel, add `output: undefined`
+    // to your config above to turn 'standalone' off.
+    build: process.env.CANOPY_BUILD,
+    // When one hostname serves both builds, give the editor's chunks their own path:
+    // editorAssetPrefix: '/edit-assets',
+  },
 )

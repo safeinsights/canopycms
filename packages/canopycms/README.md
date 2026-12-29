@@ -193,6 +193,7 @@ The `npx canopycms init` command generates a shared helper that provides the Can
 
 ```ts
 // app/lib/canopy.ts
+import { editorAuthMode } from 'canopycms'
 import { createNextCanopy } from 'canopycms-next'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
 import { createDevAuthPlugin } from 'canopycms-auth-dev'
@@ -210,14 +211,14 @@ export const {
 } = createNextCanopy({
   config: config.server,
   authPlugin:
-    config.server.mode === 'prod' || process.env.CANOPY_AUTH_MODE === 'clerk'
+    editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
       ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })
       : createDevAuthPlugin(),
   entrySchemaRegistry,
 })
 ```
 
-- `readByUrlPath()`, `read()`, `listEntries()` -- content reads for pages: the working tree during a build, the current user's access-checked branch at request time
+- `readByUrlPath()`, `read()`, `listEntries()` -- content reads for pages: the working tree during a build, the active branch, access-checked, at request time
 - `contentStaticParams()` -- the params for `generateStaticParams`
 - `getCanopy()` -- request-scoped context with auth from the current user
 - `getCanopyForBuild()` -- context with full admin privileges, for build scripts

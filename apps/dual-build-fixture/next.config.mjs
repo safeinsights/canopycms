@@ -9,15 +9,9 @@ import { withCanopy } from 'canopycms-next/config'
 // CANOPY_BUILD=static -> public static export (editor/API excluded)
 // CANOPY_BUILD=cms    -> standalone Node.js server (editor/API included)
 // unset (plain `next build`/`next dev`)   -> regular server build with editor included
-const buildFlavor = process.env.CANOPY_BUILD
 
 /** @type {import('next').NextConfig} */
 const baseConfig = {
-  ...(buildFlavor === 'static'
-    ? { output: 'export' }
-    : buildFlavor === 'cms'
-      ? { output: 'standalone' }
-      : {}),
   // Pin the tracing root to the monorepo root -- see apps/test-app/next.config.mjs
   // for why (git worktrees can have a second pnpm-lock.yaml, which makes Next
   // guess wrong and warn on every build otherwise).
@@ -25,4 +19,7 @@ const baseConfig = {
   eslint: { ignoreDuringBuilds: true },
 }
 
-export default withCanopy(baseConfig, { staticBuild: buildFlavor === 'static' })
+export default withCanopy(baseConfig, {
+  build: process.env.CANOPY_BUILD,
+  editorAssetPrefix: '/edit-assets',
+})

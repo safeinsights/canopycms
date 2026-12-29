@@ -31,7 +31,7 @@ test. Do not split it before reading `hooks/`; what you are looking for is proba
 holds the rules.
 Two traps outside it:
 
-- A 401 after mount overlays the editor. Never remount it for the same identity; that loses unsaved edits.
+- A 401 after mount overlays the editor, never remounts it. A `SessionObserver` report that its user left does.
 - Only a client the `ApiClientProvider` builds reports every 401. An injected `client` is
   seen only through the gate's `whoami`.
 
@@ -56,7 +56,7 @@ or example-app styling, and do not leak editor CSS outward.
 
 `preview-bridge.tsx` is the `postMessage` contract between the editor and a host app's
 preview iframe (draft updates, click-to-focus, highlight, reveal) plus the host-page hooks;
-`PreviewFrame.tsx` is the editor's side; `PreviewPane.tsx` and `PreviewToolbarTools.tsx` add its toolbar. _Adopters' public pages_ import the bridge via
+`PreviewFrame.tsx` is the editor's side; `PreviewPane.tsx` and `PreviewToolbarTools.tsx` add its toolbar. `preview-error-boundary.tsx` and `preview-body.tsx` are host-page helpers over its `reportError`. _Adopters' public pages_ import the bridge via
 `canopycms/preview`, so its message names and payload shapes are a public contract. `isTrustedEditorMessage`/`resolveMessageOrigin` are the origin checks —
 do not weaken them. `preview-asset-base.ts` holds `assetUrl`'s preview prefix; see its header.
 

@@ -111,7 +111,7 @@ export const { read } = createNextCanopy({ config: config.server, authPlugin, en
 const { data } = await read({ entryPath: 'content/posts', slug: params.slug })
 ```
 
-`createNextCanopy()` (`next-canopy.ts`) is the form [adopters export](README.md#connecting-the-schema-registry): each function awaits the context itself, so a helper added there needs no wrapper in any site. A new read on `CanopyBuildContext` also goes into `BranchReads`/`bindReadsToBranch` and behind `guardBuildContext`.
+`createNextCanopy()` (`next-canopy.ts`) is the form [adopters export](README.md#connecting-the-schema-registry): async functions await the context themselves, so a helper added there needs no wrapper in any site. A new read on `CanopyBuildContext` also goes into `BranchReads`/`bindReadsToBranch` and behind `guardBuildContext`.
 
 ### Static Deployment Detection
 
@@ -145,13 +145,13 @@ Under the hood the bound method calls the framework-agnostic `collectStaticParam
 
 There are three ways to read a single entry:
 
-| Source                                   | Phase                | ACLs / branch                              | Use for                     |
-| ---------------------------------------- | -------------------- | ------------------------------------------ | --------------------------- |
-| `createNextCanopy().read/readByUrlPath`  | Either, auto-selects | Build context at build, runtime at request | Recommended page surface    |
-| `getCanopy().read/readByUrlPath`         | Request or build     | Branch-aware ACLs; none at build           | Server-component rendering  |
-| `getCanopyForBuild().read/readByUrlPath` | Build, dev, static   | Synthetic admin, no ACLs                   | Escape hatch: build scripts |
+| Source                                   | Phase                  | ACLs / branch                              | Use for                     |
+| ---------------------------------------- | ---------------------- | ------------------------------------------ | --------------------------- |
+| `createNextCanopy().read/readByUrlPath`  | Either, auto-selects   | Build context at build, runtime at request | Recommended page surface    |
+| `getCanopy().read/readByUrlPath`         | Request, build, static | Branch-aware ACLs at request               | Server-component rendering  |
+| `getCanopyForBuild().read/readByUrlPath` | Build, dev, static     | Synthetic admin, no ACLs                   | Escape hatch: build scripts |
 
-Outside a build (`isBuildMode()`), `getCanopy()` needs a request, because the adapter calls `headers()`. Page code uses the phase-selecting reads and `contentStaticParams` rather than picking a context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context, which has the same not-build signature as the request-time footgun.
+Outside a build, a `server` deployment's `getCanopy()` needs a request: it calls `headers()`. Page code uses the phase-selecting reads and `contentStaticParams` rather than picking a context. On a production `server` deployment (`mode: 'prod' && deployedAs: 'server' && !isBuildMode()`), `getCanopyForBuild()` methods **throw** when invoked at request time, so an ACL-bypassing read cannot leak into a request path. The guard fires only in prod because dev legitimately drives `generateStaticParams`/`generateMetadata` through the build context, which has the same not-build signature as the request-time footgun.
 
 ### Branch Identity
 
@@ -694,6 +694,10 @@ Mocking `'../api'` will not intercept it. See `useReferenceResolution.test.ts`, 
 - **Type with `@testing-library/user-event`** (`user.click(paragraph)`, `user.keyboard(...)`); `src/editor/test-setup.ts` stubs the `Range.prototype.getBoundingClientRect` this needs. Edits inside a JSX element's nested editor reach `onChange` only after focus leaves it, so click elsewhere before asserting.
 - **Cover a new markdown construct** with a file in `src/editor/fields/__fixtures__/markdown-corpus/`; `markdown-roundtrip-corpus.test.tsx` round-trips it with every `apps/*/content` body. A body the editor gets wrong is listed there with its future-task, and unlisted once fixed.
 
+### Testing MDX Policy Rules
+
+Add a new rule's case once, to `REFUSED_MDX` or `ACCEPTED_MDX` in `src/validation/__tests__/mdx-corpus.ts`. Save (`markdown-safety.test.ts`) and render (`src/mdx/render-mdx.test.tsx`) tests both run it, checking both report the same issues. The render test proves nothing executes by loading markup in a script-running jsdom.
+
 ### Testing with Real Git Operations
 
 Rebase behavior — conflict resolution, upstream tracking, dirty-tree detection — is too nuanced to mock reliably, and real repos in temp directories are fast, so the worker's rebase logic is tested against actual git. `initTestRepo()` (`src/test-utils/git-helpers.ts`) sets `canopycms.managed=true` plus a test identity so the repo works with `GitManager.ensureAuthor()`.
@@ -945,7 +949,7 @@ Each generated method runs under a deadline (`src/api/request-deadline.ts`), `st
 
 ### Integration Testing with Framework Adapters
 
-Mock `next/headers` to return the headers the adapter should read, then assert on the extracted user. For per-request caching, wrap `coreContext.getContext` in React's `cache()`, call it twice, and assert the injected `extractUser` spy ran once.
+Mock `next/headers.js` to return the headers the adapter should read, then assert on the extracted user. For per-request caching, wrap `coreContext.getContext` in React's `cache()`, call it twice, and assert the injected `extractUser` spy ran once.
 
 ### Shelling Out to Real Builds (CI Fixture Pattern)
 
@@ -1122,7 +1126,7 @@ The stack sets `RemovalPolicy.DESTROY` and `autoDeleteObjects: true` — deploy 
 
 Templates are `.template` files under `src/cli/template-files/`, located at runtime relative to the script via `import.meta.url`. The directory is named `template-files` rather than `templates` to avoid an ESM directory-import collision with `templates.ts`. Because `tsc` compiles only `.ts`, they are copied separately by the `postbuild` script (`cp -r src/cli/template-files dist/cli/template-files`) — new template files are picked up automatically, but renaming the directory or changing the copy target means updating both `templates.ts`'s `TEMPLATES_DIR` and `postbuild`.
 
-`init.integration.test.ts` runs the binary from both source and `dist/`. The dist block needs `pnpm build` to have run first; its `beforeAll` checks for `dist/cli/init.js` and throws a clear error when it is missing. **When you change the set of files `canopycms init` creates, update the `expectedFiles` array in both the source and dist blocks.**
+`init.integration.test.ts` runs the binary from both source and `dist/`. The dist block needs `pnpm build` to have run first; its `beforeAll` checks for `dist/cli/init.js` and throws a clear error when it is missing. **When you change the set of files `canopycms init` creates, update the `expectedFiles` array in both the source and dist blocks.** `init.test.ts` executes the generated edit layout (`runEditLayout`) instead of matching its text.
 
 `examples/aws-deployment/`'s non-README files are generated from the `init-deploy aws` templates (`cdk.json`, `cdk-app.ts`, `cms-stack.ts`, `cdk-tsconfig.json`, `deploy-cms.yml`). **After editing one, run `pnpm generate:aws-example` from the repo root and commit the result**; otherwise `src/cli/aws-deploy-example.test.ts` fails, naming the file and first differing line.
 
@@ -1225,7 +1229,7 @@ stories, `.storybook/`, the config barrel and the groups barrel are the entries.
 
 ### Client-Bundle Boundary Check
 
-The editor reaches browsers through `canopycms/client` and `canopycms-next/client`, host pages through the `/preview` entries of both, and the bare `canopycms` entry (`assetUrl`) through adopters' client components. Anything reachable from those entries, at any depth, must stay free of node built-ins, or an adopter's production `next build` dies with `Module not found: Can't resolve 'fs'`. `next dev` tolerates the violation, so without this check the mistake only surfaces in a production build. The `/preview` entries and the bare entry also must not reach a `.css` file or a `@mantine/` module (`host-page-entries-no-editor-styles`); `node_modules` is not followed, but the edge into it is still checked.
+The editor reaches browsers through `canopycms/client` and `canopycms-next/client`, host pages through the `/preview` entries of both and `canopycms/mdx`, and the bare `canopycms` entry (`assetUrl`) through adopters' client components. Anything reachable from those entries, at any depth, must stay free of node built-ins, or an adopter's production `next build` dies with `Module not found: Can't resolve 'fs'`. `next dev` tolerates the violation, so without this check the mistake only surfaces in a production build. The `/preview`, `canopycms/mdx` and bare entries also must not reach a `.css` file or a `@mantine/` module (`host-page-entries-no-editor-styles`); `node_modules` is not followed, but the edge into it is still checked.
 
 ```bash
 pnpm lint:bundle
@@ -1305,6 +1309,8 @@ The two pinned rows are **not** tolerated failures: a row flipping in _either_ d
 Each package's `build` script runs `rm -rf dist` before `tsc`, because bare `tsc` never removes output it no longer emits: narrowing a `tsconfig.build.json` `exclude` list, or deleting a source file, otherwise leaves the stale compiled file behind on top of a fresh build. An "undeclared runtime dependency" report for something like `vitest` that nothing in current `src/` imports is almost always a stale `dist/` from a `tsc` invocation that bypassed the package's `build` script — delete `dist/` by hand and rebuild before trusting the output.
 
 The rewrite pattern is the most fragile part and fails silently in both directions: too narrow and a relative specifier ships unrewritten (a bare `.` did exactly that), too wide and a bare package name gets a spurious `.js` welded on. `node scripts/add-js-extensions.mjs --self-test` asserts the classification table plus an end-to-end rewrite (directory expansion, bare dot, already-suffixed specifiers, `.d.ts` alongside `.js`, idempotence), and `pnpm check:esm` runs it first so it executes in CI.
+
+`canopycms-next`'s `.` entry must load in plain Node: name Next files (`next/headers.js`), and import no React export React 18 lacks (see `packages/canopycms-next/src/request-cache.ts`).
 
 **When you change either the rewrite or the guard, verify the guard still fails.** Strip a `.js` off one relative specifier in a built `dist/**/*.d.ts` and re-run `pnpm check:esm`: the runtime probe should stay green and the type pass go red. Deleting a built `.d.ts` outright should also go red. Appending `await Promise.resolve()` to a built `dist/index.js` should turn the CJS probe red while ESM stays green, because `require(esm)` refuses async graphs (`ERR_REQUIRE_ASYNC_MODULE`). If any of those stays green the guard is not testing what it claims — and confirm the mutation actually landed before trusting the result (see [Diffing Synthesized Output Across a Construct Refactor](#diffing-synthesized-output-across-a-construct-refactor)).
 

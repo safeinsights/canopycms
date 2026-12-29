@@ -8,11 +8,6 @@ import {
 import type { CanopyContextOptions, ListEntriesItem } from 'canopycms/server'
 import type { AuthPlugin } from 'canopycms/auth'
 
-// React's `cache` needs a server request; identity is equivalent here.
-vi.mock('react', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('react')>()
-  return { ...actual, cache: <T,>(fn: T): T => fn }
-})
 vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NEXT_NOT_FOUND')
@@ -218,7 +213,7 @@ describe('createNextCanopy', () => {
     }
   })
 
-  it('rejects every call when the context cannot be created', async () => {
+  it('rejects reads and routes when the context cannot be created', async () => {
     const { readByUrlPath, routeHandlers } = createNextCanopy({
       config: { mode: 'dev', deployedAs: 'server' } as CanopyConfig,
       entrySchemaRegistry,

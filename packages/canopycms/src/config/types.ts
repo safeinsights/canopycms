@@ -402,6 +402,17 @@ export interface EditorSignInProps {
   sessionRejected: boolean
 }
 
+/** Props for an auth provider's `SessionObserver`, which renders nothing. */
+export interface EditorSessionObserverProps {
+  /**
+   * Call on every change with the browser session's user: the id the API knows them by, null when
+   * nobody is signed in, or undefined while the provider is loading or changing it. Leaving a user,
+   * for any of these, removes the editor from the page at once; the API then decides whom to open
+   * it for. After null, that takes a new user here or the sign-in UI's `onSignedIn`.
+   */
+  onUserChange: (userId: string | null | undefined) => void
+}
+
 export interface CanopyEditorConfig {
   title?: string
   theme?: unknown
@@ -435,6 +446,11 @@ export interface CanopyEditorConfig {
    * by the auth provider; absent, the editor shows a plain notice.
    */
   SignInComponent?: React.ComponentType<EditorSignInProps>
+  /**
+   * Tells the editor when the provider's user changes or signs out, so it need not wait for a
+   * request to be refused. Supplied by the auth provider; absent, only a 401 does.
+   */
+  SessionObserver?: React.ComponentType<EditorSessionObserverProps>
 }
 
 export type DefaultBranchAccess = 'allow' | 'deny'
@@ -535,7 +551,7 @@ export type ValidateEntryHook = (
  * Validated CanopyConfig - the runtime configuration object.
  */
 export interface CanopyConfig {
-  media?: MediaConfig
+  media?: MediaConfig | undefined
   defaultBranchAccess?: DefaultBranchAccess
   defaultPathAccess?: DefaultPathAccess
   defaultBaseBranch?: DefaultBaseBranch
@@ -586,7 +602,7 @@ export interface CanopyConfig {
  * Input type for config authoring (allows looser types before validation)
  */
 export interface CanopyConfigInput {
-  media?: MediaConfig
+  media?: MediaConfig | undefined
   defaultBranchAccess?: DefaultBranchAccess
   defaultPathAccess?: DefaultPathAccess
   defaultBaseBranch?: string
@@ -759,5 +775,6 @@ export interface ClientOnlyFields {
     onLogoutClick?: () => void | Promise<void>
     AccountComponent?: React.ComponentType
     SignInComponent?: React.ComponentType<EditorSignInProps>
+    SessionObserver?: React.ComponentType<EditorSessionObserverProps>
   }
 }

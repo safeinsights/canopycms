@@ -1024,7 +1024,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
     singleSaveRef.current = true
     try {
       const saved = await options.saveEntry(entry, effectiveValue)
-      if (latestOptionsRef.current.branchName !== branch) return
+      if (latestOptionsRef.current.branchName !== branch || !mountedRef.current) return
       // Drop the draft now that it has been persisted, rather than
       // overwriting it with `saved`. `effectiveValue` is `drafts[currentId]
       // ?? loadedValues[currentId]`, and `loadedValues[currentId]` is about
@@ -1050,8 +1050,9 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
       options.onSaved?.()
     } catch (err) {
       console.error(err)
-      // Content ids repeat across branches: none of what follows belongs on the next one.
-      if (latestOptionsRef.current.branchName !== branch) return
+      // Content ids repeat across branches: none of what follows belongs on the next one,
+      // nor, after an unmount, to whoever opens the editor next.
+      if (latestOptionsRef.current.branchName !== branch || !mountedRef.current) return
       const isConflict = err instanceof SaveApiError && err.status === 409
       // 422 = rejected by server-side schema validation or the adopter's
       // validateEntry hook; show its message and map per-field errors (e.g.
@@ -1097,7 +1098,7 @@ export function useDraftManager(options: UseDraftManagerOptions): UseDraftManage
           checked = false
         }
         // A branch switch meanwhile cleared this branch's toasts; none of these belong on the next.
-        if (latestOptionsRef.current.branchName !== branch) return
+        if (latestOptionsRef.current.branchName !== branch || !mountedRef.current) return
         if (moved) {
           hideEntryGone(currentId)
           notifications.show({

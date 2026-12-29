@@ -3,6 +3,9 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import vm from 'node:vm'
+import ts from 'typescript'
 import { init, initDeployAws, workerRunOnce } from './init'
 import { CDK_DEPENDENCIES } from './project-detect'
 import { mockConsole } from '../test-utils/console-spy'
@@ -36,6 +39,35 @@ function defaultOpts(tmpDir: string, overrides?: Partial<Parameters<typeof init>
     nonInteractive: true,
     ...overrides,
   }
+}
+
+interface RenderedElement {
+  type: unknown
+  props: { children?: unknown; publishableKey?: string; afterSignOutUrl?: string }
+}
+
+/** Run a generated `layout.server.tsx` with `env`, a stub ClerkProvider, and the real JSX runtime. */
+function runEditLayout(source: string, env: Record<string, string>) {
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  })
+  const nodeRequire = createRequire(import.meta.url)
+  const exports: {
+    dynamic?: string
+    default?: (props: { children: string }) => RenderedElement
+  } = {}
+  vm.runInNewContext(outputText, {
+    exports,
+    process: { env },
+    require: (id: string) =>
+      id === '@clerk/nextjs' ? { ClerkProvider: 'ClerkProvider' } : nodeRequire(id),
+  })
+  if (!exports.default) throw new Error('the layout has no default export')
+  return { dynamic: exports.dynamic, element: exports.default({ children: 'editor' }) }
 }
 
 describe('canopycms init', () => {
@@ -169,11 +201,17 @@ describe('canopycms init', () => {
     await init(defaultOpts(tmpDir, { authProvider: 'clerk' }))
 
     const canopy = await fs.readFile(path.join(tmpDir, 'app/lib/canopy.ts'), 'utf-8')
-    // Plugin selection must consider the operating mode, not just an env var:
-    // prod picks Clerk even when CANOPY_AUTH_MODE is unset/misspelled/dropped.
-    expect(canopy).toContain("config.server.mode === 'prod' ||")
-    // The old footgun keyed selection on the env var ALONE (dev fallback in prod).
-    expect(canopy).not.toMatch(/authPlugin[:=]\s*\n?\s*process\.env\.CANOPY_AUTH_MODE/)
+    // editorAuthMode takes the resolved mode first, so prod picks Clerk even when
+    // CANOPY_AUTH_MODE is unset or misspelled (auth/editor-auth-mode.test.ts holds the rule).
+    expect(canopy).toContain("import { editorAuthMode } from 'canopycms'")
+    expect(canopy).toMatch(
+      /editorAuthMode\(config\.server\.mode, process\.env\.CANOPY_AUTH_MODE\) === 'clerk'\s+\? createClerkAuthPlugin\(/,
+    )
+
+    const page = await fs.readFile(path.join(tmpDir, 'app/edit/page.tsx'), 'utf-8')
+    expect(page).toContain(
+      'editorAuthMode(config.client().mode, process.env.NEXT_PUBLIC_CANOPY_AUTH_MODE)',
+    )
   })
 
   it('generates passthrough middleware by default', async () => {
@@ -234,8 +272,7 @@ describe('canopycms init', () => {
     await init(defaultOpts(tmpDir, { staticBuild: true }))
 
     const config = await fs.readFile(path.join(tmpDir, 'next.config.ts'), 'utf-8')
-    expect(config).toContain('CANOPY_BUILD')
-    expect(config).toContain('staticBuild')
+    expect(config).toMatch(/^\s+build: process\.env\.CANOPY_BUILD,$/m)
   })
 
   it('uses .server extensions for CMS-only files when staticBuild is true', async () => {
@@ -254,6 +291,53 @@ describe('canopycms init', () => {
     await expect(
       fs.stat(path.join(tmpDir, 'app/api/canopycms/[...canopycms]/route.ts')),
     ).rejects.toThrow()
+  })
+
+  describe('the editor layout', () => {
+    const layoutPath = () => path.join(tmpDir, 'app/edit/layout.server.tsx')
+
+    it.each([
+      { authProvider: 'dev' as const, staticBuild: true },
+      { authProvider: 'clerk' as const, staticBuild: false },
+    ])('is not written for %o', async (choice) => {
+      await init(defaultOpts(tmpDir, choice))
+
+      await expect(fs.stat(layoutPath())).rejects.toThrow()
+      await expect(fs.stat(path.join(tmpDir, 'app/edit/layout.tsx'))).rejects.toThrow()
+    })
+
+    it('mounts the provider per request with the run-time key, returning to /edit on sign-out', async () => {
+      await init(defaultOpts(tmpDir, { authProvider: 'clerk', staticBuild: true }))
+      const source = await fs.readFile(layoutPath(), 'utf-8')
+
+      const { dynamic, element } = runEditLayout(source, {
+        CLERK_PUBLISHABLE_KEY: 'pk_runtime',
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_build',
+      })
+      expect(dynamic).toBe('force-dynamic')
+      expect(element.type).toBe('ClerkProvider')
+      expect(element.props).toEqual({
+        publishableKey: 'pk_runtime',
+        afterSignOutUrl: '/edit',
+        children: 'editor',
+      })
+
+      // An empty run-time value counts as unset.
+      const fallback = runEditLayout(source, {
+        CLERK_PUBLISHABLE_KEY: '',
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_build',
+      })
+      expect(fallback.element.props.publishableKey).toBe('pk_build')
+    })
+
+    it('mounts no provider without a key, so a dev-auth /edit renders', async () => {
+      await init(defaultOpts(tmpDir, { authProvider: 'clerk', staticBuild: true }))
+      const source = await fs.readFile(layoutPath(), 'utf-8')
+
+      const { element } = runEditLayout(source, {})
+      expect(element.type).not.toBe('ClerkProvider')
+      expect(element.props.children).toBe('editor')
+    })
   })
 
   it('uses .server extension for the AI route when staticBuild is true', async () => {
@@ -376,6 +460,47 @@ describe('canopycms init', () => {
       expect(await fs.readFile(existingPath, 'utf-8')).toContain('reactStrictMode')
     })
   }
+
+  /** Every note `p.note` has shown, since each manual step is only ever printed. */
+  const notes = () =>
+    vi
+      .mocked(p.note)
+      .mock.calls.map(([text]) => String(text))
+      .join('\n')
+
+  it('tells a dual-build site with its own next.config to pass `build`, or neither half switches', async () => {
+    await fs.writeFile(path.join(tmpDir, 'next.config.mjs'), 'export default {}\n', 'utf-8')
+    vi.mocked(p.note).mockClear()
+    await init(defaultOpts(tmpDir, { staticBuild: true }))
+    expect(notes()).toContain('withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })')
+
+    vi.mocked(p.note).mockClear()
+    await init(defaultOpts(tmpDir, { staticBuild: false }))
+    expect(notes()).toContain('withCanopy(yourConfig)')
+  })
+
+  it('init-deploy suggests the `build` option to a config that never reads CANOPY_BUILD', async () => {
+    await init(defaultOpts(tmpDir))
+    vi.mocked(p.note).mockClear()
+    await initDeployAws({ cloud: 'aws', projectDir: tmpDir, force: false, nonInteractive: true })
+    expect(notes()).toContain('withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })')
+    expect(notes()).not.toContain("'export'")
+  })
+
+  it('says where ClerkProvider goes for each Clerk shape, and nothing for dev auth', async () => {
+    const nextSteps = async (choice: Parameters<typeof defaultOpts>[1]) => {
+      vi.mocked(p.note).mockClear()
+      await init(defaultOpts(tmpDir, { ...choice, force: true }))
+      return notes()
+    }
+    expect(await nextSteps({ authProvider: 'clerk', staticBuild: false })).toContain(
+      'root layout in <ClerkProvider afterSignOutUrl="/edit">',
+    )
+    expect(await nextSteps({ authProvider: 'clerk', staticBuild: true })).toContain(
+      'app/edit/layout.server.tsx',
+    )
+    expect(await nextSteps({ authProvider: 'dev' })).not.toContain('Clerk')
+  })
 
   it('creates files in custom app-dir', async () => {
     await init(defaultOpts(tmpDir, { appDir: 'src/app' }))
