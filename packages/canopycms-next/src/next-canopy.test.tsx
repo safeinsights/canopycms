@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import type { NextRequest } from 'next/server'
 import {
   defineEntrySchema,
   type CanopyConfig,
@@ -171,7 +170,7 @@ describe('createNextCanopy', () => {
     for (const [method, handle] of Object.entries(routeHandlers)) {
       const response = new Response(method)
       handler.mockResolvedValueOnce(response)
-      const req = new Request('https://example.com/api/canopycms/x', { method }) as NextRequest
+      const req = new Request('https://example.com/api/canopycms/x', { method })
       const ctx = { params: Promise.resolve({ canopycms: ['x'] }) }
       expect(await handle(req, ctx)).toBe(response)
       expect(handler).toHaveBeenLastCalledWith(req, ctx)
@@ -185,7 +184,7 @@ describe('createNextCanopy', () => {
     })
     await expect(readByUrlPath('/x')).rejects.toThrow(/authPlugin is required/)
     await expect(
-      routeHandlers.GET(new Request('https://example.com') as NextRequest, {
+      routeHandlers.GET(new Request('https://example.com'), {
         params: Promise.resolve({}),
       }),
     ).rejects.toThrow(/authPlugin is required/)

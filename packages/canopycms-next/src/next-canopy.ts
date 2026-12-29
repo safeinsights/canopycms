@@ -1,4 +1,3 @@
-import type { NextRequest } from 'next/server'
 import type { FieldConfig } from 'canopycms'
 import {
   bindReadsToBranch,
@@ -82,7 +81,8 @@ export interface CanopyReads<TEntryTypes extends object = object, TBranch extend
 }
 
 type RouteContext = { params: Promise<Record<string, string | string[]>> }
-type RouteHandler = (req: NextRequest, ctx: RouteContext) => Promise<Response>
+/** `Request`, not `NextRequest`: `next/server`'s types do not resolve under `nodenext`. */
+type RouteHandler = (req: Request, ctx: RouteContext) => Promise<Response>
 
 /** The exports of the catch-all API route. */
 export type NextCanopyRouteHandlers = Record<
