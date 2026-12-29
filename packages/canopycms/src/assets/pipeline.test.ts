@@ -490,6 +490,26 @@ describe('runFinalizePipeline - PDF', () => {
 })
 
 describe('runFinalizePipeline - SVG', () => {
+  it.each([
+    ['bare', '<noscript/>'],
+    ['spaced', '<noscript />'],
+    ['upper case', '<NOSCRIPT/>'],
+    ['a > in an attribute', '<noscript title="a>b" class=\'c\' />'],
+    ['a line break before the attribute', '<noscript\n  id="n"/>'],
+    ['two of them', '<noscript/><p>x</p><noscript/>'],
+  ])('keeps the drawing after a self-closing noscript in a foreignObject: %s', async (_l, tag) => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>${tag}hidden</div></foreignObject><rect width="7"></rect><text>after</text></svg>`
+    const result = await runFinalizePipeline({
+      data: new TextEncoder().encode(svg),
+      filename: 'chart.svg',
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(new TextDecoder().decode(result.data)).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg"><rect width="7"></rect><text>after</text></svg>',
+    )
+  })
+
   it('sanitizes a script/onload/foreignObject-laden SVG and still accepts it', async () => {
     const result = await runFinalizePipeline({
       data: new TextEncoder().encode(dirtySvg),
