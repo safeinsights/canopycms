@@ -274,9 +274,10 @@ const eslintConfig = [
             'Pass ContentStoreOptions with contentRootName: config.contentRoot. It defaults to "content", and when that default is wrong the failure is silent and data-shaped — the ID index scans a directory that does not exist, so every ID-based lookup (reference resolution, entry links, order cleanup, rename) misses while path-based reads keep working. See ContentStoreOptions.contentRootName.',
         },
         {
-          selector: "CallExpression[callee.name='matter']",
+          selector:
+            "CallExpression[callee.name='matter'], CallExpression[callee.object.name='matter'][callee.property.name='read']",
           message:
-            'Parse with parseFrontmatter (utils/frontmatter.ts), which reads YAML and JSON only. matter() reads frontmatter in any language the file names, and without options keeps a process-global cache that hands every caller the same `data`.',
+            'Parse with parseFrontmatter (utils/frontmatter.ts), which reads YAML and JSON only. matter() accepts more, and without options keeps a process-global cache that hands every caller the same `data`.',
         },
       ],
     },

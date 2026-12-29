@@ -22,6 +22,7 @@ describe('parseFrontmatter', () => {
     ['JSON after a space', '--- json\n{"a": 1}\n---\nbody\n'],
     ['YAML by name', '---yaml\na: 1\n---\nbody\n'],
     ['YAML by its short name', '---yml\na: 1\n---\n'],
+    ['YAML by name in capitals', '---YAML\na: 1\n---\n'],
     ['empty JSON', '---json\n---\nbody\n'],
     ['a named language with no closing line', '---json\n{"a": 1}\n'],
     ['a rule in the body', '---\na: 1\n---\nx\n---\ny\n'],
@@ -49,12 +50,10 @@ describe('parseFrontmatter', () => {
   })
 
   it.each([
+    ['toml', '---toml\n'],
+    ['coffee, after a space and with CRLF', '--- coffee \r\n'],
     ['js', '---js\n'],
-    ['javascript', '---javascript\n'],
-    ['JS in capitals', '---JS\n'],
-    ['js after a space, with CRLF', '--- js \r\n'],
-    ['js after a byte order mark', '\uFEFF---js\n'],
-    ['coffee', '---coffee\n'],
+    ['JavaScript, after a byte order mark', '\uFEFF---JavaScript\n'],
     ['the name of an object member', '---constructor\n'],
     ['text that is no language', '---title: Hi\n'],
   ])('refuses frontmatter named %s', (_name, open) => {

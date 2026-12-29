@@ -1,7 +1,7 @@
 /**
  * Splitting an md/mdx file as gray-matter's `matter()` does, but only for frontmatter that is data,
- * and in time linear in its size. Nothing here calls `matter()` to parse, and lint keeps it so: it
- * would read frontmatter in any language the file names.
+ * and in time linear in its size. Nothing calls `matter()` to parse, which accepts more than YAML and
+ * JSON; lint keeps it so.
  */
 
 import matter from 'gray-matter'
@@ -24,7 +24,7 @@ const { engines } = matter as unknown as {
 const readYaml = (text: string) => engines.yaml.parse(text)
 const readJson = (text: string): unknown => JSON.parse(text)
 
-/** By what may follow the opening `---`. */
+/** By what may follow the opening `---`, in any case. */
 const READERS: ReadonlyMap<string, (text: string) => unknown> = new Map([
   ['', readYaml],
   ['yaml', readYaml],
@@ -41,7 +41,7 @@ export function parseFrontmatter(raw: string): FrontmatterFile {
   const newline = text.indexOf('\n')
   const firstLine = newline === -1 ? text.length : newline
   const language = text.slice(DELIMITER.length, firstLine).trim()
-  const read = READERS.get(language)
+  const read = READERS.get(language.toLowerCase())
   if (read === undefined) {
     throw new Error('Frontmatter must be YAML or JSON: `---`, `---yaml` or `---json` opens it')
   }
