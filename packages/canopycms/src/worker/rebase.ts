@@ -64,9 +64,11 @@ import { workerLog, workerLogWarn } from './log'
 import {
   clearMarkerIfAborted,
   clearRebaseMarker,
+  isStillOurs,
   readCloneRef,
   undoUnfinishedRebase,
   writeRebaseMarker,
+  type UndoneRebase,
   type UndoRebaseOptions,
 } from './rebase-recovery'
 import {
@@ -288,19 +290,26 @@ async function recordRebaseFailure(
 const MAX_REBASE_ROUNDS = 50
 
 /**
- * Undo a rebase still in progress ({@link undoUnfinishedRebase}). The tree moves back under any
+ * Undo a rebase still in progress ({@link undoUnfinishedRebase}), going by branch.json for the
+ * branch's name and whether its rewrite is recorded. The tree moves back under any
  * snapshot a read resolved mid-replay, here or in {@link runRebaseRounds}'s own aborts, which the
- * caches' markers must invalidate like any other working-tree move, however this ends. Resolves the
- * paths a kept save left no room for.
+ * caches' markers must invalidate like any other working-tree move, however this ends. Resolves null
+ * when there was none.
  */
 async function abortRebase(
   git: SimpleGit,
   branchPath: string,
-  options: UndoRebaseOptions,
-): Promise<string[]> {
+  options: Omit<UndoRebaseOptions, 'branch' | 'recordedRewrite'>,
+): Promise<UndoneRebase | null> {
   try {
-    if (!(await readRebaseState(branchPath))) return []
-    return await undoUnfinishedRebase(git, branchPath, options)
+    if (!(await readRebaseState(branchPath))) return null
+    // One that cannot be read throws: what it records of the rewrite decides which tip to keep.
+    const recorded = await BranchMetadataFileManager.loadOnly(branchPath)
+    return await undoUnfinishedRebase(git, branchPath, {
+      ...options,
+      branch: recorded?.branch.name,
+      recordedRewrite: recorded?.branch.historyRewrittenTo,
+    })
   } finally {
     await invalidateBranchContentCaches(branchPath)
   }
@@ -326,27 +335,40 @@ async function recoverUnfinishedRebase(
   try {
     if (!(await readRebaseState(branchPath))) return null
     await assertSharedRepoConfig(branchPath, 'worktree')
-    const recorded = await BranchMetadataFileManager.loadOnly(branchPath).catch(() => null)
-    let clashes: string[] = []
+    const recorded = await BranchMetadataFileManager.loadOnly(branchPath)
+    let undone: UndoneRebase | null = null
     const outcome = await withContentLockOrSkip(
       branchDir,
       branchPath,
       isProvisioningLockCompromised,
       async (lockLost) => {
-        clashes = await abortRebase(sharedRepoGit(branchPath, 'worktree'), branchPath, {
-          branch: recorded?.branch.name,
-          recordedRewrite: recorded?.branch.historyRewrittenTo,
+        undone = await abortRebase(sharedRepoGit(branchPath, 'worktree'), branchPath, {
           onlyOurs,
           locksHeld: async () => !(await lockLost()),
         })
+        const { finished } = undone ?? {}
+        const branchRef = finished && (await readCloneRef(branchPath))
+        // Else the next submit, of a history remote.git does not hold, is refused for good.
+        if (branchRef && (await readPublishedSha(ctx, branchRef)) === finished.from) {
+          await carryForwardRewrittenHistory(ctx, {
+            branchPath,
+            branchDir,
+            branchRef,
+            publishedSha: finished.from,
+            preRebaseHead: finished.from,
+            rebasedHead: finished.to,
+            gatewayPolicy: NO_GITHUB_POLICY,
+          })
+        }
         return { kind: 'none' }
       },
     )
     if (outcome.kind !== 'none') return outcome
     const isOurs = (branch: BranchMetadata | undefined) =>
       branch?.rebaseFailure?.message.startsWith(NOT_RECOVERED) === true
-    if (clashes.length > 0) {
-      const message = `undid an unfinished rebase, but a file saved meanwhile is in the way of ${listPaths(clashes)}`
+    const { unrestored } = undone ?? { unrestored: [] }
+    if (unrestored.length > 0) {
+      const message = `undid an unfinished rebase, but not these paths, for what was kept there: ${listPaths(unrestored)}`
       await recordRebaseFailure(ctx, branchPath, branchDir, message)
     } else if (isOurs(recorded?.branch)) {
       await getBranchMetadataFileManager(branchPath, ctx.contentBranchesPath)
@@ -1581,8 +1603,7 @@ async function rebaseOneBranch(
       !(await releaseContentLock.isHeld())
     // This run started the rebase it undoes, so it finishes that even past a lost lock: every
     // writer is refused until the rebase is gone.
-    const ownRebase: UndoRebaseOptions = {
-      branch: metaFile?.branch.name,
+    const ownRebase = {
       locksHeld: async () => !(await lockCompromised()),
       evenIfLost: true,
     }
@@ -1878,7 +1899,14 @@ async function rebaseOneBranch(
       const refused = await refuseIncomingCanopyState(branchGit, preRebaseHead, fetchedBaseTip)
       if (refused) return recordBlocked(ctx, branchDir, branchPath, branchRef, refused)
 
-      if (canPublish) await writeRebaseMarker(branchPath, { branch: branchRef, tip: head })
+      if (await lockCompromised()) {
+        workerLogWarn(
+          `  Skipping ${branchDir}: a lock it held was compromised before its rebase (retrying next cycle)`,
+        )
+        return { kind: 'skippedLocked' }
+      }
+      const marker = { branch: branchRef, tip: head, onto: fetchedBaseTip }
+      if (canPublish) await writeRebaseMarker(branchPath, marker)
       const { completed, conflicted, failureReason } = await runRebaseRounds(
         ctx,
         branchGit,
@@ -1914,7 +1942,8 @@ async function rebaseOneBranch(
       //
       // Nor does bailing protect a racing writer: every one is refused while a rebase is in
       // progress, whoever has the lock (`withContentWriteLock`), so none can have written since it
-      // started. So when it completed, log the lost exclusivity loudly and finish.
+      // started. So when it completed, log the lost exclusivity loudly and finish, unless whoever
+      // took the lock has undone the rebase: that rewrite must never be published.
       if (!completed && (await lockCompromised())) {
         workerLogWarn(
           `  Skipping ${branchDir}: a lock it held was compromised mid-rebase (retrying next cycle)`,
@@ -1924,6 +1953,12 @@ async function rebaseOneBranch(
         return { kind: 'skippedLocked' }
       }
       if (await lockCompromised()) {
+        if (completed && !(await isStillOurs(branchGit, branchPath, marker, rebasedHead))) {
+          workerLogWarn(
+            `  Skipping ${branchDir}: a lock was lost, and another run undid its rebase`,
+          )
+          return { kind: 'skippedLocked' }
+        }
         workerLogWarn(
           `  A lock held for ${branchDir} was compromised, but its rebase had already completed -- finishing the sync (history is rewritten; skipping now would strand the history-rewrite marker and wedge the branch)`,
         )

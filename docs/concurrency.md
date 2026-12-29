@@ -263,16 +263,19 @@ waiting on a save:
     a concurrent save could be racing.
   - **What a killed run left**, or a failed undo: `recoverUnfinishedRebases` runs for every
     clone, whatever the branch's status, before the GitHub fetch, so an outage never holds it
-    up; so does `rebaseOneBranch` and, in dev, with no sync cycle, each write or review.
+    up; so does `rebaseOneBranch` and, in dev, with no sync cycle, each write, review or
+    duplicate repair. A rebase killed every time is retried every cycle.
 
-  Past the rounds' own `git rebase --abort`, both use `undoUnfinishedRebase`
-  (worker/rebase-recovery.ts), whose module comment has the rules. It first commits all it finds
-  on disk under `refs/canopy/recovered/`, ten per clone, and logs every path it
-  changes, so no mistake is a loss. It tells saves from git's files by time, not
-  content: what changed after git's last write stays, as do commits. Git's lock files name no owner, so one is deleted only under both branch locks
-  and once 10 minutes old. A failure is recorded in `rebaseFailure` and retried every cycle.
+  Past `git rebase --abort`, both use `undoUnfinishedRebase`
+  (worker/rebase-recovery.ts), whose module comment has the rules. It first commits what is on
+  disk under `refs/canopy/recovered/`, ten per clone, logging every path it changes. What
+  changed after git's last write stays, as do commits. Git's lock files name no
+  owner, so one is deleted only under both branch locks, once 10 minutes old. A failure is
+  recorded in `rebaseFailure`.
 
-  `.git/canopy-rebase` marks a rebase as ours until its rewrite is recorded. In dev, one without it is a developer's, and refuses writes with what to do.
+  `.git/canopy-rebase` marks a rebase as ours until its rewrite is recorded. Released versions
+  ignore it and can leave it stale, so git's record must agree. In dev, a rebase without it
+  is a developer's: writes are refused with what to do.
 
   Detection is `readRebaseState` (`utils/git.ts`), for worker and writers alike; writers
   refuse when it cannot tell.

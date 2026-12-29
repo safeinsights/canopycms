@@ -28,7 +28,7 @@ import { BranchRegistry } from '../branch-registry'
 import { BranchMetadataFileManager, getBranchMetadataFileManager } from '../branch-metadata'
 import { acquireProvisioningLock } from '../utils/provisioning-lock'
 import { mockConsole } from '../test-utils/console-spy'
-import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
+import { personsRebase, tryAcquireContentWriteLock } from '../utils/content-write-lock'
 import { generateId } from '../id'
 
 // Extract composed (guard + handler) functions for testing, matching admin.test.ts's pattern.
@@ -1815,6 +1815,20 @@ describe('admin branch-health api', () => {
       await fs.writeFile(path.join(postsDir, `post.new-slug.${dupId}.json`), '{}', 'utf-8')
       return { postsDir, dupId }
     }
+
+    it("undoes an unfinished rebase first, or passes on how to end a developer's", async () => {
+      const dirPath = path.join(branchesRoot, 'dup-branch')
+      await createDuplicateContentIds('dup-branch')
+      ctx.services.undoInterruptedRebase = vi.fn().mockRejectedValue(personsRebase(dirPath))
+
+      const result = await repairContentDuplicatesHandler(ctx, req, { dirName: 'dup-branch' })
+
+      expect(result).toMatchObject({ ok: false, status: 409 })
+      expect(result.error).toContain(`A git rebase is in progress in ${dirPath}`)
+      expect(ctx.services.undoInterruptedRebase).toHaveBeenCalledWith(
+        expect.objectContaining({ branchRoot: dirPath, baseRoot: branchesRoot }),
+      )
+    })
 
     it('archives the quarantined (losing) duplicate, keeping the winner untouched', async () => {
       const { postsDir, dupId } = await createDuplicateContentIds('dup-branch')

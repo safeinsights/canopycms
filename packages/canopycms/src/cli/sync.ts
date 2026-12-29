@@ -80,8 +80,8 @@ function lockBusyAsSyncError(err: unknown, branchName: string): unknown {
   if (!(err instanceof ContentWriteLockBusyError)) return err
   if (err instanceof UnfinishedRebaseError) {
     return new SyncError(
-      `Branch workspace "${branchName}" has an unfinished git rebase, left by an interrupted sync; nothing was changed. ` +
-        `"Get latest changes" for that branch in the editor undoes it.`,
+      `Branch workspace "${branchName}" has an unfinished git rebase; nothing was changed. ` +
+        `If you started it, finish or undo it there with git. If an interrupted sync left it, "Get latest changes" for that branch in the editor undoes it.`,
     )
   }
   return new SyncError(
