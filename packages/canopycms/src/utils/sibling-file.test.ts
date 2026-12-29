@@ -45,7 +45,7 @@ describe('readEntrySibling', () => {
   })
 
   it('returns null for a name that is not one plain filename part', async () => {
-    // Each file a lax join would reach exists, so null means refused rather than absent.
+    // Several of these exist, so for them null means refused rather than absent.
     await fs.writeFile(path.join(root, 'secret.json'), 'TOPSECRET')
     await fs.mkdir(path.join(root, '.git'))
     await fs.writeFile(path.join(root, '.git/config'), 'TOPSECRET')
@@ -100,12 +100,8 @@ describe('readEntrySibling', () => {
     await write(`post.other.${OTHER_ID}.json`, 'TOPSECRET')
     await write(`${OTHER_ID}.profile.json`, 'TOPSECRET')
     await write('.collection.json', 'TOPSECRET')
-    for (const name of [
-      `post.other.${OTHER_ID}.json`,
-      `${OTHER_ID}.profile.json`,
-      '.collection.json',
-      'collection.json',
-    ]) {
+    await expect(read(`post.other.${OTHER_ID}.json`)).rejects.toThrow(/like an entry's filename/)
+    for (const name of [`${OTHER_ID}.profile.json`, '.collection.json', 'collection.json']) {
       expect(await read(name)).toBeNull()
     }
   })
@@ -120,9 +116,14 @@ describe('readEntrySibling', () => {
       entryFile: path.join(dir, 'post.mine.announcement.json'),
       entryId: 'announcement',
     }
-    expect(await read(`secret.${OTHER_ID}.json`, mine)).toBeNull()
+    await expect(read(`secret.${OTHER_ID}.json`, mine)).rejects.toThrow(/like an entry's filename/)
     expect(await read('json', mine)).toBeNull()
     expect(await read('profile.json', mine)).toBe('mine')
+  })
+
+  it('says so when an ordinary word in the name reads as an id', async () => {
+    await write(`${ID}.demographics.json`, '{}')
+    await expect(read('demographics.json')).rejects.toThrow(/Rename it/)
   })
 
   it('returns nothing when another entry in the directory has the id, in any case', async () => {
@@ -158,6 +159,7 @@ describe('readEntrySibling', () => {
     const outside = path.join(tmp, 'elsewhere')
     await fs.mkdir(outside)
     await fs.writeFile(path.join(outside, `${ID}.profile.json`), 'TOPSECRET')
+    await fs.writeFile(path.join(outside, `post.hello.${ID}.json`), '{}')
     await fs.symlink(outside, path.join(root, 'content/linked'))
     const entryIn = (at: string) => ({ entryFile: path.join(at, `post.hello.${ID}.json`) })
 
@@ -227,11 +229,12 @@ describe('readEntrySibling', () => {
       await fs.rename(dir, `${dir}-moved`)
       await fs.symlink(outside, dir)
     }
-    vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    vi.spyOn(fs, 'open').mockImplementationOnce(async (...args) => {
       await swap()
       return open(...args)
     })
-    await expect(read('profile.json')).rejects.toThrow(/changed while it was being read/)
+    // The next attempt finds the directory a symlink.
+    expect(await read('profile.json')).toBeNull()
 
     // Swapped back before the last check, so only the file's identity gives it away.
     await fs.rm(dir)
@@ -244,6 +247,47 @@ describe('readEntrySibling', () => {
       return handle
     })
     await expect(read('profile.json')).rejects.toThrow(/changed while it was being read/)
+  })
+
+  it('reads again when the file is replaced as it is being read', async () => {
+    const file = path.join(dir, `${ID}.profile.json`)
+    const open = fs.open
+    vi.spyOn(fs, 'open').mockImplementationOnce(async (...args) => {
+      const handle = await open(...args)
+      await fs.writeFile(`${file}.new`, 'replaced')
+      await fs.rename(`${file}.new`, file)
+      return handle
+    })
+    expect(await read('profile.json')).toBe('replaced')
+  })
+
+  it('refuses a file swapped for a symlink after it is seen to be a regular one', async () => {
+    const outside = path.join(tmp, 'outside.json')
+    await fs.writeFile(outside, 'TOPSECRET')
+    const file = path.join(dir, 'plain.json')
+    await fs.writeFile(file, 'plain')
+    const lstat = fs.lstat
+    vi.spyOn(fs, 'lstat').mockImplementationOnce((async (target: string) => {
+      const stats = await lstat(target)
+      await fs.rm(file)
+      await fs.symlink(outside, file)
+      return stats
+    }) as typeof fs.lstat)
+    expect(await readRegularFile(file, 'plain.json')).toBeNull()
+  })
+
+  it.each(['ENOENT', 'ENOTDIR', 'ELOOP'])('reads %s as no such file', async (code) => {
+    vi.spyOn(fs, 'open').mockRejectedValue(Object.assign(new Error(code), { code }))
+    expect(await read('profile.json')).toBeNull()
+  })
+
+  it('readRegularFile leaves the path out of its own errors', async () => {
+    vi.spyOn(fs, 'open').mockRejectedValue(
+      Object.assign(new Error(`EIO '${dir}'`), { code: 'EIO', path: dir }),
+    )
+    const err = await readRegularFile(path.join(dir, `${ID}.profile.json`), 'x').catch((e) => e)
+    expect(serialized(err)).toContain('x could not be read (EIO)')
+    expect(serialized(err)).not.toContain(tmp)
   })
 
   it.each(['realpath', 'readdir', 'lstat', 'open'] as const)(

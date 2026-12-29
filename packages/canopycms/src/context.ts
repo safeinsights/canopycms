@@ -57,7 +57,7 @@ import {
 } from './content-listing'
 import { createDebugLogger } from './utils/debug'
 import { baseBranchOf } from './utils/base-branch'
-import { getErrorMessage } from './utils/error'
+import { getErrorMessage, redactCredentials } from './utils/error'
 import { canopyLogError } from './utils/logger'
 import { readEntrySibling, SiblingFileError } from './utils/sibling-file'
 import { CONTEXT_USER_ID } from './system-users'
@@ -250,7 +250,8 @@ export interface CanopyBuildContext {
    * It reads the entry first, so branch and path access are the entry's own.
    * Null when `readByUrlPath` is null, when there is no such file, when `name`
    * is not a plain filename with an extension, and for a symlink. A file over
-   * 5 MB throws, as does an entry that fails to parse; no error carries a path
+   * 5 MB, any failed read, and a `name` spelled like an entry's filename
+   * (`demographics.json` is: a 12-letter word can be an id) throw, with no path
    * or content. The caller parses: a `JSON.parse` error quotes the content.
    */
   readSibling: (
@@ -631,7 +632,10 @@ export function createCanopyContext(options: CanopyContextOptions) {
         if (err instanceof SiblingFileError) throw err
         // The entry's own read can fail with a server path, or with the file's content quoted by
         // a parser. The log keeps it; the caller, whose page may show the error, does not get it.
-        canopyLogError('CanopyCMS: readSibling could not read its entry:', getErrorMessage(err))
+        canopyLogError(
+          `CanopyCMS: readSibling(${JSON.stringify(urlPath)}) failed:`,
+          redactCredentials(getErrorMessage(err)),
+        )
         throw new SiblingFileError('The entry could not be read; the server log has the cause')
       }
     }

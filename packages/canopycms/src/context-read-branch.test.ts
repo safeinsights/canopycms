@@ -429,6 +429,10 @@ describe('read / readByUrlPath with a branch option', () => {
           JSON.stringify({ ...e, message: e.message, cause: e.cause ?? null }),
       )
 
+    const sibling = path.join(branchRoot('main'), 'content/posts/RRMDbToFJNTf.big.txt')
+    await fs.writeFile(sibling, 'x'.repeat(5 * 1024 * 1024 + 1))
+    await expect(ctx.readSibling('/posts/hello', 'big.txt')).rejects.toThrow(/larger than/)
+
     await fs.writeFile(entryFile, 'TOPSECRET not json')
     expect(await failure()).toContain('The entry could not be read')
     expect(await failure()).not.toMatch(/TOPSECRET/)

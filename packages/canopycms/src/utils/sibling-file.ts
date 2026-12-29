@@ -98,6 +98,8 @@ async function readUpTo(handle: fs.FileHandle, max: number): Promise<Buffer | nu
  * Path permissions are per entry and a directory holds several entries' files, so this returns
  * only what is unambiguously this entry's: never a file that is itself an entry's (an entry type
  * may be spelled like an id), and nothing when another entry in the directory carries the same id.
+ * A name that spells an entry's filename throws, because an ordinary 12-letter word can be an id:
+ * `demographics.json` would otherwise be a file that silently never reads.
  */
 export async function readEntrySibling(options: {
   /** The branch workspace or checkout the entry was read from. */
@@ -112,20 +114,27 @@ export async function readEntrySibling(options: {
     return null
   }
   const filename = `${entryId}.${name}`
-  if (extractIdFromFilename(filename)) return null
+  if (extractIdFromFilename(filename)) {
+    throw new SiblingFileError(
+      `${filename} is spelled like an entry's filename, so it cannot be a sibling. Rename it.`,
+    )
+  }
   const dir = path.dirname(entryFile)
   const file = path.join(dir, filename)
 
   try {
-    if (!(await isUnlinkedWithin(root, dir))) return null
-    if (!(await isSoleOwner(dir, filename, entryId))) return null
-    const read = await readWithIdentity(file, filename, MAX_SIBLING_BYTES)
-    if (!read) return null
-    // The directory may have been swapped for a symlink before the open: what was read must still
-    // be what is at this path.
-    const now = await fs.lstat(file)
-    if (now.dev === read.dev && now.ino === read.ino && (await isUnlinkedWithin(root, dir))) {
-      return read.text
+    // Again when the file changed underneath, as a branch sync replacing it does.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!(await isUnlinkedWithin(root, dir))) return null
+      if (!(await isSoleOwner(dir, filename, entryId))) return null
+      const read = await readWithIdentity(file, filename, MAX_SIBLING_BYTES)
+      if (!read) return null
+      // The directory may have been swapped for a symlink before the open: what was read must
+      // still be what is at this path.
+      const now = await fs.lstat(file)
+      if (now.dev === read.dev && now.ino === read.ino && (await isUnlinkedWithin(root, dir))) {
+        return read.text
+      }
     }
   } catch (err) {
     if (err instanceof SiblingFileError) throw err
