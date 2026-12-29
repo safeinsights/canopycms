@@ -51,7 +51,12 @@ import { getBranchMetadataFileManager } from '../branch-metadata'
 import { isAdmin } from '../authorization/helpers'
 import { findBodyFieldName } from '../utils/body-field'
 import { entryAsRead } from '../utils/calendar-day'
-import { ContentWriteLockBusyError, withContentWriteLock } from '../utils/content-write-lock'
+import {
+  ContentWriteLockBusyError,
+  stillBeingUpdated,
+  UnfinishedRebaseError,
+  withContentWriteLock,
+} from '../utils/content-write-lock'
 import { getErrorMessage, redactCredentials, sanitizeErrorMessage } from '../utils/error'
 import { getFormatExtension } from '../utils/format'
 import { parseTypedFilename } from '../utils/typed-filename'
@@ -861,7 +866,9 @@ const resolveHandler = async (
         error:
           err instanceof BranchSyncingError
             ? err.message
-            : 'This branch is busy: it is being synced, or a save is in flight. Try again in a moment.',
+            : err instanceof UnfinishedRebaseError
+              ? stillBeingUpdated('your choice was not saved')
+              : 'This branch is busy: it is being synced, or a save is in flight. Try again in a moment.',
         code: err.outcome === 'unknown' ? 'WRITE_OUTCOME_UNKNOWN' : 'BRANCH_SYNCING',
       }
     }
@@ -935,7 +942,9 @@ const releaseHoldHandler = async (
         status: 409,
         code: 'BRANCH_SYNCING',
         error:
-          'This branch is busy: it is being synced, or a save is in flight. Try again in a moment.',
+          err instanceof UnfinishedRebaseError
+            ? stillBeingUpdated('it was not released from the hold')
+            : 'This branch is busy: it is being synced, or a save is in flight. Try again in a moment.',
       }
     }
     if (

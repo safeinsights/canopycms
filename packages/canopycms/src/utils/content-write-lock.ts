@@ -40,7 +40,7 @@ import path from 'node:path'
 import { assertUnlinkedState } from './contained-file'
 import { getErrorMessage, isNodeError } from './error'
 import { canopyLogWarn } from './logger'
-import { isRebaseInProgress } from './git'
+import { readRebaseState } from './git'
 import {
   tryAcquireProvisioningLock,
   type MarkerRelease,
@@ -59,8 +59,7 @@ const CONTENT_WRITE_LOCK_NAME = 'content-write.lock'
  * Deliberately short. A rebase holds this lock for a fetch, a replay and N conflict rounds of git
  * subprocesses on EFS -- longer than an interactive save can absorb -- so the wait is not sized to
  * outlast one. It absorbs lock handoff and other writers' short holds, and turns everything longer
- * into a fast, explicit "retry" rather than a request hanging toward the Lambda timeout; the
- * worker revisits the branch next cycle, so the blocked state is transient.
+ * into a fast, explicit "retry" rather than a request hanging toward the Lambda timeout.
  *
  * It is ALSO the writer-vs-writer budget: the lock is per-branch-root, so every write to one
  * branch serializes behind it -- bounded on Lambda (one invocation per container), but real under
@@ -72,8 +71,17 @@ const CONTENT_WRITE_LOCK_NAME = 'content-write.lock'
 export const DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS = 2000
 
 /**
- * Thrown when the bounded wait expires with the branch's content lock still held. Retriable --
- * callers translate it into a 409 with a message that says so.
+ * Why `what` was refused while a rebase is unfinished. The wait is the worker's next sync cycle, or
+ * a later one while git's own lock file is fresh (worker/rebase-recovery.ts), so the advice given
+ * for a busy lock, to try again in a moment, would not be true.
+ */
+export const stillBeingUpdated = (what: string): string =>
+  `This branch is still being updated, so ${what}. This can take a few minutes; then try again.`
+
+/**
+ * Thrown when the bounded wait expires with the branch's content lock still held, or at once for
+ * an unfinished rebase ({@link UnfinishedRebaseError}). Retriable -- callers translate it into a
+ * 409 with a message that says so.
  *
  * The message says "syncing OR another save" because BOTH produce it: the lock is taken by every
  * working-tree mutator (docs/concurrency.md, "Who takes it") as well as by the worker's rebase,
@@ -92,6 +100,13 @@ export class ContentWriteLockBusyError extends Error {
   ) {
     super(message)
     this.name = 'ContentWriteLockBusyError'
+  }
+}
+
+/** Refused because a rebase of the branch is unfinished; a caller words it with {@link stillBeingUpdated}. */
+export class UnfinishedRebaseError extends ContentWriteLockBusyError {
+  constructor() {
+    super(stillBeingUpdated('your change was not saved, and nothing was lost'))
   }
 }
 
@@ -257,7 +272,10 @@ const sleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms)
   })
 
-/** Below provisioning's, so a crashed worker blocks saves for at most 30s (docs/concurrency.md). */
+/**
+ * Below provisioning's, so a crashed holder's lock blocks saves for at most 30s (docs/concurrency.md).
+ * A rebase it left unfinished blocks them until the worker undoes it.
+ */
 const CONTENT_WRITE_LOCK_STALE_MS = 30_000
 
 /** Releases the lock when called. */
@@ -322,15 +340,28 @@ export function heldContentWriteLease(branchRoot: string): ContentWriteLease {
   throw new Error(`The content-write lock for ${branchRoot} is not held by this call`)
 }
 
+async function refuseMidRebase(branchRoot: string): Promise<void> {
+  let unfinished: boolean
+  try {
+    unfinished = await readRebaseState(branchRoot)
+  } catch (err: unknown) {
+    canopyLogWarn(
+      `[canopy] Refused a write: could not tell whether ${branchRoot} is mid-rebase:`,
+      getErrorMessage(err),
+    )
+    throw new ContentWriteLockBusyError()
+  }
+  if (unfinished) throw new UnfinishedRebaseError()
+}
+
 /**
  * Run `fn` holding the branch's content-write lock, releasing in a `finally` so a throw cannot
  * strand it. `fn` changes the tree only through its lease, or right after `lease.assertHeld()`.
  *
- * Refused as busy while a rebase is in progress, whoever has the lock: aborting it, as the worker
- * does to one it lost the lock over or crashed in, resets the tree and with it any change made
- * meanwhile.
+ * Refused while a rebase is in progress, whoever has the lock, and while that cannot be read: the
+ * tree is part base and part branch, HEAD is off the branch, and the undoing moves both back.
  *
- * @throws ContentWriteLockBusyError on contention, or when the lock was lost during the hold: the
+ * @throws ContentWriteLockBusyError on contention, for a rebase, or when the lock was lost during the hold: the
  *   work may then not have been exclusive, so it is never reported as a success.
  */
 export async function withContentWriteLock<T>(
@@ -346,7 +377,7 @@ export async function withContentWriteLock<T>(
   )
   let result: T
   try {
-    if (await isRebaseInProgress(branchRoot)) throw new ContentWriteLockBusyError()
+    await refuseMidRebase(branchRoot)
     const held = new Map(heldLeases.getStore()).set(path.resolve(branchRoot), lease)
     result = await heldLeases.run(held, () => fn(lease))
   } finally {

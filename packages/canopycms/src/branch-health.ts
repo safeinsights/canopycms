@@ -62,16 +62,12 @@ export interface BranchHealthEntry {
    *
    * Advisory on `healthy` rather than its own `BranchHealthKind`, like
    * `duplicateIdScan`: the metadata is intact and the state is usually
-   * transient, since the worker's sync loop aborts an interrupted rebase at the
-   * top of its next per-branch pass. The flag buys visibility in the window
-   * before that, where the branch otherwise scans as plain `healthy` while
-   * being skipped as dirty every cycle.
+   * transient, since the worker's next sync cycle undoes the rebase whatever
+   * the branch's status (worker/rebase-recovery.ts). Until then the branch
+   * refuses every write.
    *
-   * A value that persists is the real signal and needs an operator, because
-   * recovery is not guaranteed: the abort can keep failing, or the status can
-   * move off `editing` after the branch wedged — the rebase loop filters by
-   * status BEFORE the recovery step, so a clone that crashed mid-rebase and was
-   * then submitted or archived is never revisited, and only this flag shows it.
+   * A value that persists needs an operator: undoing it keeps failing, and the
+   * branch's `rebaseFailure` says why.
    */
   rebaseInProgress?: boolean
   /** corrupt-metadata only: message describing why the file failed to load. */

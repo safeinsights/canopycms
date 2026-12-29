@@ -257,29 +257,26 @@ waiting on a save:
   is an awaited subprocess, so it keeps firing for the length of the hold; the field merge's
   synchronous part is one entry at a time, seconds at most, between them.
 
-  Two more destructive steps, both `git rebase --abort`, live inside this hold deliberately:
-  - **Interrupted-rebase recovery**, at the top of the per-branch body
-    (`rebaseOneBranch`), before the dirty check. A clone left with
-    `.git/rebase-merge`/`rebase-apply` (worker SIGKILLed, OOM, spot interruption, or the
-    ASG rolling the instance — which happens on every `cdk deploy`, while `stop()` drains
-    for at most `taskTimeoutMs`) would read as dirty forever: `skippedDirty` every
-    cycle while `branch-health` scans it as healthy.
+  Undoing a rebase happens inside this hold too:
+  - **What this run started**, in the same `finally` that releases the lock, on every exit path.
+    Not in the outer per-branch `catch`, which runs _after_ the release and would move a tree
+    a concurrent save could be racing.
+  - **What a killed run left** (SIGKILL, OOM, spot interruption, a rolled instance),
+    or a failed undo: `recoverUnfinishedRebases` runs for every clone, whatever the
+    branch's status, before the GitHub fetch, so an outage never holds it up; so does
+    `rebaseOneBranch` and, in dev, which has no sync cycle, the guard of each write.
 
-    **The abort is not lossless, so nothing may write before it.** A `rebase --abort`
-    hard-resets tracked files, and with them an editor's unstaged save. So `withContentWriteLock`
-    refuses as busy while a rebase is in progress, whoever has the lock: neither a worker that
-    crashed mid-rebase nor one that lost the lock and aborts late can discard an acknowledged
-    save. The recovery still logs by path every working-tree modification it is about to
-    discard, for changes made outside canopycms.
+  Both use `undoUnfinishedRebase` (worker/rebase-recovery.ts) past the rounds' own
+  `git rebase --abort`, which fails on the `index.lock` a killed git leaves, moves the branch back over a commit made since,
+  and hard-resets the tree. Recovery drops no commit of the branch, and keeps as uncommitted
+  any file whose content git did not write. That matters in a rolling deploy, where an
+  API process without the refusal below still accepts saves and submits mid-rebase. Git's lock
+  files name no owner, so one is deleted only under both branch locks and once 10 minutes old
+  (`LEFTOVER_GIT_LOCK_MS`). A failure is recorded in the branch's `rebaseFailure` and retried
+  every cycle.
 
-  - **The exit guarantee**, in the same `finally` that releases the lock, so no exit path
-    — including an unexpected throw — can leave a clone mid-rebase. It must be in the
-    `finally` and not the outer per-branch `catch`: that catch runs _after_ the lock is
-    released, so an abort there would hard-reset a tree a concurrent save could be racing,
-    which is the exact hazard this lock exists to prevent.
-
-  Detection is `isRebaseInProgress` (`utils/git.ts`), shared with `branch-health.ts` so
-  the two can never disagree about what "mid-rebase" means.
+  Detection is `readRebaseState` (`utils/git.ts`), for worker and writers alike; writers
+  refuse when it cannot tell.
 
 - **Writers wait, briefly, then fail loudly.** `write`/`delete`/`renameEntry` wrap their
   existing `withLock` critical section in the lock with a short bounded wait
@@ -287,11 +284,10 @@ waiting on a save:
   the lock far longer than any wait an interactive save can absorb, so the wait exists to
   absorb handoff and short holds — everything longer becomes `BranchSyncingError` (a
   `ContentConflictError` subclass, so every existing 409 mapping keeps working) whose
-  message says the branch is busy (syncing, or another save in flight) and to retry,
-  rather than blaming another editor. The message names both causes because the lock has
-  both: it is per-branch-root, so this is the **writer-vs-writer** budget as well as the
-  rebase one, and every write to a branch serializes behind it, not only writes to the
-  same entry.
+  message names both holders the lock can have, the sync and another save, and says to retry:
+  it is per-branch-root, so this is the **writer-vs-writer** budget as well as the rebase one.
+  While a rebase is unfinished, whoever has the lock, a writer is refused at once instead
+  (`UnfinishedRebaseError`), in words that hold for the minutes the worker may take to undo it.
 - **Reads never take it.** An EFS round-trip on every read is not an acceptable price,
   and a read racing a rebase gets an older or newer file, never a destroyed one.
 
@@ -302,11 +298,13 @@ written by staging it inside the lease and renaming it into place, so once a tak
 the lease the rename fails, however late it runs: `rename()` and `rmdir()` are decided by the
 file server. Two acquirers that both judged a marker stale each delete the other's lease, so at
 most one of them can write. One held up since it made its marker checks that the marker is still
-its own before it deletes any lease, so it does not evict the holder that replaced it. Changes that are not a file replacement (a delete, a rename, a
-commit, a push) call `lease.assertHeld()` right before; a suspension between that check and the
-step it guards is the residual gap. A process of a version without leases can take the lock from one
-with them without revoking its lease; the marker, found missing or replaced at release, then
-reports the outcome as unknown. Code under a lock its caller took gets the lease from
+its own before it deletes any lease, so it does not evict the holder that replaced it. Changes that are not a file replacement (a delete, a rename,
+staging, a commit, a push) each call `lease.assertHeld()` right before; a suspension between the
+two is the residual gap. Beside a process of a version without leases, the
+fence is off both ways. It can take the lock without revoking the lease; the marker, found missing
+or replaced at release, then reports the outcome as unknown. And once it has lost the lock, its
+late write still lands, and its release deletes the new holder's marker, so the new holder may
+report as unknown a save that landed. Code under a lock its caller took gets the lease from
 `heldContentWriteLease`.
 
 **A content write is a read-modify-write of the content file itself.** To stop editor

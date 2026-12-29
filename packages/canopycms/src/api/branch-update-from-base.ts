@@ -17,7 +17,11 @@ import {
   isBaseUpdatePending,
   type BaseUpdateRun,
 } from '../base-update'
-import { ContentWriteLockBusyError } from '../utils/content-write-lock'
+import {
+  ContentWriteLockBusyError,
+  stillBeingUpdated,
+  UnfinishedRebaseError,
+} from '../utils/content-write-lock'
 import { isRebaseInProgress } from '../utils/git'
 import { getErrorMessage, redactCredentials } from '../utils/error'
 import { baseBranchOf } from '../utils/base-branch'
@@ -115,9 +119,11 @@ const updateFromBaseHandler = async (
         ok: false,
         status: 409,
         error:
-          err.outcome === 'not-run'
-            ? 'This branch is being synced, or a save is in progress. Nothing changed; try again in a moment.'
-            : "This branch was being synced while your saved work was prepared, so the latest changes weren't requested. Try again.",
+          err instanceof UnfinishedRebaseError
+            ? stillBeingUpdated("the latest changes weren't requested")
+            : err.outcome === 'not-run'
+              ? 'This branch is being synced, or a save is in progress. Nothing changed; try again in a moment.'
+              : "This branch was being synced while your saved work was prepared, so the latest changes weren't requested. Try again.",
       }
     }
     console.error(

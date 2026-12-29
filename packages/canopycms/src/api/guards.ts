@@ -200,6 +200,19 @@ const runBranchAccessWithSchemaGuard: GuardRunner = async (ctx, req, params, acc
 }
 
 /**
+ * `context` for a write to its branch, after `undoInterruptedRebase`. That moves the tree, so a
+ * context it was needed for is read again.
+ */
+async function readyToWrite(
+  ctx: ApiContext,
+  context: BranchContext | BranchContextWithSchema,
+): Promise<BranchContext | BranchContextWithSchema> {
+  if (!(await ctx.services.undoInterruptedRebase?.(context))) return context
+  const loadSchema = context.flatSchema !== undefined
+  return (await ctx.getBranchContext(context.branch.name, { loadSchema })) ?? context
+}
+
+/**
  * A success records the user as an editor the next submit credits (route-builder.ts), so give
  * this guard only to endpoints that change the branch's working tree.
  */
@@ -247,7 +260,7 @@ const runWritableBranchGuard: GuardRunner = async (ctx, _req, params, accumulate
     }
   }
 
-  return { ok: true, context: { branchContext: context } }
+  return { ok: true, context: { branchContext: await readyToWrite(ctx, context) } }
 }
 
 const runSubmittableBranchGuard: GuardRunner = async (ctx, _req, params, accumulated) => {
@@ -276,7 +289,7 @@ const runSubmittableBranchGuard: GuardRunner = async (ctx, _req, params, accumul
     }
   }
 
-  return { ok: true, context: { branchContext: context } }
+  return { ok: true, context: { branchContext: await readyToWrite(ctx, context) } }
 }
 
 const runAdminGuard: GuardRunner = async (_ctx, req) => {

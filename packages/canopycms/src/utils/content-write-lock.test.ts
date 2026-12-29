@@ -6,6 +6,7 @@ import path from 'node:path'
 import {
   ContentWriteLockBusyError,
   tryAcquireContentWriteLock,
+  UnfinishedRebaseError,
   withContentWriteLock,
 } from './content-write-lock'
 import { mockConsole } from '../test-utils/console-spy'
@@ -175,11 +176,34 @@ describe('withContentWriteLock outcomes', () => {
     const state = path.join(branchRoot, '.git', 'rebase-merge')
     await fs.mkdir(state, { recursive: true })
     const work = vi.fn()
-    await expect(withContentWriteLock(branchRoot, work)).rejects.toMatchObject({
-      outcome: 'not-run',
-    })
+    const err = await withContentWriteLock(branchRoot, work).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UnfinishedRebaseError)
+    expect(err).toMatchObject({ outcome: 'not-run' })
+    // It lasts until the worker's next cycle, so "in a moment" would be untrue.
+    expect((err as Error).message).toContain('This can take a few minutes')
     expect(work).not.toHaveBeenCalled()
     await fs.rmdir(state)
     await withContentWriteLock(branchRoot, async () => {})
+  })
+
+  it('refuses work while it cannot tell whether a rebase is in progress', async () => {
+    const consoleSpy = mockConsole()
+    const dotGit = path.join(branchRoot, '.git')
+    await fs.mkdir(dotGit)
+    const open = fs.open
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      if (args[0] !== path.join(dotGit, 'rebase-merge')) return open(...args)
+      throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+    })
+    const work = vi.fn()
+    try {
+      const err = await withContentWriteLock(branchRoot, work).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(ContentWriteLockBusyError)
+      expect(work).not.toHaveBeenCalled()
+      expect(consoleSpy).toHaveWarned(/could not tell whether .* is mid-rebase/)
+    } finally {
+      spy.mockRestore()
+      consoleSpy.restore()
+    }
   })
 })

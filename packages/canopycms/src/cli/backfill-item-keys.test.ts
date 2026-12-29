@@ -682,6 +682,21 @@ describe('backfillItemKeysCLI', () => {
     expect(output.all().error.join('\n')).toContain(`?? ${rel('card.new.Lm5qRs8tUv9w.yaml')}`)
   })
 
+  it("names the developer's own unfinished rebase, and still checks during one", async () => {
+    await commitAll()
+    await fs.mkdir(path.join(root, '.git', 'rebase-merge'))
+
+    expect(await cli({ force: true })).toBe(BACKFILL_EXIT_CODES.changesOrRefused)
+    expect(output.all().error.join('\n')).toContain('A git rebase is in progress')
+    expect(await cli({ check: true })).toBe(BACKFILL_EXIT_CODES.changesOrRefused)
+    expect(
+      output
+        .all()
+        .error.join('\n')
+        .match(/A git rebase is in progress/g),
+    ).toHaveLength(1)
+  })
+
   it('refuses outside a git checkout unless forced', async () => {
     expect(await cli()).toBe(BACKFILL_EXIT_CODES.changesOrRefused)
     expect(output.all().error.join('\n')).toContain('pass --force')

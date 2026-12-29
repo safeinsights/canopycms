@@ -1412,8 +1412,10 @@ function BranchHealthRow({
     const b = entry.branch
     // The worker looks at every branch but 'archived' (finished): one in review is not
     // rebased, but commits from GitHub are still brought into it. An exclusion, not a list of
-    // statuses, so a status added later still shows its failures by default.
-    const showRebaseFailure = b.status !== 'archived' && !!b.rebaseFailure
+    // statuses, so a status added later still shows its failures by default. An unfinished
+    // rebase is undone in every status, so its failure shows in every one.
+    const showRebaseFailure =
+      !!b.rebaseFailure && (b.status !== 'archived' || entry.rebaseInProgress === true)
     const inReview = b.status === 'submitted' || b.status === 'approved'
     const hold: BranchHold | undefined =
       b.rewrittenOnGitHub !== undefined && b.status !== 'archived'

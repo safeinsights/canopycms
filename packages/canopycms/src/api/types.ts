@@ -70,7 +70,7 @@ export interface ApiResponse<TData = unknown> {
  * `SETTINGS_CHANGED`: a groups or permissions save named a version the file has moved on from (a
  * 409, see `SettingsVersionConflictError`); nothing was saved, and a reload shows the other edit.
  * The other settings 409, a busy file lock, carries no code. `BRANCH_SYNCING`: an entry save was
- * refused because the branch is mid-rebase (a 409); nothing was saved, and a retry soon can pass.
+ * refused because the branch is busy or mid-rebase (a 409); nothing was saved, and a retry can pass.
  * `BRANCH_NAME_REFUSED`: a branch create was refused for the name it gave (a 400 or 409), so only
  * another name can pass; no other create failure carries it. `OPEN_CONFLICTS`: a submit or approval
  * was refused while a merge's conflicts are open on the branch (a 409, merge-conflicts.ts).

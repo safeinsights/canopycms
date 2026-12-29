@@ -5,7 +5,7 @@ import { simpleGit, type SimpleGit } from 'simple-git'
 
 import type { OperatingMode } from '../operating-mode'
 import { BaseBranchUnresolvedError } from './base-branch'
-import { getErrorMessage } from './error'
+import { getErrorMessage, isNodeError } from './error'
 
 const NETWORK_SCHEME_PATTERN = /^(https?|ssh|git):\/\//i
 // git's "transport helper" syntax (`ext::sh -c ...`, `fd::7`): any `scheme::` prefix hands the
@@ -211,29 +211,52 @@ export async function stageAllExceptCanopyState(git: SimpleGit): Promise<void> {
 }
 
 /**
- * Whether a repository has an INTERRUPTED rebase on disk — the `rebase-merge` (interactive/merge
- * backend) or `rebase-apply` (am backend) state directory git leaves when a rebase stops for
- * conflicts or the process dies mid-way. Invisible to every other check the worker makes: a clone
- * left mid-rebase reports uncommitted changes, so the sync loop's dirty check skips it as
- * `skippedDirty` on every cycle forever, and `branch-health` sees valid branch.json and scans it
- * as healthy. Nothing self-heals without it.
+ * Whether a repository has an UNFINISHED rebase on disk: the `rebase-merge` (merge backend) or
+ * `rebase-apply` (am backend) state directory git keeps until a rebase ends, and leaves when it
+ * stops for conflicts or its process dies.
  *
- * Never throws — a missing or unreadable repo is reported as "no rebase", the safe direction for
- * both callers (the worker only uses a `true` to justify an abort it holds the content-write lock
- * for).
+ * Throws when it cannot tell, for callers that change the tree on the answer: only a missing path
+ * means there is none. Read by opening, the git directory first, since on NFS an open checks with
+ * the server what a path `stat` may answer from this host's cache.
  */
+export async function readRebaseState(repoPath: string): Promise<boolean> {
+  const dotGit = path.join(repoPath, '.git')
+  const stat = await statByOpening(dotGit)
+  if (stat === null) return false
+  let gitDir = dotGit
+  if (!stat.isDirectory()) {
+    const pointed = await resolveGitDir(repoPath)
+    if (pointed === null) throw new Error(`${dotGit} does not name a git directory`)
+    if ((await statByOpening(pointed)) === null) return false
+    gitDir = pointed
+  }
+  for (const dir of ['rebase-merge', 'rebase-apply']) {
+    if ((await statByOpening(path.join(gitDir, dir))) !== null) return true
+  }
+  return false
+}
+
+/** {@link readRebaseState} for a report or a lock-free read: an unreadable repo is "no rebase". */
 export async function isRebaseInProgress(repoPath: string): Promise<boolean> {
-  const gitDir = await resolveGitDir(repoPath)
-  if (!gitDir) return false
-  const results = await Promise.all(
-    ['rebase-merge', 'rebase-apply'].map((dir) =>
-      fs
-        .stat(path.join(gitDir, dir))
-        .then(() => true)
-        .catch(() => false),
-    ),
-  )
-  return results.some(Boolean)
+  return readRebaseState(repoPath).catch(() => false)
+}
+
+/** A path's `stat` from an open handle, or null when nothing is there. */
+async function statByOpening(target: string): Promise<Stats | null> {
+  try {
+    const handle = await fs.open(target, 'r')
+    try {
+      return await handle.stat()
+    } finally {
+      await handle.close()
+    }
+  } catch (err: unknown) {
+    if (!isNodeError(err)) throw err
+    if (err.code === 'ENOENT') return null
+    // A platform that cannot open a directory.
+    if (process.platform === 'win32') return fs.stat(target)
+    throw err
+  }
 }
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
