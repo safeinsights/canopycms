@@ -1675,7 +1675,7 @@ With highlighting on, the toggle counts marks that name no schema field, and the
 
 **Security model.** Preview pages accept messages only when framed, and only from their direct parent window with a matching origin (same-origin by default), so a standalone page, even one a hostile site opened with `window.open`, never accepts draft data. For a cross-origin editor deployment, pass `editorOrigin: 'https://editor.example.com'` to `useCanopyPreview`. As defense in depth, serve your site with `Cross-Origin-Opener-Policy: same-origin` where your hosting allows: it severs `window.opener` handles.
 
-**Drafts that break.** When a draft makes a `withCanopyPreview` view throw, the preview shows a sentence in its place and the editor an alert, until a later draft renders. For your own message pass `withCanopyPreview(View, { errorFallback: (error) => … })`; `false` turns this off. Outside a frame the error is rethrown. To contain one section, wrap it in `PreviewErrorBoundary` with its `fieldPath`.
+**Drafts that break.** When a draft makes a `withCanopyPreview` view throw, the preview shows a sentence in its place and the editor an alert, until a later draft renders. For your own message pass `withCanopyPreview(View, { errorFallback: (error) => … })`; `false` turns this off. Outside a frame the error is rethrown. To contain one section, wrap it in `<PreviewErrorBoundary data={data} reportError={reportError} fieldPath="hero">`.
 
 `PreviewBody` renders a draft body with your own renderer. While the author is mid-tag it keeps the last content that parsed, and it reports issues to the editor under `fieldPath` (default `body`):
 
@@ -1688,7 +1688,8 @@ const renderBody = (body: string): PreviewBodyResult => {
   return { content, issues: issues.map((issue) => issue.message), failed }
 }
 
-;<PreviewBody body={data.body} render={renderBody} reportError={reportError} />
+// in the view
+const body = <PreviewBody body={data.body} render={renderBody} reportError={reportError} />
 ```
 
 **The renderer must never execute the draft.** MDX's `evaluate` would run whatever an editor typed, as whoever opens the preview; see [MDX content cannot run code](#mdx-content-cannot-run-code). For any other check, call `reportError(message, fieldPath)`, then `reportError(null, fieldPath)` once it passes; `reportError(null)` clears every error you reported yourself. Pair it with [`validateEntry`](#save-time-validation-validateentry) to refuse such saves too.
