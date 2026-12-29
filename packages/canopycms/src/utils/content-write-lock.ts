@@ -40,7 +40,6 @@ import path from 'node:path'
 import { assertUnlinkedState } from './contained-file'
 import { getErrorMessage, isNodeError } from './error'
 import { canopyLogWarn } from './logger'
-import { isRebaseInProgress } from './git'
 import {
   tryAcquireProvisioningLock,
   type MarkerRelease,
@@ -263,7 +262,10 @@ const CONTENT_WRITE_LOCK_STALE_MS = 30_000
 /** Releases the lock when called. */
 export interface ContentWriteLockRelease {
   (): Promise<void>
-  /** Whether it is still held. Ask before each step that must not run beside another writer. */
+  /**
+   * Whether it is surely still held. Ask before each step that must not run beside another writer.
+   * Never rejects: a caller asks between steps it must finish or undo.
+   */
   isHeld(): Promise<boolean>
 }
 
@@ -276,7 +278,15 @@ export async function tryAcquireContentWriteLock(
   onCompromised?: OnLockCompromised,
 ): Promise<ContentWriteLockRelease> {
   const lease = await ContentWriteLease.acquire(branchRoot, onCompromised)
-  return Object.assign(() => lease.release(), { isHeld: () => lease.isHeld() })
+  const isHeld = () =>
+    lease.isHeld().catch((err: unknown) => {
+      canopyLogWarn(
+        `[canopy] Could not check the content-write lock for ${branchRoot}:`,
+        getErrorMessage(err),
+      )
+      return false
+    })
+  return Object.assign(() => lease.release(), { isHeld })
 }
 
 /**
@@ -326,9 +336,9 @@ export function heldContentWriteLease(branchRoot: string): ContentWriteLease {
  * Run `fn` holding the branch's content-write lock, releasing in a `finally` so a throw cannot
  * strand it. `fn` changes the tree only through its lease, or right after `lease.assertHeld()`.
  *
- * Refused as busy while a rebase is in progress, whoever has the lock: aborting it, as the worker
- * does to one it lost the lock over or crashed in, resets the tree and with it any change made
- * meanwhile.
+ * A rebase its worker crashed in holds no lock, so work may run beside one. Aborting it resets the
+ * tree, and with it a change made meanwhile to a file it tracks; a commit is refused then
+ * (`refuseDuringRebase`, services.ts).
  *
  * @throws ContentWriteLockBusyError on contention, or when the lock was lost during the hold: the
  *   work may then not have been exclusive, so it is never reported as a success.
@@ -346,7 +356,6 @@ export async function withContentWriteLock<T>(
   )
   let result: T
   try {
-    if (await isRebaseInProgress(branchRoot)) throw new ContentWriteLockBusyError()
     const held = new Map(heldLeases.getStore()).set(path.resolve(branchRoot), lease)
     result = await heldLeases.run(held, () => fn(lease))
   } finally {

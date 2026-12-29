@@ -265,12 +265,12 @@ waiting on a save:
     for at most `taskTimeoutMs`) would read as dirty forever: `skippedDirty` every
     cycle while `branch-health` scans it as healthy.
 
-    **The abort is not lossless, so nothing may write before it.** A `rebase --abort`
-    hard-resets tracked files, and with them an editor's unstaged save. So `withContentWriteLock`
-    refuses as busy while a rebase is in progress, whoever has the lock: neither a worker that
-    crashed mid-rebase nor one that lost the lock and aborts late can discard an acknowledged
-    save. The recovery still logs by path every working-tree modification it is about to
-    discard, for changes made outside canopycms.
+    **The abort is not lossless.** A `rebase --abort` hard-resets tracked files. A crashed
+    worker holds no lock, so an acknowledged save to an existing entry, made before the
+    recovery, is discarded with them; so is one made after a live worker lost the lock, if that
+    worker then aborts. A commit is refused mid-rebase (`refuseDuringRebase`, services.ts). The
+    recovery logs by path every working-tree modification it discards, saves over the rebase's
+    own conflicted files excepted.
 
   - **The exit guarantee**, in the same `finally` that releases the lock, so no exit path
     — including an unexpected throw — can leave a clone mid-rebase. It must be in the
@@ -396,7 +396,8 @@ mutation's bump. None of them cause a write to land in the wrong _file_ — that
 prevented independently (existence guard, ID locks, server-enforced locks, and the
 duplicate-ID guard below). Read that narrowly: "the right file" is not the same as
 "the write survives". Without [SYNC-C1] above, a correctly-targeted, already-acknowledged
-write can be rolled back wholesale by the worker's rebase; that lock prevents it.
+write can be rolled back wholesale by the worker's rebase; that lock prevents it, subject
+to the crash case above.
 
 ## Duplicate content IDs vs. the write path [F1]
 

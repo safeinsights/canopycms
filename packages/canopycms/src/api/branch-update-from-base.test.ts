@@ -258,19 +258,6 @@ describe('POST /:branch/update-from-base', () => {
       expect(await devTasks()).toHaveLength(0)
     })
 
-    it('goes straight to the run that recovers it when a rebase was left unfinished', async () => {
-      await fs.mkdir(path.join(branchRoot, '.git', 'rebase-merge'), { recursive: true })
-      const { res, commitSavedWork, runBaseUpdateNow } = await request(await branchWith(), {
-        mode: 'dev',
-        commitSavedWork: async () => {
-          throw new ContentWriteLockBusyError()
-        },
-      })
-      expect(res.status).toBe(202)
-      expect(commitSavedWork).not.toHaveBeenCalled()
-      expect(runBaseUpdateNow).toHaveBeenCalledOnce()
-    })
-
     it('runs nothing for a request it joins: the run that made it answers', async () => {
       const pending = new Date(Date.now() - 1_000).toISOString()
       const { res, runBaseUpdateNow } = await request(

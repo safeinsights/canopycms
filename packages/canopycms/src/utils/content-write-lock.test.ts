@@ -171,15 +171,19 @@ describe('withContentWriteLock outcomes', () => {
     consoleSpy.restore()
   })
 
-  it('refuses work while a rebase is in progress, and lets go of the lock', async () => {
-    const state = path.join(branchRoot, '.git', 'rebase-merge')
-    await fs.mkdir(state, { recursive: true })
-    const work = vi.fn()
-    await expect(withContentWriteLock(branchRoot, work)).rejects.toMatchObject({
-      outcome: 'not-run',
-    })
-    expect(work).not.toHaveBeenCalled()
-    await fs.rmdir(state)
-    await withContentWriteLock(branchRoot, async () => {})
+  it("answers a worker's check with no when the lock cannot be checked", async () => {
+    const consoleSpy = mockConsole()
+    const release = await tryAcquireContentWriteLock(branchRoot)
+    expect(await release.isHeld()).toBe(true)
+    const leases = path.join(branchRoot, '.canopy-meta', 'content-write.leases')
+    await fs.chmod(leases, 0)
+    try {
+      expect(await release.isHeld()).toBe(false)
+    } finally {
+      await fs.chmod(leases, 0o755)
+    }
+    await release()
+    expect(consoleSpy).toHaveWarned('Could not check the content-write lock')
+    consoleSpy.restore()
   })
 })

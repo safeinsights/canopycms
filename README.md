@@ -1995,13 +1995,13 @@ The base branch (the PR target, usually `main`) can never be submitted, so "Subm
 
 ### Drafts and Unpublishing
 
-A draft is a branch: content goes live only when its branch merges, so unfinished content stays on its branch however long that takes. A branch with saved edits follows the base branch only once submitted or when an editor uses "Get latest changes"; meanwhile the branch bar shows "Latest changes waiting". Saved work reaches GitHub only with Submit, even on a withdrawn branch. If a change clashes with the base, withdraw it to get the latest, and submit again.
+A draft is a branch: content goes live only when its branch merges. A branch with saved edits follows the base branch only once submitted or when an editor uses "Get latest changes"; meanwhile the branch bar shows "Latest changes waiting". Saved work reaches GitHub only with Submit, even on a withdrawn branch. If a change clashes with the base, withdraw it to get the latest, and submit again.
 
 **To unpublish** an entry, delete it on a branch and publish that branch. To bring it back, a developer runs `git revert` on a branch created after the deletion merged. Branches created with plain git do not appear in the editor.
 
 ### Using Comments
 
-Hover a field and click its comment icon to comment; a field with open threads shows their count. A comment inside a list item or block follows the item; one on a removed item stays on the entry.
+Hover a field and click its icon to comment; a field with open threads shows their count. A comment inside a list item or block follows the item; one on a removed item stays on the entry.
 
 ### Managing Permissions (Admins)
 
@@ -2009,7 +2009,9 @@ Admins configure access control from Settings (the gear icon): **Groups** to cre
 
 ### System Health (Admins)
 
-From the same Settings menu, **System Health** shows the **worker** (whether the CMS worker daemon is alive, and its last heartbeat), the **task queue** (queued and failed background tasks, which you can retry or delete), and **branch directories** (per-branch workspace health, which you can repair or purge). It also flags a branch namespace that differs from the GitHub gateway's, branches the gateway would refuse to publish, and refused conflicts statuses.
+In Settings, **System Health** shows the **worker** (whether it is alive, and its last heartbeat), the **task queue** (queued and failed background tasks, which you can retry or delete), and **branch directories** (per-branch workspace health, which you can repair or purge). It also flags a branch namespace that differs from the GitHub gateway's, branches the gateway would refuse to publish, and refused conflicts statuses.
+
+If the worker dies while updating a branch, a save to an existing entry before it recovers the branch can be discarded.
 
 ## Adopter Touchpoints Summary
 

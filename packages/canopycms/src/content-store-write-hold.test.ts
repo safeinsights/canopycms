@@ -96,6 +96,13 @@ describe('ContentStore.write', () => {
     expect(held).toEqual([false, false])
   })
 
+  // Only commits are refused then: the worker may need an operator before it can clear one.
+  it('saves while an unfinished rebase is on disk', async () => {
+    await fs.mkdir(path.join(root, '.git', 'rebase-merge'), { recursive: true })
+    await store.write(posts, hello, yaml('v2', version))
+    expect(await fs.readFile(file, 'utf8')).toBe('title: v2\n')
+  })
+
   it('refuses a versioned write whose file changed in between', async () => {
     const { utimesSync, writeFileSync } = await import('node:fs')
     hooks.serialized = () => {
