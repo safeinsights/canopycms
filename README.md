@@ -573,16 +573,16 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`), and `import`/`export`;
-- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
+- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside one, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
 
-Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some.
+Plainly named components (`<Callout type="tip">`) are your code and pass. In other markdown, URLs and tags the editor reads follow these rules. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some.
 
 ```typescript
 { name: 'body', type: 'mdx', isBody: true, executable: true } // editors of this field are code authors
 ```
 
-`executable: true` turns the check off for one field, giving its editors the equivalent of repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
+`executable: true` turns the check off for one field, giving its editors effective repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
 `mdxAllow`, on a field or site-wide in the config, narrows what MDX passes, never widens it; a field's keys replace the site's:
 

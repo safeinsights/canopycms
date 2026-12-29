@@ -35,6 +35,26 @@ export const Markdown: StoryObj = {
   },
 }
 
+const RICH_BODY = [
+  '5. Fifth\n6. Sixth',
+  '| Name | Note |\n| --- | --- |\n| One | *Two* |',
+  '<Callout type="tip">\n\nInside a component.\n\n</Callout>',
+  'Text, then a blocked tag: <button>Go</button>.',
+  '<iframe src="https://example.com/embed" title="Embed" />',
+  '```js\nconst a = 1\n```',
+].join('\n\n')
+
+export const MarkdownRich: StoryObj = {
+  render: () => {
+    const [value, setValue] = useState(RICH_BODY)
+    return <MarkdownField label="Body" value={value} onChange={setValue} />
+  },
+}
+
+export const MarkdownRichReadOnly: StoryObj = {
+  render: () => <MarkdownField label="Body" value={RICH_BODY} onChange={() => {}} readOnly />,
+}
+
 export const Code: StoryObj = {
   render: () => {
     const [value, setValue] = useState('console.log("hello");')
