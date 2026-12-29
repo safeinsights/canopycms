@@ -572,7 +572,7 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
-- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`), and `import`/`export`;
+- `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`), and `import`/`export`;
 - HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, since a script your site loads can give one meaning (Alpine's `x-init`); event handlers (`onClick`), `srcdoc` and `dangerouslySetInnerHTML` on components too;
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
 
@@ -604,6 +604,38 @@ mdxAllow: {
 ```
 
 The editor's toolbar writes no tag a field refuses.
+
+##### Rendering MDX without running it
+
+**Never render a draft with MDX's `evaluate` or `run`**: a draft has not passed the save check, so they would run whatever an editor typed, as whoever opens the preview. `renderMdx` builds React elements from the syntax tree instead, with your components, your plugins and the same `mdxAllow`:
+
+```tsx
+// lib/mdx.tsx: works in server and client components
+import { renderMdx, requireMdx, type RenderMdxOptions } from 'canopycms/mdx'
+
+const options: RenderMdxOptions = {
+  components: { Callout, a: SiteLink }, // <Callout>, and what markdown makes
+  allow: mdxAllow, // the object your config uses, from a module both import
+  remarkPlugins: [remarkGfm],
+  rehypePlugins: [rehypeSlug],
+}
+
+// A draft: { content, issues, failed }. Each refusal is a placeholder in `content` and an issue.
+export const renderDraft = (body: string) => renderMdx(body, options)
+
+// A published page: throws, listing the issues, so a refused body fails the build.
+export const PublishedBody = ({ body }: { body: string }) => (
+  <>{requireMdx(renderMdx(body, options))}</>
+)
+```
+
+- Literal props (`matches={[1, 2, 3]}`) reach your component as the values written.
+- An asynchronous plugin, such as a syntax highlighter, needs `await renderMdxAsync(body, options)`.
+- A component missing from `components` is refused, as is an object used as text.
+- `failed` means the body does not parse; keep showing the last one that did.
+- `placeholder` replaces the default plain `<span role="note">`.
+- Plugins are your code and are trusted, but what they produce is checked again: script URLs, handlers written as text, `srcdoc` and `<script>` are refused.
+- It is about 120 KB gzipped, so load it only on pages that render MDX.
 
 ### Field Groups
 
@@ -1652,7 +1684,7 @@ The editor previews your actual site pages in an iframe, updated as you type. Cl
 
 Focusing a form field, or opening its comments, scrolls the preview to that field's mark, else the first mark inside it, else its nearest marked ancestor's, and outlines it briefly; the toolbar's follow toggle turns this off. A page on an older `canopycms/preview` ignores it, and one wiring the hooks itself adds `usePreviewReveal`.
 
-Pages take `useCanopyPreview` from `canopycms/preview` and `withCanopyPreview` from `canopycms-next/preview`, which carry no editor code or CSS, so pages preview in their own styles.
+Pages take `useCanopyPreview` from `canopycms/preview` and `withCanopyPreview` from `canopycms-next/preview`, which carry no editor code or CSS, so pages preview in their own styles. Render an MDX draft with [`canopycms/mdx`](#rendering-mdx-without-running-it), never with `evaluate`.
 
 **Marking fields.** `fieldProps` is typed against the view's content: `fieldProps(['sections', i, 'heading'])` compiles only if that field exists, and the error lists those that do. **Build a path from variables as literal segments, never a template string**: a computed string or array compiles only on plain `FieldProps` from `canopycms`, the untyped escape hatch. A block's fields follow its index (`sections[0].heading`), and nothing is below a reference or image.
 
