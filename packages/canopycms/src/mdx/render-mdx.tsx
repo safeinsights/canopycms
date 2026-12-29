@@ -17,7 +17,7 @@ import {
   TooMuchToReadError,
   assertReadable,
   assertReasonable,
-  checkingBudget,
+  renderingBudget,
 } from '../validation/mdx-limits'
 import type { ReadingBudget } from '../validation/mdx-limits'
 import { boundedMdxjs } from '../validation/mdx-syntax'
@@ -176,7 +176,7 @@ const convertFailure = (options: RenderMdxOptions, err: unknown) =>
 /** Parses `body`, and says how to turn its tree into the result once the plugins have run. */
 function start(body: string, options: RenderMdxOptions) {
   const allow = resolveMdxAllowlist(options.fieldAllow, options.allow)
-  const budget = checkingBudget()
+  const budget = renderingBudget()
   assertReadable(body, budget)
   const { processor, issues } = createPipeline(options, allow, budget)
   const markdown = processor.parse(body)

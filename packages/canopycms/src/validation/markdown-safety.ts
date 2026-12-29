@@ -38,7 +38,7 @@ import { findBodyFieldName } from '../utils/body-field'
 import { flattenGroupFields } from '../utils/flatten-group-fields'
 import { getErrorMessage } from '../utils/error'
 import type { EntryFieldError } from './entry-validator'
-import { traverseFields } from './field-traversal'
+import { appendAll, traverseFields } from './field-traversal'
 import {
   allowlistIdentity,
   isMarkdownField,
@@ -78,7 +78,7 @@ function checkNode(
   allow: ResolvedMdxAllowlist,
 ): MarkdownSafetyIssue[] {
   const issues: MarkdownSafetyIssue[] = nodeIssues(node, definitions, allow)
-  for (const child of node.children ?? []) issues.push(...checkNode(child, definitions, allow))
+  for (const child of node.children ?? []) appendAll(issues, checkNode(child, definitions, allow))
   return issues
 }
 
@@ -208,11 +208,12 @@ export function findMarkdownSafetyIssues(
     const bodyField = found !== undefined && isMarkdownField(found) ? found : undefined
     const policy = markdownPolicyOf(bodyField, siteAllow, format)
     if (policy !== undefined)
-      findings.push(...findInValue(bodyName, data[bodyName], policy, budget))
+      appendAll(findings, findInValue(bodyName, data[bodyName], policy, budget))
   }
 
-  findings.push(
-    ...traverseFields<MarkdownSafetyFinding>(fields, data, ({ field, value, path }) => {
+  appendAll(
+    findings,
+    traverseFields<MarkdownSafetyFinding>(fields, data, ({ field, value, path }) => {
       if (path === bodyName || !isMarkdownField(field)) return []
       const policy = markdownPolicyOf(field, siteAllow)
       return policy === undefined ? [] : findInValue(path, value, policy, budget)

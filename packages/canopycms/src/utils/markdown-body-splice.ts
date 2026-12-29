@@ -481,7 +481,7 @@ function splice(
   updated: string,
   format: MarkdownBodyFormat,
 ): string | undefined {
-  const budget = splicingBudget()
+  const budget = splicingBudget(Math.max(original?.length ?? 0, updated.length))
   const before = original === undefined ? undefined : parse(original, format, budget)
   const after = parse(updated, format, budget)
   if (after === undefined) return undefined

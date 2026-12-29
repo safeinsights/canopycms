@@ -608,7 +608,7 @@ mdxAllow: {
 
 The editor's toolbar writes no tag a field refuses.
 
-A markdown or MDX body that would take the parser many seconds is refused too, at save and by `renderMdx`: over 100,000 characters (150,000 for all of an entry's markdown), or a very long or heavily marked stretch with no blank line in it, such as one line of 16,000 characters. A stored one still saves unchanged.
+A markdown or MDX body that would take the parser many seconds is refused too, at save and by `renderMdx`: over 100,000 characters (150,000 or so for all of an entry's markdown), or a very long or heavily marked stretch with no blank line in it, such as one line of 16,000 characters. A stored one still saves unchanged.
 
 ##### Rendering MDX without running it
 

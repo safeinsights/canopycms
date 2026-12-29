@@ -7,17 +7,20 @@ import { Parser } from 'acorn'
 import acornJsx from 'acorn-jsx'
 import { mdxjs } from 'micromark-extension-mdxjs'
 
-import { TooMuchToReadError } from './mdx-limits'
+import { TooMuchToReadError, opening } from './mdx-limits'
 import type { ReadingBudget } from './mdx-limits'
 
 /** Lines of one piece of code: the MDX syntax looks among them for the place of each thing in it. */
 const MAX_CODE_LINES = 2_000
 
 /**
- * One reading of this many characters is charged for twice over, and a longer one for more, since
- * some of what acorn does in one grows with the square of its length.
+ * One reading of this many characters of code with statements in it is charged for twice over, and
+ * a longer one for more, since acorn looks for each name or label among all those before it. Only
+ * a function, a method or a class can hold a statement, and data holds none of what writes one.
  */
 const FAIR_LENGTH = 2_000
+
+const MAY_HOLD_STATEMENTS = /[(]|=>|\bclass\b/
 
 const JsxParser = Parser.extend(acornJsx())
 
@@ -39,11 +42,19 @@ interface BoundedSyntaxOptions {
 
 /** `mdxjs()`, which throws a `TooMuchToReadError` once `budget` is spent. */
 export function boundedMdxjs({ budget, readEsm }: BoundedSyntaxOptions): ReturnType<typeof mdxjs> {
+  let spent = 0
   const spend = (code: string) => {
-    budget.code -= code.length * (1 + code.length / FAIR_LENGTH)
-    if (budget.code < 0 || code.split('\n').length > MAX_CODE_LINES) {
-      throw new StopReadingError('its {…} values are too long. Shorten them, or split them up')
-    }
+    const charge =
+      code.length * (MAY_HOLD_STATEMENTS.test(code) ? 1 + code.length / FAIR_LENGTH : 1)
+    spent += charge
+    budget.code -= charge
+    if (budget.code >= 0 && code.split('\n').length <= MAX_CODE_LINES) return
+    // A quarter back, so that one body leaves something for those after it, and all of them
+    // together no more than a third over.
+    budget.code = Math.max(budget.code, 0) + spent / 4
+    throw new StopReadingError(
+      `the {…} value that starts ${opening(code)} is too long to read. Shorten it, or divide it`,
+    )
   }
   return mdxjs({
     acorn: {

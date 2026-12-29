@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { EntrySchema } from '../../config'
 import { renderMdx } from '../../mdx'
 import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../markdown-safety'
-import { preserveMarkdownSource } from '../../utils/markdown-body-splice'
+import { markdownBlocks, preserveMarkdownSource } from '../../utils/markdown-body-splice'
 import { parseMarkdownBody } from '../../utils/markdown-parse'
-import { assertReadable, checkingBudget } from '../mdx-limits'
+import { assertReadable, checkingBudget, splicingBudget } from '../mdx-limits'
 
 const table = (rows: number, columns: number) => {
   const line = (cell: string) => `|${`${cell}|`.repeat(columns)}\n`
@@ -37,18 +37,44 @@ const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
     /Upload the image instead/,
     ['md', 'mdx'],
   ],
+  [
+    'a longer image',
+    `![a](data:image/png;base64,${'iVBORw0K'.repeat(14_000)})`,
+    /Upload the image instead/,
+    ['md', 'mdx'],
+  ],
   ['cells', `${table(400, 6)}\n`.repeat(5), /too many table cells/, ['md', 'mdx']],
   ['quotes in one line', `${'>'.repeat(60)} a`, /line 1 is too deeply nested/, ['md', 'mdx']],
   ['lists in one line', '- 1. + * '.repeat(20) + 'a', /too deeply nested/, ['md', 'mdx']],
   ['list items', `${'- a\n'.repeat(1_000)}\n`.repeat(11), /too many list items/, ['md', 'mdx']],
-  ['braces in a string', `{"${'a}'.repeat(4_000)}"}`, /values are too long/, ['mdx']],
-  ['braces with no end', `<A b={"${'a} '.repeat(3_000)}`, /values are too long/, ['mdx']],
-  ['a value of many lines', `{[${'1,\n\n'.repeat(3_000)}]}`, /values are too long/, ['mdx']],
-  ['values that add up', `{"${'a}'.repeat(700)}"}\n\n`.repeat(30), /values are too long/, ['mdx']],
+  [
+    'braces in a string',
+    `{"${'a}'.repeat(5_000)}"}`,
+    /value that starts .* too long to read/,
+    ['mdx'],
+  ],
+  [
+    'braces with no end',
+    `<A b={"${'a} '.repeat(4_000)}`,
+    /value that starts .* too long to read/,
+    ['mdx'],
+  ],
+  [
+    'a value of many lines',
+    `{[${'1,\n\n'.repeat(3_000)}]}`,
+    /value that starts .* too long to read/,
+    ['mdx'],
+  ],
+  [
+    'values that add up',
+    `{"${'a}'.repeat(1_000)}"}\n\n`.repeat(40),
+    /value that starts .* too long to read/,
+    ['mdx'],
+  ],
   [
     'names acorn looks up one by one',
     `{() => { let ${rows(4_000, (i) => `a${i},`).replace(/\n(?!a\d*00,)/g, '')} a; "${'}'.repeat(400)}" }}`,
-    /values are too long/,
+    /value that starts .* too long to read/,
     ['mdx'],
   ],
 ]
@@ -105,8 +131,8 @@ describe('a body that would take the parser too long', () => {
   it('counts any line ending as one', () => {
     for (const end of ['\n', '\r\n', '\r']) {
       const read = (body: string) => () => assertReadable(body, checkingBudget())
-      expect(read(`word${end}${end}`.repeat(16_000))).not.toThrow()
-      expect(read(`word${end}${end}`.repeat(17_000))).toThrow(/longer than/)
+      expect(read(`${'word '.repeat(10)}${end}${end}`.repeat(1_900))).not.toThrow()
+      expect(read(`${'word '.repeat(10)}${end}${end}`.repeat(1_950))).toThrow(/longer than/)
       expect(read(`${'word '.repeat(80)}${end}`.repeat(70))).not.toThrow()
       expect(read(`${'word '.repeat(80)}${end}`.repeat(80))).toThrow(/line 1\)/)
     }
@@ -134,7 +160,7 @@ describe('what one entry may hold in all', () => {
   const find = (notes: string[]) => findMarkdownSafetyIssues(schema, 'json', { notes })
 
   it('is bounded in length, however many fields hold it', () => {
-    const page = 'A sentence of plain text.\n\n'.repeat(1_800)
+    const page = 'A sentence of plain text.\n\n'.repeat(1_300)
     expect(find([page, page, page])).toEqual([])
     const [finding, ...rest] = find([page, page, page, page])
     expect(rest).toEqual([])
@@ -148,10 +174,105 @@ describe('what one entry may hold in all', () => {
   ])('is bounded in the cost of its %s, and refuses at once all that follows', (_label, costly) => {
     expect(find([costly])).toEqual([])
     const started = performance.now()
-    const found = find([...Array<string>(40).fill(costly), '{1}'])
+    const found = find(Array<string>(40).fill(costly))
     expect(found.length).toBeGreaterThan(20)
-    expect(found.at(-1)?.fieldPath).toBe('notes[40]')
     expect(performance.now() - started).toBeLessThan(6_000)
+  })
+})
+
+describe('fields of one entry', () => {
+  const schema: EntrySchema = [
+    { name: 'first', type: 'mdx' },
+    { name: 'second', type: 'mdx' },
+  ]
+  const find = (first: string, second: string) =>
+    findMarkdownSafetyIssues(schema, 'json', { first, second })
+
+  it.each([
+    ['its length', 'word '.repeat(6_000)],
+    ['its values', `{"${'}'.repeat(9_000)}"}`],
+  ])('can change beside a stored one refused for %s', (_label, stored) => {
+    const { refused, kept } = splitByStored(find(stored, 'new {1}'), find(stored, 'old'))
+    expect(refused).toEqual([])
+    expect(kept.map((error) => error.fieldPath)).toEqual(['first'])
+  })
+
+  it('are told apart from the one that used up the time to check them', () => {
+    const costly = `[${'\\\\h'.repeat(4_000)}`
+    const [finding] = findMarkdownSafetyIssues([{ name: 'n', type: 'mdx', list: true }], 'json', {
+      n: Array<string>(12).fill(costly),
+    })
+    expect(finding?.issues[0]?.message).toMatch(/the text before it in the entry/)
+  })
+
+  it('are each refused, not skipped, however many there are', () => {
+    const list: EntrySchema = [{ name: 'n', type: 'mdx', list: true }]
+    const started = performance.now()
+    const found = findMarkdownSafetyIssues(list, 'json', { n: Array<string>(150_000).fill('a') })
+    expect(found.length).toBeGreaterThan(140_000)
+    expect(performance.now() - started).toBeLessThan(5_000)
+    expect(
+      findMarkdownSafetyIssues(list, 'json', { n: Array<string>(1_000).fill('A tag.') }),
+    ).toEqual([])
+  })
+})
+
+describe('a value and a render', () => {
+  const chart = (points: number) =>
+    `<A data={[\n${rows(points, (i) => `{ year: 2020, value: ${i}.5, label: "North" },`)}\n]} />`
+
+  it('agree on a chart of five hundred points, and never save what does not render', () => {
+    const saves = (points: number) => findUnsafeMarkdown(chart(points), 'mdx').length === 0
+    const renders = (points: number) =>
+      renderMdx(chart(points), { components: { A: () => null } }).issues.length === 0
+    expect(saves(500)).toBe(true)
+    for (const points of [500, 550, 580, 600, 650, 900]) {
+      if (saves(points)) expect(renders(points)).toBe(true)
+    }
+    expect(renders(900)).toBe(false)
+  })
+})
+
+describe('writing an edit into a long body', () => {
+  // A heading whose restyle never reads back, so each is tried alone.
+  const stubborn = (headings: number, paragraphs: number) =>
+    ' # # #\n'.repeat(headings) + '\n' + 'Some words here.\n\n'.repeat(paragraphs)
+
+  it.each(['md', 'mdx'] as const)('stops reading it again and loses nothing, in %s', (format) => {
+    const body = stubborn(1_500, 4_800)
+    const edited = body.replace('Some words', 'New words')
+    const started = performance.now()
+    for (const written of [
+      preserveMarkdownSource(undefined, body, format),
+      preserveMarkdownSource(body, edited, format),
+    ]) {
+      const sent = written.includes('New words') ? edited : body
+      expect(markdownBlocks(written, format)?.map((block) => block.meaning)).toEqual(
+        markdownBlocks(sent, format)?.map((block) => block.meaning),
+      )
+    }
+    expect(performance.now() - started).toBeLessThan(20_000)
+  })
+
+  it('may read a long one a few times, and a short one often', () => {
+    const readings = (paragraphs: number) => {
+      const text = `${'Some words here. '.repeat(20)}\n\n`.repeat(paragraphs)
+      const budget = splicingBudget(text.length)
+      for (let count = 0; ; count++) {
+        try {
+          assertReadable(text, budget)
+        } catch {
+          return count
+        }
+      }
+    }
+    expect(readings(280)).toBe(4)
+    expect(readings(5)).toBeGreaterThan(100)
+  })
+
+  it('still restyles the rest of a short one', () => {
+    const written = preserveMarkdownSource(undefined, `${stubborn(5, 1)}* a\n* b\n`, 'md')
+    expect(written).toContain('- a\n- b')
   })
 })
 

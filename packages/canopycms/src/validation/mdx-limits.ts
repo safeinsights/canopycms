@@ -13,7 +13,7 @@ export class TooMuchToReadError extends Error {}
 export interface ReadingBudget {
   /** Characters in any one body. */
   readonly body: number
-  /** Characters in all of them. */
+  /** Characters in all of them, each reading of each counted, and what `charge` adds. */
   text: number
   /** What `costOf` makes of their blocks. */
   cost: number
@@ -21,20 +21,52 @@ export interface ReadingBudget {
   code: number
 }
 
-/** For checking or rendering. */
+/**
+ * What setting up a parser costs, and what a block costs beside its text, in characters: many tiny
+ * bodies or paragraphs are not free.
+ */
+const PER_READING = 50
+const PER_BLOCK = 10
+
+const MAX_LENGTH = 100_000
+const MAX_COST = 1_000_000_000
+
+/** For checking all of an entry's bodies, each of which is parsed twice. */
 export const checkingBudget = (): ReadingBudget => ({
-  body: 100_000,
+  body: MAX_LENGTH,
   text: 150_000,
-  cost: 1_000_000_000,
+  cost: MAX_COST,
+  code: 15_000_000,
+})
+
+/** For rendering one body, parsed once: a little over its share, so what saves also renders. */
+export const renderingBudget = (): ReadingBudget => ({
+  body: MAX_LENGTH,
+  text: 150_000,
+  cost: MAX_COST,
+  code: 9_000_000,
+})
+
+/** A body from outside the CMS may be longer than one it would save. */
+const MAX_STORED_LENGTH = 250_000
+
+/**
+ * For writing an edit into a text of `length`, which reads the whole of it again for each attempt.
+ * A short text may have many, and any may have a few.
+ */
+export const splicingBudget = (length: number): ReadingBudget => ({
+  body: MAX_STORED_LENGTH,
+  text: Math.max(300_000, 5 * length),
+  cost: 1_500_000_000,
   code: 20_000_000,
 })
 
-/** For putting an edit into its file, which parses the file, the edit and what it makes of them. */
-export const splicingBudget = (): ReadingBudget => ({
-  body: 1_000_000,
-  text: 6_000_000,
-  cost: 1_500_000_000,
-  code: 20_000_000,
+/** For all the texts of an entry whose merge is checked, each side's too. */
+export const mergingBudget = (): ReadingBudget => ({
+  body: MAX_STORED_LENGTH,
+  text: 2_000_000,
+  cost: 3_000_000_000,
+  code: 40_000_000,
 })
 
 /** `|` in the whole body: each cell of a table moves all that was read before it. */
@@ -82,34 +114,54 @@ const refuse = (reason: string): never => {
 
 const inFigures = (count: number) => count.toLocaleString('en')
 
+/** How a text starts, on one line, since a message may reach a build log. */
+export const opening = (text: string) =>
+  `"${text
+    .slice(0, 40)
+    .replace(/[\s\p{C}]+/gu, ' ')
+    .trim()}…"`
+
+const IMAGE_ADVICE = 'holds an image pasted in as text. Upload the image instead'
+
 function refuseBlock({ line, start, image }: Block): never {
-  // On one line, since a message may reach a build log.
-  const words = start.replace(/[\s\p{C}]+/gu, ' ').trim()
-  const where = `the part that starts "${words}…" (line ${line})`
+  const where = `the part that starts ${opening(start)} (line ${line})`
   return refuse(
     image
-      ? `${where} holds an image pasted in as text. Upload the image instead`
-      : `${where} is too long, or has too much formatting, with no blank line in it. Divide it into smaller parts`,
+      ? `${where} ${IMAGE_ADVICE}`
+      : `${where} is too long, or has too much formatting, with no blank line in it. Divide it, such as into two tables or two lists`,
   )
 }
 
-/** Refuses a body the parser could take many seconds over. It must be called before parsing. */
+/**
+ * Refuses a body the parser could take many seconds over. It must be called before parsing. A body
+ * it refuses is not read, so leaves the budget as it was for the next.
+ */
 export function assertReadable(source: string, budget: ReadingBudget): void {
   // Save makes each line ending one character before it checks, and a renderer may not have.
   const text = source.replace(/\r\n?/g, '\n')
   if (text.length > budget.body) {
-    refuse(`it is longer than ${inFigures(budget.body)} characters. Divide it`)
+    refuse(
+      /data:image\/[^\s)"']{5000}/.test(text)
+        ? `it ${IMAGE_ADVICE}`
+        : `it is longer than ${inFigures(budget.body)} characters. Divide it`,
+    )
   }
-  budget.text -= text.length
-  if (budget.text < 0) refuse('the entry holds too much text in all. Divide it')
+  let charge = text.length + PER_READING
+  const spend = (characters: number) => {
+    charge += characters
+    if (charge > budget.text) refuse('the entry holds too much text in all. Divide it')
+  }
+  spend(0)
 
   let block: Block | undefined
   let worst: Block | undefined
+  let cost = 0
   let cells = 0
   let opened = 0
   const close = () => {
     if (block === undefined) return
-    budget.cost -= costOf(block)
+    spend(PER_BLOCK)
+    cost += costOf(block)
     if (worst === undefined || costOf(block) > costOf(worst)) worst = block
     block = undefined
   }
@@ -120,7 +172,7 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     }
     block ??= {
       line: index + 1,
-      start: line.slice(0, 40),
+      start: line,
       length: 0,
       marks: 0,
       lines: 0,
@@ -138,7 +190,12 @@ export function assertReadable(source: string, budget: ReadingBudget): void {
     if (cells > MAX_CELLS) refuse('it has too many table cells, or "|" characters. Divide it')
   }
   close()
-  if (budget.cost < 0 && worst !== undefined) refuseBlock(worst)
+  if (cost > budget.cost) {
+    if (cost > MAX_COST && worst !== undefined) refuseBlock(worst)
+    refuse('the text before it in the entry leaves too little time to check it. Divide the entry')
+  }
+  budget.text -= charge
+  budget.cost -= cost
 }
 
 /** A syntax-tree node, as far as its size goes. */

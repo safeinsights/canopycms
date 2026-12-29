@@ -27,7 +27,7 @@ export const UNREAD = Symbol('unread')
 export function readMarkdownBody(
   text: string,
   format: MarkdownBodyFormat,
-  budget: ReadingBudget = splicingBudget(),
+  budget: ReadingBudget = splicingBudget(text.length),
 ): MarkdownRoot | typeof UNREAD | undefined {
   try {
     assertReadable(text, budget)
