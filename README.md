@@ -185,7 +185,7 @@ Edit `{appDir}/schemas.ts` with your content types. See [Schema Registry and Ref
 
 ### 5. Protect editor routes
 
-The CMS protects itself, with or without middleware. The API authenticates every request, and the editor handles signed-out users: when the API answers 401 it shows your auth provider's sign-in screen instead of loading, and when a session ends mid-edit it overlays sign-in on the open editor, so unsaved edits survive signing back in as the same user. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own as `editor.SignInComponent` (it receives `EditorSignInProps`).
+The CMS protects itself, with or without middleware. The API authenticates every request; on a 401 the editor shows your auth provider's sign-in screen instead of loading, and when a session ends mid-edit it overlays sign-in on the open editor, so unsaved edits survive for that user alone. If another tab signs someone else in, the editor switches to them. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own `editor.SignInComponent` (`EditorSignInProps`).
 
 `init` generates the same passthrough `middleware.ts` for every auth mode, matching `/edit` and `/api/canopycms`. It carries `clerkMiddleware` (the snippet below) as a comment, to swap in if you want the edge check.
 

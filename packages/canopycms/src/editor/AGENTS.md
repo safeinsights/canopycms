@@ -27,14 +27,14 @@ before splitting it.
 
 ## Signed-out users
 
-`EditorAuthGate` trusts the API's answers, a 401 or an `EDITOR_MODE_MISMATCH` 412; its header comment
+`EditorAuthGate` trusts the API's answers, a 401 or a mismatch 412; its header comment
 holds the rules.
 Three traps outside it:
 
 - A 401 after mount overlays the editor. Never remount it for the same identity; that loses unsaved edits.
 - A user's data in browser storage needs their id in its key (`draftStorageKey`).
-- Only a client the `ApiClientProvider` builds reports every 401. An injected `client` is
-  seen only through the gate's `whoami`.
+- Only a client the `ApiClientProvider` builds names its user and reports refusals. An injected
+  `client` is seen only through the gate's `whoami`.
 
 ## Client-bundle boundary
 
@@ -65,8 +65,7 @@ do not weaken them. `preview-asset-base.ts` holds `assetUrl`'s preview prefix; s
 
 `hooks/README.md` documents the deliberate scope: branches, entries+schema, and comments
 are SWR-backed; the remaining ten data-loading hooks hand-roll
-`useState(loading)` + `useState(error)` + `useEffect`. That split is a real decision, not
-an oversight, but it does mean "the pattern" is not uniform — read the README before
+`useState(loading)` + `useState(error)` + `useEffect`. That split is deliberate — read the README before
 adding a hook so you match the right half.
 
 ## Known state, recorded so it is not rediscovered
