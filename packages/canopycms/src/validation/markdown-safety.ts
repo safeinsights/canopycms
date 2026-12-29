@@ -32,14 +32,13 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { mdxFromMarkdown } from 'mdast-util-mdx'
 import { gfm } from 'micromark-extension-gfm'
-import { mdxjs } from 'micromark-extension-mdxjs'
 
 import type { ContentFormat, EntrySchema, MdxAllowlist } from '../config'
 import { findBodyFieldName } from '../utils/body-field'
 import { flattenGroupFields } from '../utils/flatten-group-fields'
 import { getErrorMessage } from '../utils/error'
 import type { EntryFieldError } from './entry-validator'
-import { traverseFields } from './field-traversal'
+import { appendAll, traverseFields } from './field-traversal'
 import {
   allowlistIdentity,
   isMarkdownField,
@@ -47,9 +46,17 @@ import {
   resolveMdxAllowlist,
 } from './mdx-allowlist'
 import type { MarkdownPolicy, ResolvedMdxAllowlist } from './mdx-allowlist'
-import { assertReasonable, assertReferencesFit } from './mdx-limits'
+import {
+  TooMuchToReadError,
+  assertReadable,
+  assertReasonable,
+  assertReferencesFit,
+  checkingBudget,
+} from './mdx-limits'
+import type { ReadingBudget } from './mdx-limits'
 import { collectDefinitions, nodeIssues } from './mdx-node-policy'
 import type { MdNode, MdxIssue } from './mdx-node-policy'
+import { boundedMdxjs } from './mdx-syntax'
 
 type MarkdownDialect = 'md' | 'mdx'
 
@@ -71,12 +78,20 @@ function checkNode(
   allow: ResolvedMdxAllowlist,
 ): MarkdownSafetyIssue[] {
   const issues: MarkdownSafetyIssue[] = nodeIssues(node, definitions, allow)
-  for (const child of node.children ?? []) issues.push(...checkNode(child, definitions, allow))
+  for (const child of node.children ?? []) appendAll(issues, checkNode(child, definitions, allow))
   return issues
 }
 
-function parse(source: string, dialect: MarkdownDialect, withGfm: boolean): MdNode {
-  const extensions = [...(withGfm ? [gfm()] : []), ...(dialect === 'mdx' ? [mdxjs()] : [])]
+function parse(
+  source: string,
+  dialect: MarkdownDialect,
+  withGfm: boolean,
+  budget: ReadingBudget,
+): MdNode {
+  const extensions = [
+    ...(withGfm ? [gfm()] : []),
+    ...(dialect === 'mdx' ? [boundedMdxjs({ budget, readEsm: false })] : []),
+  ]
   const mdastExtensions = [
     ...(withGfm ? [gfmFromMarkdown()] : []),
     ...(dialect === 'mdx' ? [mdxFromMarkdown()] : []),
@@ -92,15 +107,30 @@ export function findUnsafeMarkdown(
   source: string,
   dialect: MarkdownDialect,
   allow: ResolvedMdxAllowlist = resolveMdxAllowlist(undefined, undefined),
+  budget: ReadingBudget = checkingBudget(),
 ): MarkdownSafetyIssue[] {
   // Line endings are not part of what MDX compiles, and a save may turn CRLF into LF.
   const field = source.replace(/\r\n?/g, '\n')
+  // The same text runs differently as markdown and as MDX, and a field may hold only what its own
+  // allowlist accepts, so both are part of the key.
+  const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
+  // Keyed: a stored field over a limit must not keep the rest of its entry from saving.
+  const unread = (err: TooMuchToReadError): MarkdownSafetyIssue[] => [
+    { message: `This body cannot be checked: ${err.message}`, key },
+  ]
+  try {
+    assertReadable(field, budget)
+  } catch (err: unknown) {
+    if (err instanceof TooMuchToReadError) return unread(err)
+    throw err
+  }
   const parses: MarkdownSafetyIssue[][] = []
   for (const withGfm of [false, true]) {
     let tree: MdNode
     try {
-      tree = parse(field, dialect, withGfm)
+      tree = parse(field, dialect, withGfm, budget)
     } catch (err: unknown) {
+      if (err instanceof TooMuchToReadError) return unread(err)
       return [
         { message: `This MDX does not parse, so it cannot be checked: ${getErrorMessage(err)}` },
       ]
@@ -126,9 +156,6 @@ export function findUnsafeMarkdown(
     if (count > 0) unmatched.set(id(item), count - 1)
     else issues.push(item)
   }
-  // The same text runs differently as markdown and as MDX, and a field may hold only what its own
-  // allowlist accepts, so both are part of the key.
-  const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
   return issues.map((item) => ({ ...item, key }))
 }
 
@@ -143,12 +170,13 @@ function findInValue(
   fieldPath: string,
   value: unknown,
   { dialect, allow }: MarkdownPolicy,
+  budget: ReadingBudget,
 ): MarkdownSafetyFinding[] {
   const values = Array.isArray(value) ? value : [value]
   const findings: MarkdownSafetyFinding[] = []
   values.forEach((item, index) => {
     if (typeof item !== 'string' || item === '') return
-    const issues = findUnsafeMarkdown(item, dialect, allow)
+    const issues = findUnsafeMarkdown(item, dialect, allow, budget)
     if (issues.length === 0) return
     findings.push({
       fieldPath: Array.isArray(value) ? `${fieldPath}[${index}]` : fieldPath,
@@ -173,22 +201,39 @@ export function findMarkdownSafetyIssues(
   const hasBody = format === 'md' || format === 'mdx'
   const bodyName = hasBody ? findBodyFieldName(fields) : undefined
   const findings: MarkdownSafetyFinding[] = []
+  const budget = checkingBudget()
 
   if (hasBody && bodyName !== undefined) {
     const found = flattenGroupFields(fields).find((field) => field.name === bodyName)
     const bodyField = found !== undefined && isMarkdownField(found) ? found : undefined
     const policy = markdownPolicyOf(bodyField, siteAllow, format)
-    if (policy !== undefined) findings.push(...findInValue(bodyName, data[bodyName], policy))
+    if (policy !== undefined)
+      appendAll(findings, findInValue(bodyName, data[bodyName], policy, budget))
   }
 
-  findings.push(
-    ...traverseFields<MarkdownSafetyFinding>(fields, data, ({ field, value, path }) => {
+  appendAll(
+    findings,
+    traverseFields<MarkdownSafetyFinding>(fields, data, ({ field, value, path }) => {
       if (path === bodyName || !isMarkdownField(field)) return []
       const policy = markdownPolicyOf(field, siteAllow)
-      return policy === undefined ? [] : findInValue(path, value, policy)
+      return policy === undefined ? [] : findInValue(path, value, policy, budget)
     }),
   )
   return findings
+}
+
+/** As many fields as an author can act on at once. */
+const MAX_REPORTED = 20
+
+/** The first of `errors`, the last of which says how many more there are. */
+function reported(errors: EntryFieldError[]): EntryFieldError[] {
+  const last = errors[MAX_REPORTED - 1]
+  if (errors.length <= MAX_REPORTED || last === undefined) return errors
+  const more = (errors.length - MAX_REPORTED).toLocaleString('en')
+  return [
+    ...errors.slice(0, MAX_REPORTED - 1),
+    { ...last, message: `${last.message} (and ${more} more fields)` },
+  ]
 }
 
 /** A field with list and block positions dropped, so reordering items keeps a match. */
@@ -207,7 +252,7 @@ function occurrenceOf(finding: MarkdownSafetyFinding): string | undefined {
  * Splits a save's findings into those it adds, which refuse it, and those of a field saved exactly
  * as the stored entry held it, which it keeps. Fields are matched by site and key, one stored field
  * for one saved field, so a second copy of a stored field is refused, as is one moved to a field of
- * another name or allowlist. A finding with an unkeyed issue is never kept.
+ * another name or allowlist. A finding with an unkeyed issue is never kept. Each list is cut short.
  */
 export function splitByStored(
   found: readonly MarkdownSafetyFinding[],
@@ -239,5 +284,5 @@ export function splitByStored(
         : error,
     )
   }
-  return { refused, kept }
+  return { refused: reported(refused), kept: reported(kept) }
 }

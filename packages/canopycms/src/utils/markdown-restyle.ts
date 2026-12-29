@@ -499,7 +499,7 @@ export function restyleMarkdown<T extends MdNode>(
   // The whole restyle first, then halves of it, until each block that does not read back stands
   // alone: about two parses per such block per halving, so the budget covers about five of them
   // spread through 200 blocks. Each parse reads the whole body under the write lock, so past the
-  // budget the restyle keeps what has read back.
+  // budget the restyle keeps what has read back. `readsBack` may stop sooner, for a long body.
   let kept: Edit[] = []
   let best: { text: string; tree: T } | undefined
   let budget = 8 * Math.ceil(Math.log2(changed.length + 1)) + 8
