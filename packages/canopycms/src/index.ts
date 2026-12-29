@@ -30,6 +30,8 @@ export {
   validateAuthContext,
 } from './auth/context-helpers'
 export type { HeadersLike } from './auth/context-helpers'
+/** Clerk or dev auth for the editor, failing closed; the server and the browser each call it. */
+export { editorAuthMode } from './auth/editor-auth-mode'
 export type {
   ContentTreeNode,
   BuildContentTreeOptions,

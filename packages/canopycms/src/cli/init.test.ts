@@ -171,11 +171,17 @@ describe('canopycms init', () => {
     await init(defaultOpts(tmpDir, { authProvider: 'clerk' }))
 
     const canopy = await fs.readFile(path.join(tmpDir, 'app/lib/canopy.ts'), 'utf-8')
-    // Plugin selection must consider the operating mode, not just an env var:
-    // prod picks Clerk even when CANOPY_AUTH_MODE is unset/misspelled/dropped.
-    expect(canopy).toContain("config.server.mode === 'prod' ||")
-    // The old footgun keyed selection on the env var ALONE (dev fallback in prod).
-    expect(canopy).not.toMatch(/authPlugin[:=]\s*\n?\s*process\.env\.CANOPY_AUTH_MODE/)
+    // editorAuthMode takes the resolved mode first, so prod picks Clerk even when
+    // CANOPY_AUTH_MODE is unset or misspelled (auth/editor-auth-mode.test.ts holds the rule).
+    expect(canopy).toContain("import { editorAuthMode } from 'canopycms'")
+    expect(canopy).toMatch(
+      /editorAuthMode\(config\.server\.mode, process\.env\.CANOPY_AUTH_MODE\) === 'clerk'\s+\? createClerkAuthPlugin\(/,
+    )
+
+    const page = await fs.readFile(path.join(tmpDir, 'app/edit/page.tsx'), 'utf-8')
+    expect(page).toContain(
+      'editorAuthMode(config.client().mode, process.env.NEXT_PUBLIC_CANOPY_AUTH_MODE)',
+    )
   })
 
   it('generates passthrough middleware by default', async () => {
