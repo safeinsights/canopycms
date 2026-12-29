@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import type { EntrySchema, MdxAllowlist } from '../../config'
+import type { EntrySchema, MdxAllowlist, MdxPropAllow } from '../../config'
 import { validateEntryFormValue } from '../entry-validator'
 import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../markdown-safety'
-import { resolveMdxAllowlist } from '../mdx-allowlist'
-import { ACCEPTED_MDX, REFUSED_MDX } from './mdx-corpus'
+import { allowlistIdentity, resolveMdxAllowlist } from '../mdx-allowlist'
+import { elementProblems, readStyle } from '../mdx-element-rules'
+import { ACCEPTED_MDX, ORDINARY_BUT_REFUSED_MDX, ORDINARY_MDX, REFUSED_MDX } from './mdx-corpus'
 
 const mdx = (source: string) => findUnsafeMarkdown(source, 'mdx')
 const md = (source: string) => findUnsafeMarkdown(source, 'md')
@@ -56,6 +57,264 @@ describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
 describe('findUnsafeMarkdown: MDX that runs no code is accepted', () => {
   it.each(ACCEPTED_MDX)('accepts %s', (_label, source) => {
     expect(mdx(source)).toEqual([])
+  })
+})
+
+describe('findUnsafeMarkdown: words and names that only look refused', () => {
+  it.each(ORDINARY_MDX)('accepts %s', (source) => {
+    expect(mdx(source)).toEqual([])
+  })
+
+  it.each(ORDINARY_BUT_REFUSED_MDX)('refuses %s all the same', (source) => {
+    expect(mdx(source).length).toBeGreaterThan(0)
+  })
+
+  it('refuses a body whose references would repeat a long address', () => {
+    const [issue] = mdx(`${'[a] '.repeat(600)}\n\n[a]: /${'x'.repeat(2000)}`)
+    expect(issue?.message).toMatch(/too large/)
+  })
+
+  it('tells allowlists apart by the values they list', () => {
+    const identity = (values: string[]) =>
+      allowlistIdentity(resolveMdxAllowlist({ propValues: { Card: { as: values } } }, undefined))
+    expect(identity(['h2'])).toBe(identity(['h2']))
+    expect(identity(['h2'])).not.toBe(identity(['form']))
+  })
+
+  it('takes the values a site lists for a prop, and narrows nothing else', () => {
+    const allow = resolveMdxAllowlist(
+      { propValues: { Heading: { as: ['h2', 'form'], tab: ['style'] } } },
+      undefined,
+    )
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Heading as="form" tab="style" tone="x" />')).toBe(0)
+    expect(issues('<Other variant="note" />')).toBe(0)
+    expect(issues('<Heading as="h3" />')).toBe(1)
+    expect(issues('<Heading opts={{ tab: "style" }} />')).toBe(1)
+    expect(issues('<Other tab="style" />')).toBe(1)
+  })
+
+  it('takes any word in a prop the site says is only text, but no other rule', () => {
+    const allow = resolveMdxAllowlist({ propValues: { Tab: { title: 'text' } } }, undefined)
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Tab title="Style" />')).toBe(0)
+    expect(issues('<Tab title={["script", { a: "style" }]} />')).toBe(0)
+    expect(issues('<Tab title="Overview" />')).toBe(0)
+    expect(issues('<Tab title="javascript:x()" />')).toBe(1)
+    expect(issues('<Tab label="Style" />')).toBe(1)
+  })
+
+  it.each<[string, MdxPropAllow]>([
+    ['any value', true],
+    ['any text', 'string'],
+    ['other values', ['h4', 'x-y']],
+  ])('holds a prop to its listed values where `components` allows %s too', (_label, as) => {
+    const allow = resolveMdxAllowlist(
+      { components: { Box: { props: { as } } }, propValues: { Box: { as: ['h2', 'h4'] } } },
+      undefined,
+    )
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Box as="h4" />')).toBe(0)
+    expect(issues('<Box as="x-y" />')).toBe(1)
+    expect(issues('<Box as="h3" />')).toBe(1)
+  })
+
+  it('still holds a text prop to what `components` allows', () => {
+    const allow = resolveMdxAllowlist(
+      {
+        components: { Tab: { props: { title: { type: 'string', maxLength: 5 } } } },
+        propValues: { Tab: { title: 'text' } },
+      },
+      undefined,
+    )
+    expect(findUnsafeMarkdown('<Tab title="Style" />', 'mdx', allow)).toEqual([])
+    expect(findUnsafeMarkdown('<Tab title="Styles" />', 'mdx', allow)).toHaveLength(1)
+  })
+
+  it("adds a field's listed values to the site's, prop by prop", () => {
+    const allow = resolveMdxAllowlist(
+      { propValues: { Box: { size: ['h3'], tone: ['warm'] }, Tab: { title: 'text' } } },
+      { propValues: { Box: { as: ['h2'], size: ['h4'] }, Card: { tag: ['li'] } } },
+    )
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Box as="h2" size="h3" tone="warm" />')).toBe(0)
+    expect(issues('<Card tag="li" />')).toBe(0)
+    expect(issues('<Tab title="Style" />')).toBe(0)
+    expect(issues('<Box as="h3" />')).toBe(1)
+    expect(issues('<Box size="h4" />')).toBe(1)
+    expect(issues('<Card tag="h2" />')).toBe(1)
+  })
+
+  it('says how to accept a word it refuses, in a way that works', () => {
+    const said = (source: string) =>
+      mdx(source)
+        .map((i) => i.message)
+        .join()
+    expect(said('<Tab title="Style" />')).toMatch(/Reword it.*propValues.*'text'/)
+    expect(said('<Tabs items={["style"]} />')).toMatch(/Reword it.*propValues.*'text'/)
+    expect(said('<Field form="contact" />')).toMatch(/propValues/)
+    expect(said('<Card component="ui/button" />')).toMatch(/propValues.*'text'/)
+    expect(said('<Icon name="close" href="/x" />')).toMatch(/propValues/)
+    const listed = resolveMdxAllowlist(
+      {
+        propValues: {
+          Tabs: { items: 'text' },
+          Field: { form: ['contact'] },
+          Card: { component: ['ui/button'], as: 'text' },
+          Icon: { name: ['close'] },
+        },
+      },
+      undefined,
+    )
+    expect(findUnsafeMarkdown('<Tabs items={["style"]} />', 'mdx', listed)).toEqual([])
+    expect(findUnsafeMarkdown('<Field form="contact" />', 'mdx', listed)).toEqual([])
+    const card = '<Card component="ui/button" as="Date picker" />'
+    expect(findUnsafeMarkdown(card, 'mdx', listed)).toEqual([])
+    expect(findUnsafeMarkdown('<Icon name="close" href="/x" />', 'mdx', listed)).toEqual([])
+  })
+})
+
+describe('elementProblems', () => {
+  it('accepts no address beside a base, frame or form that a browser would follow off the site', () => {
+    const gaps = [
+      '',
+      ' ',
+      '\t',
+      '\n',
+      '\u0001',
+      '/',
+      '\\',
+      '//',
+      '\\\\',
+      '/\\',
+      '/ /',
+      './/',
+      '..//',
+    ]
+    const hosts = [
+      'x.test',
+      'x.test.',
+      'x',
+      '127.0.0.1',
+      '[::1]',
+      'é.test',
+      'x。test',
+      'x%2etest',
+      'text/html,x',
+    ]
+    const starts = [
+      '',
+      'http:',
+      'https:',
+      'HTTPS:',
+      'ht\ttps:',
+      'ftp:',
+      'ws:',
+      'file:',
+      'data:',
+      '?',
+      '#',
+      '..',
+    ]
+    const texts = starts.flatMap((start) =>
+      gaps.flatMap((gap) => hosts.map((host) => `${start}${gap}${host}`)),
+    )
+    const stays = (text: string, page: string) => {
+      try {
+        const url = new URL(text, page)
+        // A web page may open no file, and a data: address with no comma holds nothing.
+        const inert = url.protocol === 'file:' || (url.protocol === 'data:' && !text.includes(','))
+        return inert || url.origin === new URL(page).origin
+      } catch {
+        return true
+      }
+    }
+    const accepted = texts.filter((text) =>
+      ['base', 'embed', 'form', 'frame', 'meta', 'object', 'portal'].some(
+        (tag) =>
+          elementProblems({
+            tag: 'Card',
+            by: 'component',
+            authored: true,
+            filled: false,
+            attributes: [
+              ['kind', tag],
+              ['at', text],
+            ],
+          }).length === 0,
+      ),
+    )
+    expect(accepted).toContain('/x')
+    expect(accepted.length).toBeGreaterThan(20)
+    for (const page of ['http://site.test/a/b', 'https://site.test/a/b']) {
+      expect(accepted.filter((text) => !stays(text, page))).toEqual([])
+      expect(texts.filter((text) => !stays(text, page)).length).toBeGreaterThan(100)
+    }
+  })
+
+  it('names an element with a long name in short in each message', () => {
+    const attributes = Array.from({ length: 50 }, (_, i) => ` on${i}="x"`).join('')
+    const issues = mdx(`<A${'a'.repeat(5000)}${attributes} />`)
+    expect(issues).toHaveLength(50)
+    expect(issues.every(({ message }) => message.length < 200)).toBe(true)
+  })
+
+  it('reads each part of deeply nested children a few times at most', () => {
+    let reads = 0
+    const leaf = new Proxy(['x'], {
+      get: (list, key) => {
+        if (key === '0') reads++
+        return Reflect.get(list, key) as unknown
+      },
+    })
+    let children: unknown = leaf
+    for (let depth = 0; depth < 200; depth++) children = [children]
+    const attributes = [['children', children]] as const
+    elementProblems({ tag: 'A', by: 'component', authored: true, filled: false, attributes })
+    expect(reads).toBeLessThan(10)
+  })
+
+  it('counts a line ending in a style as one character, as save does', () => {
+    const style = 'color:red;\r\n'.repeat(430)
+    expect(readStyle(style, { by: 'browser', authored: true })).toEqual({ color: 'red' })
+  })
+
+  it('reads text that is nearly a host name in time in proportion to its length', () => {
+    const attributes = [
+      ['kind', 'base'],
+      ['at', `${'a.bb?'.repeat(25_000)} x`],
+    ] as const
+    const started = performance.now()
+    elementProblems({ tag: 'A', by: 'component', authored: true, filled: false, attributes })
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  it('reads a long url(…) in a style in time in proportion to its length', () => {
+    const started = performance.now()
+    const background = `url(${' '.repeat(50_000)}`
+    expect(readStyle({ background }, { by: 'browser', authored: true })).toBeUndefined()
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  it.each([
+    ['words', 'base'],
+    ['name', 'all'],
+    ['target', 'x'],
+  ])('reads an element once for each question, however many %s ask it', (name, word) => {
+    let reads = 0
+    const attributes = [[name, Array<string>(1000).fill(word)]] as const
+    const problems = elementProblems({
+      tag: 'Card',
+      by: 'component',
+      authored: true,
+      filled: false,
+      get attributes() {
+        reads++
+        return attributes
+      },
+    })
+    expect(problems).toEqual([])
+    expect(reads).toBeLessThan(10)
   })
 })
 

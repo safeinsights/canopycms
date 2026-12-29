@@ -847,7 +847,10 @@ parse-versus-create-versus-cast conventions.
 - `entry-link-validator.ts` — `validateEntryLinks`, warns on broken `entry:ID` links at save time
 - `markdown-safety.ts` — `findMarkdownSafetyIssues`/`splitByStored`: refuse markdown/MDX that runs code
 - `mdx-allowlist.ts` — `resolveMdxAllowlist` for `mdxAllow`; dependency-free
-- `mdx-node-policy.ts` — `nodeIssues`, the per-node rules save and `mdx/` share; `programLiteral`
+- `mdx-element-rules.ts` — `elementProblems`, what no element may carry, authored or plugin-made
+- `mdx-node-policy.ts` — `nodeIssues`, MDX syntax and allowlist checks save and `mdx/` share
+- `mdx-values.ts` — `programLiteral` and URL schemes, read without running code
+- `mdx-limits.ts` — size and depth limits save and `mdx/` share
 - `deletion-checker.ts` — `findReferencingEntries`, the entries a delete would orphan
 - `block-structural-keys.ts` — which keys of a block item are structure rather than content
 
@@ -857,7 +860,7 @@ parse-versus-create-versus-cast conventions.
 
 - `render-mdx.tsx` — `renderMdx`, `renderMdxAsync`, `requireMdx`
 - `apply-policy.ts` — `refuseInMarkdown` before site plugins, `prepareHtml` after
-- `tree.ts` — `TreeNode`, placeholder nodes, size and depth limits
+- `tree.ts` — `TreeNode`, placeholder nodes
 
 ## Merge Module
 

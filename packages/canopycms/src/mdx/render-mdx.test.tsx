@@ -3,13 +3,20 @@ import { createRequire } from 'node:module'
 import { forwardRef, memo } from 'react'
 import type { ElementType, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { mdxFromMarkdown } from 'mdast-util-mdx'
+import { mdxjs } from 'micromark-extension-mdxjs'
 import remarkGfm from 'remark-gfm'
+import type { Processor } from 'unified'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { mockConsole } from '../test-utils/console-spy'
 import type { MockConsole } from '../test-utils/console-spy'
 import { ACCEPTED_MDX, REFUSED_MDX } from '../validation/__tests__/mdx-corpus'
 import { findUnsafeMarkdown } from '../validation/markdown-safety'
+import { isComponentName, resolveMdxAllowlist } from '../validation/mdx-allowlist'
+import { nodeIssues } from '../validation/mdx-node-policy'
+import { estreeOf, isRecord, programLiteral } from '../validation/mdx-values'
 import { renderMdx, renderMdxAsync, requireMdx } from './index'
 import type { RenderMdxOptions } from './index'
 
@@ -254,6 +261,26 @@ describe('renderMdx: a hostile body', () => {
     expect(result.html).toContain('<li>kept</li>')
   })
 
+  it('keeps a message on one line, with what it quotes cut short', () => {
+    const { issues } = render(`<p id="__A&#10;::error::x&#27;[2J${'y'.repeat(100)}" />`)
+    expect(issues).toHaveLength(1)
+    for (const part of ['\n', '\u001b', 'y'.repeat(60)]) {
+      expect(issues[0]?.message).not.toContain(part)
+    }
+    const spread = nodeIssues(
+      { type: 'mdxJsxFlowElement', name: 'a\n::error::b' },
+      new Map(),
+      resolveMdxAllowlist(undefined, undefined),
+    )
+    expect(spread[0]?.message).not.toContain('\n')
+  })
+
+  it('refuses a node type the policy does not know', () => {
+    const allow = resolveMdxAllowlist(undefined, undefined)
+    expect(nodeIssues({ type: 'mystery' }, new Map(), allow)).toHaveLength(1)
+    expect(nodeIssues({ type: 'paragraph' }, new Map(), allow)).toEqual([])
+  })
+
   it('reports what only the renderer refuses in line order with the rest', () => {
     const { issues } = render('<Missing />\n\n{a()}', { components: {} })
     expect(issues.map((item) => item.line)).toEqual([1, 3])
@@ -283,6 +310,23 @@ describe('renderMdx and the save check', () => {
     expect(result.issues).toEqual([])
     expect(result.html).not.toContain('data-canopy-mdx-blocked')
     await expectInert(result.html)
+  })
+
+  it('combine the allowlists of a field and its site alike', () => {
+    const allow = { propValues: { Box: { as: ['h2'] } }, fragments: false }
+    const fieldAllow = { propValues: { Box: { size: ['h3'] } }, fragments: true }
+    const saved = resolveMdxAllowlist(fieldAllow, allow)
+    for (const [body, count] of [
+      ['<Box as="h2" size="h3" />', 0],
+      ['<Box as="h4" />', 1],
+      ['<Box size="h4" />', 1],
+      ['<>x</>', 0],
+    ] as const) {
+      expect(
+        renderMdx(body, { components: { Box: Spread }, allow, fieldAllow }).issues,
+      ).toHaveLength(count)
+      expect(findUnsafeMarkdown(body, 'mdx', saved)).toHaveLength(count)
+    }
   })
 
   it('share one allowlist', () => {
@@ -338,8 +382,34 @@ describe('renderMdx: literal props', () => {
   })
 
   it('reads a bare prop as true and keeps a prop name as written', () => {
-    render('<Callout open class="a" tab-index="2" />')
-    expect(given[0]).toEqual({ open: true, class: 'a', 'tab-index': '2' })
+    render('<Callout open class="a" stroke-width="2" />')
+    expect(given[0]).toEqual({ open: true, class: 'a', 'stroke-width': '2' })
+  })
+
+  it('gives a component its style as React takes it, and other text as it is', () => {
+    const styles: unknown[] = []
+    const Card = ({ style }: { style?: unknown }) => {
+      styles.push(style)
+      return null
+    }
+    const { issues } = render('<Card style="color: red" />\n\n<Card style="compact" />', {
+      components: { Card },
+    })
+    expect(issues).toEqual([])
+    expect(styles).toEqual([{ color: 'red' }, 'compact'])
+  })
+
+  it("accepts a tag the site's allowlist lists for a prop", () => {
+    const allow = { components: { Callout: { props: { as: ['form'], kind: ['style'] } } } }
+    const { issues } = renderMdx('<Callout as="form" kind="style" />', { components, allow })
+    expect(issues).toEqual([])
+    expect(renderMdx('<Callout as="form" kind="style" />', site).issues).toHaveLength(2)
+    expect(
+      render('<Callout opts={{ kind: "style" }} />', {
+        components,
+        allow: { components: { Callout: { props: { kind: ['style'], opts: true } } } },
+      }).issues,
+    ).toHaveLength(1)
   })
 
   it('passes neither key nor ref, which React would take for its own', () => {
@@ -493,12 +563,11 @@ describe('renderMdx: plugins', () => {
     ['a base element', element('base', { href: 'https://evil.example/' })],
     ['a script URL', element('a', { href: 'java\tscript:pwned()' })],
     ['a handler', element('img', { src: 'x', onError: 'pwned()' })],
-    ['a frame document', element('iframe', { srcDoc: '<script>pwned()</script>' })],
+    ['a frame', element('iframe', { src: 'https://video.example/1' })],
+    ['a style element', element('style', {})],
+    ['a frame document', element('p', { srcDoc: '<script>pwned()</script>' })],
     ['inner HTML', element('p', { dangerouslySetInnerHTML: { __html: '<img onerror=pwned()>' } })],
-    [
-      'an animated link target',
-      element('animate', { attributeName: 'xlink:href', values: 'javascript:pwned()' }),
-    ],
+    ['an animated link target', element('animate', { attributeName: 'xlink:href' })],
     ['an MDX expression', { type: 'mdxTextExpression', value: 'pwned()' }],
     ['an MDX import', { type: 'mdxjsEsm', value: 'pwned()' }],
   ])('cannot bring in %s', async (_label, node) => {
@@ -507,12 +576,24 @@ describe('renderMdx: plugins', () => {
     await expectInert(result.html)
   })
 
+  it('may name a component of the site for what they could not make themselves', () => {
+    const css = '#m{fill:red}'
+    const toComponent = () => (tree: HtmlNode) => {
+      const style = { ...element('Drawing', {}), children: [{ type: 'text', value: css }] }
+      tree.children = [{ ...element('svg', { id: 'm' }), children: [style] }]
+    }
+    const Drawing = ({ children }: { children?: ReactNode }) => <style>{children}</style>
+    const result = render('x', { components: { Drawing }, rehypePlugins: [toComponent] })
+    expect(result.issues).toEqual([])
+    expect(result.html).toBe(`<svg id="m"><style>${css}</style></svg>`)
+  })
+
   it('may add their own elements, attributes and functions', () => {
     const onClick = () => undefined
     const result = render('x', {
       components,
       rehypePlugins: [
-        adding(element('iframe', { src: 'https://video.example/1', dataId: '1', onClick })),
+        adding(element('video', { src: 'https://video.example/1', dataId: '1', onClick })),
         adding(element('img', { src: 'data:image/svg+xml,<svg/>', alt: 'JavaScript: a primer' })),
       ],
     })
@@ -541,13 +622,59 @@ describe('renderMdx: plugins', () => {
     expect(result.issues).toHaveLength(1)
   })
 
-  it('that set an id from a heading such as __init__ keep it', () => {
-    const slug = () => (tree: HtmlNode) => {
-      for (const child of tree.children ?? []) child.properties = { id: '__init__' }
-    }
-    const result = render('# `__init__`', { components, rehypePlugins: [slug] })
+  it("leave a heading or link that is a tag's name alone where the site maps it", () => {
+    const properties = { id: 'style', dataTheme: 'base', className: ['link'], dataTitle: 'Script' }
+    const result = render('x', {
+      components: { h2: 'h2', a: 'a' },
+      rehypePlugins: [adding(element('h2', properties)), adding(element('a', { href: 'style' }))],
+    })
     expect(result.issues).toEqual([])
-    expect(result.html).toContain('id="__init__"')
+  })
+
+  it.each(['__init__', 'gtag'])('that set the id %s from a heading keep it', (id) => {
+    const slug = () => (tree: HtmlNode) => {
+      for (const child of tree.children ?? []) child.properties = { id }
+    }
+    const result = render(`# ${id}`, { components, rehypePlugins: [slug] })
+    expect(result.issues).toEqual([])
+    expect(result.html).toContain(`id="${id}"`)
+  })
+
+  it("may align a table's cells, but not style them so", () => {
+    const cell = (align: string) =>
+      render('x', { components, rehypePlugins: [adding(element('td', { align }))] }).issues
+    expect(cell('right')).toEqual([])
+    expect(cell('left;position:fixed')).toHaveLength(1)
+  })
+
+  it('may name a link after a heading, but no picture after a member of the document', () => {
+    const named = (tagName: string, properties: Record<string, unknown>) =>
+      render('x', { components, rehypePlugins: [adding(element(tagName, properties))] }).issues
+    expect(named('a', { name: 'forms', href: '/x#forms' })).toEqual([])
+    expect(named('img', { name: 'forms' })).toHaveLength(1)
+  })
+
+  it('may add syntax of their own, judged as the HTML it becomes', () => {
+    const syntax = (tagName: string) => () => (tree: { children: unknown[] }) => {
+      tree.children.push({ type: 'math', data: { hName: tagName } })
+    }
+    const math = (tagName: string) =>
+      function (this: Processor) {
+        this.data().fromMarkdownExtensions = [{ transforms: [syntax(tagName)()] }]
+      }
+    const run = (tagName: string) =>
+      render('x', { components, remarkPlugins: [math(tagName)] }).issues
+    expect(run('code')).toEqual([])
+    expect(run('script')).toHaveLength(1)
+  })
+
+  it('may lay parts out, but not over the page, and set no directive', () => {
+    const style = (position: string) =>
+      render('x', { components, rehypePlugins: [adding(element('i', { style: { position } }))] })
+    expect(style('absolute').issues).toEqual([])
+    expect(style('fixed').issues).toHaveLength(1)
+    const directive = adding(element('i', { dataHxOnLoad: 'pwned()' }))
+    expect(render('x', { components, rehypePlugins: [directive] }).issues).toHaveLength(1)
   })
 
   it('cannot lose content silently: raw HTML and unknown nodes are issues', () => {
@@ -726,11 +853,21 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     ['an element in a nested tree', made('p', 'nested')],
     ['an element a plugin returns as the whole tree', made('em', 'returned')],
     ['a component a plugin returns as the whole tree', made('Callout', 'returned')],
+    ['an object prop', (properties) => authored('Callout')({ opts: properties })],
+    ['an object in a list in a prop', (properties) => authored('Callout')({ a: [[properties]] })],
   ]
   const rules: Array<[string, Properties]> = [
     ['a script URL', { href: 'javascript:pwned()' }],
+    ['a script URL later in a srcset', { srcSet: '/a.png 1x, javascript:pwned() 2x' }],
     ['a script URL behind a tab', { src: 'java\tscript:pwned()' }],
     ['a handler', { onclick: 'pwned()' }],
+    ['a handler as a list', { onclick: ['pwned()'] }],
+    ['a handler as a list in a list', { onfocus: [['pwned()']] }],
+    ['a directive as a list', { 'x-init': ['pwned()'] }],
+    ['a window as a list', { target: ['_top'] }],
+    ['an id as a list', { id: ['__NEXT_DATA__'] }],
+    ['a script URL as a list', { href: ['javascript:pwned()'] }],
+    ['a data: page as a list', { href: ['data:text/html,x'] }],
     ['a handler as React spells it', { onClick: 'pwned()' }],
     ['a frame document', { srcDoc: '<script>pwned()</script>' }],
     ['inner HTML', { innerHTML: '<img src=x onerror=pwned()>' }],
@@ -746,12 +883,188 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     ['a script URL inside an object', { opts: { link: 'javascript:pwned()' } }],
     ['a constructor object', { constructor: { prototype: { polluted: 1 } } }],
     ['an unusable style', { style: 'color' }],
+    ['a script by a prop of any name', { tag: 'script' }],
+    ['a style by a prop of any name', { el: 'STYLE' }],
+    ['a frame by a prop of any name', { wrapperTag: 'iframe' }],
+    ...['Link', 'Style', 'Object', 'form', 'frame', 'base'].map((tag): [string, Properties] => [
+      `${tag} to render as`,
+      { as: tag },
+    ]),
+    ...['__next_f', '__NEXT_DATA__', 'webpackChunk_N_E', 'TURBOPACK', 'dataLayer'].map(
+      (id): [string, Properties] => [`the id ${id}`, { ID: id }],
+    ),
+    ['the top window', { target: '_TOP' }],
+    ['the parent window, padded', { target: '\t_parent' }],
+    ['an opener', { rel: 'nofollow opener' }],
+    ...['x-init', 'x-on:click', 'hx-on:click', 'data-hx-on:click', 'v-html', 'ng-init'].map(
+      (name): [string, Properties] => [name, { [name]: 'pwned()' }],
+    ),
+    ...['_', 'wire:click', 'x:init', 'data-bind', 'data-on-click', 'up:x'].map(
+      (name): [string, Properties] => [`${name} as a directive`, { [name]: 'pwned()' }],
+    ),
+    ['a script by a prop that is usually text', { size: 'script' }],
+    ['a script by a title', { title: ' Script ' }],
+    ['a script by a data attribute', { 'data-tag': 'script' }],
+    ['a script by an item of a list', { tags: ['h1', 'script'] }],
+    ['a base with an address off the site', { size: 'base', href: 'https://x.test/' }],
+    ['an embed with an address', { kind: 'EMBED', src: '/x' }],
+    ['a form with an address', { kind: 'form', action: '/x' }],
+    ['a form elsewhere on the page', { form: 'login' }],
+    ['a form sent elsewhere', { formAction: '/x' }],
+    ['a stylesheet by rel', { rel: 'StyleSheet' }],
+    ['a refresh', { httpEquiv: 'refresh' }],
+    ...['B:0', 'S:1', '_N_E', 'webpackJsonp', 'gtag'].map((id): [string, Properties] => [
+      `the id ${id}`,
+      { id },
+    ]),
+    ['a window by name, beside a link', { href: '/x', target: 'editor' }],
+    ['an animation of a target', { attributeName: 'target' }],
+    ['a data: page', { href: 'data:text/html,x' }],
+    ['a blob: page', { href: 'blob:https://x.test/1' }],
+    ['a handler no list names', { onwebkitmouseforcedown: 'pwned()' }],
+    ['a fixed style', { style: { position: 'fixed' } }],
+    ['a sticky style', { style: 'POSITION: sticky !important' }],
+    ['a second declaration in a value', { style: { color: 'red;position:fixed' } }],
+    ['an escaped position', { style: { position: 'f\\69xed' } }],
+    ['an escaped style name', { style: { 'pos\\69tion': 'fixed' } }],
+    ['a broken string in a style', { style: { content: '"a\n;position:fixed"' } }],
+    ['a style the browser throws on', { style: { length: 1 } }],
+    ...['values', 'to', 'from', 'by'].flatMap(
+      (name): Array<[string, Properties]> => [
+        [`a script URL first in ${name}`, { [name]: 'javascript:pwned();#' }],
+        [`a script URL later in ${name}`, { [name]: '#; java\tscript:pwned()' }],
+      ],
+    ),
+    ['a script URL later in a list of values', { VALUES: ['#', '#;javascript:pwned()'] }],
+    ...[
+      'href',
+      ' HREF ',
+      'xlink:href',
+      'x:Href',
+      'src',
+      'action',
+      'onclick',
+      'onBegin',
+      ' onclick ',
+      ' style',
+      'style',
+      'srcdoc',
+    ].map((target): [string, Properties] => [`animating ${target}`, { attributeName: target }]),
+    ['animating a link, in lower case', { attributename: 'href' }],
+    ...[
+      'animate',
+      'set',
+      'ANIMATE',
+      'animateTransform',
+      'animateMotion',
+      'discard',
+      'svg:animate',
+    ].map((tag): [string, Properties] => [`${tag} to render as`, { as: tag }]),
   ]
-  // A component given `style` as a string gets the string, as in MDX.
-  const exempt = new Set(['a component: an unusable style'])
+  // What a route may accept, because nothing there reads it: an ordinary attribute of a tag as a URL
+  // or a tag name, and in an object, names that matter only on an element.
+  const anyProp = [
+    'a javascript: URL in any prop',
+    'a vbscript: URL in any prop',
+    'a javascript: URL in a static template literal',
+    'a javascript: URL after a byte order mark',
+    'a script URL later in a value of any name',
+  ]
+  // These name the tag in a prop that says it is one.
+  const byTag = REFUSED_MDX.filter(([, body]) => body.startsWith('<Card tag=')).map(
+    ([rule]) => rule,
+  )
+  const anyTag = [
+    ...byTag,
+    'a script by a prop of any name',
+    'a style by a prop of any name',
+    'a frame by a prop of any name',
+    'a component told so in another case',
+    'a script by a prop that is usually text',
+    'a script by a title',
+    'a script by a data attribute',
+    'a script by an item of a list',
+    'a base with an address off the site',
+    'a base tag with an address off the site',
+    'a base beside a repeated address',
+    'a base beside an address in an object',
+    'the top window under any name',
+    'a named window beside an address of any name',
+    'an object with a renamed address',
+    'an embed with a renamed address',
+    'a frame with a renamed address',
+    'the page itself by a size',
+    'a picture named as a member of the document',
+    'another named so',
+    'a picture named so, beside a file',
+    'an embed with an address',
+    'a frame with an address',
+    'a form with an address',
+    'a form elsewhere on the page',
+    'a window by name, beside a link',
+    'a named window on a component that links',
+    'the page itself by a list component',
+    'a control elsewhere on the page',
+    'a tag name that is none',
+    'a list as a tag name',
+  ]
+  const inObjects = [
+    'the is prop',
+    'a data: page',
+    'a data: page as a list',
+    'a blob: page',
+    'a prop named as an object method',
+    'up:x as a directive',
+    'a tag name that is none',
+    'a list as a tag name',
+    'an object as children',
+    'a picture named as a member of the document',
+    'another named so',
+    'a picture named so, beside a file',
+  ]
+  const otherStyle = 'a style in another spelling'
+  // The slug of a heading so called.
+  const slug = 'the id gtag'
+  const styleKey = 'a handler in a style object'
+  // Under these names a component for a tag reads an ordinary word.
+  const anyWord = anyTag.filter(
+    (rule) => !byTag.includes(rule) && !/any name|another prop/.test(rule),
+  )
+  const inertOn: Record<string, string[]> = {
+    'a tag written out': [...anyTag, otherStyle, styleKey],
+    "a plugin's tag": [...anyProp, ...anyTag, otherStyle, styleKey, slug],
+    'an element in a nested tree': [...anyProp, ...anyTag, otherStyle, styleKey, slug],
+    "a plugin's tag that the site maps": [
+      'a vbscript: URL in any prop',
+      'a script URL later in a value of any name',
+      'a component told so in another case',
+      ...anyWord,
+      otherStyle,
+      slug,
+    ],
+    'an element a plugin returns as the whole tree': [
+      'a vbscript: URL in any prop',
+      'a script URL later in a value of any name',
+      'a component told so in another case',
+      ...anyWord,
+      otherStyle,
+      slug,
+    ],
+    "a plugin's element named after a component": [otherStyle],
+    "a plugin's element with a name of the site's": [otherStyle, slug],
+    'a component a plugin returns as the whole tree': [otherStyle],
+    'an object prop': inObjects,
+    'an object in a list in a prop': inObjects,
+  }
+  // Text that is no declaration is some other prop.
+  const exempt = new Set([
+    'a component: an unusable style',
+    'an object prop: an unusable style',
+    'an object in a list in a prop: an unusable style',
+  ])
   const cells = routes.flatMap(([route, run]) =>
     rules
-      .filter(([rule]) => !exempt.has(`${route}: ${rule}`))
+      .filter(([rule]) => !exempt.has(`${route}: ${rule}`) && !inertOn[route]?.includes(rule))
       .map(([rule, properties]) => [`${rule} on ${route}`, run, properties] as const),
   )
 
@@ -762,10 +1075,65 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     await expectInert(result.html)
   })
 
+  /** The literal props of a corpus body that is one component and nothing else. */
+  const propsOf = (body: string): Properties | undefined => {
+    let tree: { children: unknown[] }
+    try {
+      tree = fromMarkdown(body, { extensions: [mdxjs()], mdastExtensions: [mdxFromMarkdown()] })
+    } catch {
+      return undefined
+    }
+    const [only, ...rest] = tree.children
+    const element = isRecord(only) && only.type === 'paragraph' ? only.children : [only]
+    const node: unknown = Array.isArray(element) && element.length === 1 ? element[0] : undefined
+    if (rest.length > 0 || !isRecord(node) || !Array.isArray(node.attributes)) return undefined
+    if (typeof node.name !== 'string' || !isComponentName(node.name)) return undefined
+    // A refused child is no matter of the props.
+    const children: unknown[] = Array.isArray(node.children) ? node.children : []
+    if (!children.every((child) => isRecord(child) && child.type === 'text')) return undefined
+    const properties: Array<[string, unknown]> = []
+    for (const attribute of node.attributes) {
+      if (!isRecord(attribute) || typeof attribute.name !== 'string') return undefined
+      const { name, value } = attribute
+      const literal = isRecord(value) ? programLiteral(estreeOf(value)) : { value: value ?? true }
+      if (literal === undefined) return undefined
+      properties.push([name, literal.value])
+    }
+    // Unlike an assignment, this makes `__proto__` a property like any other.
+    return Object.fromEntries(properties)
+  }
+  const replayed = REFUSED_MDX.flatMap(([label, body]) => {
+    const properties = propsOf(body)
+    return properties === undefined ? [] : [[label, properties] as const]
+  })
+  const replays = routes.flatMap(([route, run]) =>
+    replayed
+      .filter(([label]) => !inertOn[route]?.includes(label))
+      .map(([label, properties]) => [`${label} on ${route}`, run, properties] as const),
+  )
+
+  it('replays the component cases of the shared corpus', () => {
+    expect(replayed.length).toBeGreaterThan(20)
+  })
+
+  it.each(replays)('refuses the corpus case %s', async (_label, run, properties) => {
+    const result = run(properties)
+    expect(result.issues.length).toBeGreaterThan(0)
+    await expectInert(result.html)
+  })
+
   it.each(routes)('accepts ordinary attributes on %s', (_label, run) => {
-    const { issues } = run({ title: 'JavaScript', id: '__init__', as: 'Link', lang: 'en' })
+    const { issues } = run({
+      title: 'JavaScript',
+      id: 'init__',
+      as: 'section',
+      lang: 'en',
+      attributeName: 'opacity',
+      values: '0;1;0',
+      to: '#section; more',
+    })
     // Only a tag written out is held to a list of attributes.
-    expect(issues).toHaveLength(run === routes[0]?.[1] ? 1 : 0)
+    expect(issues).toHaveLength(run === routes[0]?.[1] ? 4 : 0)
   })
 
   it.each(['svg:script', 'x:SCRIPT', 'a:b:c'])('refuses the prefixed tag %s', (tag) => {
