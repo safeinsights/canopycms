@@ -902,11 +902,12 @@ in `server.ts` and `client.ts`. See
 - `error.ts` — `getErrorMessage`, `isNodeError`, `isNotFoundError`, `isFileExistsError`, plus `sanitizeErrorMessage` and `redactCredentials`
 - `debug.ts` — `createDebugLogger`
 - `request-timing.ts` — per-request latency under `CANOPYCMS_DEBUG=true`: `runWithRequestTiming`, `timeRequestPhase`, one `[CanopyCMS:timing]` line
-- `logger.ts` — process-scoped logger shared by the worker and the Lambda
+- `logger.ts` — process-scoped logger for worker and Lambda
 - `format.ts` — content format helpers: `getFormatExtension`, `isDataOnlyFormat`
 - `atomic-write.ts` — atomic writes via temp file plus rename, for NFS and EFS
 - `content-serialize.ts` — `serializeYaml` / `serializeFrontmatter`, source-preserving writes; `serializeEntry` dispatches by format
 - `calendar-day.ts` — `date` values
+- `markdown-parse.ts` — `readMarkdownBody`, `parseMarkdownBody`, `UNREAD`: md/mdx body parser
 - `markdown-body-splice.ts` — `preserveMarkdownSource`, its body half
 - `markdown-restyle.ts` — `restyleMarkdown`: edited blocks to Prettier's markers, in place
 - `yaml-source-splice.ts` — `spliceSource`, its YAML half
