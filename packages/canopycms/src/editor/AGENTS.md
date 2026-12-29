@@ -55,7 +55,7 @@ or example-app styling, and do not leak editor CSS outward.
 ## Preview bridge
 
 `preview-bridge.tsx` is the `postMessage` contract between the editor and a host app's
-preview iframe (draft updates, click-to-focus, highlight, reveal) plus the host-page hooks;
+preview iframe (drafts, click-to-focus, highlight, reveal, no view) plus the host-page hooks;
 `PreviewFrame.tsx` is the editor's side; `PreviewPane.tsx` and `PreviewToolbarTools.tsx` add its toolbar. `preview-error-boundary.tsx` and `preview-body.tsx` are host-page helpers over its `reportError`. _Adopters' public pages_ import the bridge via
 `canopycms/preview`, so its message names and payload shapes are a public contract. `isTrustedEditorMessage`/`resolveMessageOrigin` are the origin checks —
 do not weaken them. `preview-asset-base.ts` holds `assetUrl`'s preview prefix; see its header.

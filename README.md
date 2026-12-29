@@ -1394,6 +1394,8 @@ editor: {
 
 **Preview URLs.** The pane loads each entry's `urlPath` with `?branch=`. `previewBase` overrides it by a root entry's path (the whole route), else collection path or name (plus the slug); `false` means no page, and the pane says so. `previewPrefix` precedes every route. Both get `basePath` and `trailingSlash`. An absolute `previewBase` skips the prefix, `basePath` and `trailingSlash`; an absolute prefix skips `basePath`.
 
+**Switching previews off.** `preview: false` switches off every preview, whatever `previewBase` says; `preview: { entryTypes: { author: false } }` one type's; `preview: { default: false, entryTypes: { post: true } }` all but one's. The most specific rule wins: a root entry's own `previewBase` key, then `entryTypes`, then its collection's `previewBase` key, then `default`. Unlike `previewBase: false`, off doesn't say the entry has no page, so its URL still shows.
+
 **Your root layout.** The editor route renders inside your root layout but takes the whole window: it draws over your layout's header and footer, hides them, takes them out of the Tab order and stops the page scrolling. Their scripts still run, so keep analytics, consent banners and global fetches out of the editor route with a route group for the public site, or `isEditorPath(usePathname())` from `canopycms` (`/edit` and below). Code that sees asset requests passes `{ assetPrefix: '/edit-assets' }` to count the editor's chunks too. Only what your root layout's React tree has rendered at mount is hidden: chrome from another React root, a non-React widget or chrome streamed in later stays visible.
 
 ### Custom Field Renderers
@@ -1763,7 +1765,7 @@ export const PostPreview = withCanopyPreview(PostView) // from canopycms-next/pr
 export default createPreviewPage({ views: { post: PostPreview, doc: DocPreview } })
 ```
 
-It reads from the editor's `?branch=` under the request's ACLs, never creating a branch. Anonymous requests, anything unreadable, an entry type with no view, and every request on a `deployedAs: 'static'` deployment are 404s. Public pages render the same `<PostPreview initialData={data} />`. Wrap views in a `'use client'` module, never in server code. Serve the route with `frame-ancestors 'self'`, not `X-Frame-Options: DENY`, so the editor can frame it.
+It reads from the editor's `?branch=` under the request's ACLs, never creating a branch. Anonymous requests, anything unreadable, and every request on a `deployedAs: 'static'` deployment are 404s. An entry type with no view needs no config: one of your other `withCanopyPreview` views tells the editor, which says "No preview for this entry." Public pages render the same `<PostPreview initialData={data} />`. Wrap views in a `'use client'` module, never in server code. Serve the route with `frame-ancestors 'self'`, not `X-Frame-Options: DENY`, so the editor can frame it.
 
 **Site header and footer.** Views preview without your site's chrome. Pass `layout` to wrap every view, and render the chrome when `chrome` is true: `createPreviewPage({ layout: ({ children, chrome }) => (chrome ? <SiteChrome>{children}</SiteChrome> : children), views })`. The editor's "Show site header and footer" toggle sets it (`?chrome=1`, only under `previewPrefix`); without a `layout` the toggle never appears. If the layout fails, the editor previews without chrome and says so. A layout also gets `branch` and `entry`: build navigation from the previewed branch with `onBranch(branch).buildContentTree()`.
 

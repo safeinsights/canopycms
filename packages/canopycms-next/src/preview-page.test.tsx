@@ -161,14 +161,62 @@ describe('createPreviewPageFor', () => {
     expect(getCanopy).not.toHaveBeenCalled()
   })
 
-  it.each(['author', 'constructor', 'toString', '__proto__'])(
-    'is a 404 for an entry type with no view of its own: %s',
-    async (entryType) => {
-      readByUrlPath.mockResolvedValue(entry(entryType))
+  describe('for an entry type with no view', () => {
+    const page = (options: Parameters<typeof createPreviewPageFor>[1], deployedAs?: 'static') =>
+      createPreviewPageFor(getCanopy, options, { deployedAs })({
+        params: Promise.resolve({ path: ['authors', 'alice'] }),
+        searchParams: Promise.resolve({ chrome: '1' }),
+      }) as Promise<ReactElement<Record<string, unknown>>>
 
-      await expect(render(['authors', 'alice'])).rejects.toThrow(NOT_FOUND)
-    },
-  )
+    it.each(['author', 'constructor', 'toString', '__proto__'])(
+      'has a view say so, with none of the entry in it: %s',
+      async (entryType) => {
+        readByUrlPath.mockResolvedValue(entry(entryType, { secret: 'data' }))
+
+        const element = await page({ views, editorOrigin: 'https://cms.example.com' })
+
+        expect(element.type).toBe(PostView)
+        expect(element.props).toEqual({
+          initialData: undefined,
+          editorOrigin: 'https://cms.example.com',
+          previewNoView: true,
+        })
+      },
+    )
+
+    it("uses a loader pair's view without its loader, and no layout", async () => {
+      readByUrlPath.mockResolvedValue(entry('author'))
+      const load = vi.fn(() => ({ related: [] }))
+      const layout = vi.fn(({ children }: { children: ReactNode }) => children)
+
+      const element = await page({
+        views: { post: previewView({ view: PostView, load }) },
+        layout,
+      })
+
+      expect(element.type).toBe(PostView)
+      expect(element.props.previewNoView).toBe(true)
+      expect(load).not.toHaveBeenCalled()
+    })
+
+    it('is a 404 when there is no view at all to say so', async () => {
+      readByUrlPath.mockResolvedValue(entry('author'))
+      await expect(page({ views: {} })).rejects.toThrow(NOT_FOUND)
+    })
+
+    it('says nothing of an entry the viewer cannot read, or to an anonymous viewer', async () => {
+      readByUrlPath.mockResolvedValue(null)
+      await expect(page({ views })).rejects.toThrow(NOT_FOUND)
+      readByUrlPath.mockResolvedValue(entry('author'))
+      anonymously()
+      await expect(page({ views })).rejects.toThrow(NOT_FOUND)
+    })
+
+    it("is still a 404 on a deployedAs: 'static' deployment", async () => {
+      readByUrlPath.mockResolvedValue(entry('author'))
+      await expect(page({ views }, 'static')).rejects.toThrow(NOT_FOUND)
+    })
+  })
 })
 
 describe('createPreviewPageFor with a layout', () => {
@@ -347,7 +395,7 @@ describe('createPreviewPageFor with a loader', () => {
       readByUrlPath.mockResolvedValue(entry('author'))
       const load = vi.fn(() => ({ related: [] }))
 
-      await expect(pageWith(load)(props(['authors', 'alice']))).rejects.toThrow(NOT_FOUND)
+      await pageWith(load)(props(['authors', 'alice']))
       expect(load).not.toHaveBeenCalled()
     })
 
