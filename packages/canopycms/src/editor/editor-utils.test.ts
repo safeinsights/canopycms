@@ -1497,12 +1497,16 @@ describe('isPreviewOn', () => {
     route: buildPreviewRoute(entry, context),
   })
 
-  it('previews everything but `previewBase: false` with no `preview` set', () => {
+  it('leaves it to the entry having a page with no rules in `preview`', () => {
     expect(isPreviewOn(post, {})).toBe(true)
     expect(isPreviewOn(post, { preview: true })).toBe(true)
     expect(isPreviewOn(post, { preview: {} })).toBe(true)
-    expect(isPreviewOn(post, { previewBaseByCollection: { posts: false } })).toBe(false)
-    expect(isPreviewOn(post, { previewBaseByCollection: { posts: '' } })).toBe(true)
+    const previewBaseByCollection = { posts: false as const }
+    expect(both(post, { previewBaseByCollection })).toEqual({ on: true, route: undefined })
+    expect(both(post, { preview: {}, previewBaseByCollection })).toEqual({
+      on: false,
+      route: undefined,
+    })
   })
 
   it('takes the entry over the type, the type over the collection, and that over the default', () => {

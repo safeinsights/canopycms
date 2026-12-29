@@ -435,4 +435,19 @@ describe('an entry with no preview', () => {
     await api.release(hello, 'Hello title')
     await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
   })
+
+  it("frames a host-supplied entry's own `previewSrc` over its collection's `false`", async () => {
+    // The list never answers, so the host's entry is the one open.
+    const api = stubApi()
+    const answer = vi.mocked(fetch).getMockImplementation()
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      String(input).includes('/entries') ? new Promise(() => {}) : answer!(input, init),
+    )
+    renderEditor({
+      entries: [{ ...hello, previewSrc: '/custom' }],
+      previewBaseByCollection: { posts: false },
+    })
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe('/custom'))
+  })
 })

@@ -447,7 +447,8 @@ export interface CanopyEditorConfig {
    * in a collection whose `previewBase` is `false` previews at its own `urlPath`.
    *
    * Unlike `previewBase: false`, off does not say the entry has no page: the editor still shows
-   * its URL. A type missing from `createPreviewPage`'s `views` needs no rule here.
+   * its URL. A type missing from `createPreviewPage`'s `views` needs no rule here, and a host's own
+   * `renderPreview` ignores this.
    */
   preview?: EditorPreviewConfig
   onAccountClick?: () => void

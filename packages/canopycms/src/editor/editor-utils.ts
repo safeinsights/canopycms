@@ -135,21 +135,22 @@ const previewTypeRule = (
 }
 
 /**
- * Whether the pane previews an entry, by the precedence `CanopyEditorConfig.preview` states. Off
- * says nothing of the entry's page: its route still shows wherever the editor names it.
+ * Whether the pane previews an entry that has a page, by the precedence `CanopyEditorConfig.preview`
+ * states. An entry with none has no `previewSrc` to frame, so without rules in `preview` that alone
+ * decides. Off says nothing of the entry's page: its route still shows wherever the editor names it.
  */
 export const isPreviewOn = (
   entry: PreviewEntry,
   context: PreviewContext & { contentRoot?: string },
 ): boolean => {
   const { preview } = context
-  if (preview === false) return false
+  if (typeof preview !== 'object') return preview !== false
   const bases = previewBasesFor(entry, context)
   if (bases.entry !== undefined) return bases.entry !== false
   const byType = previewTypeRule(preview, entry.entryType)
   if (byType !== undefined) return byType
   if (bases.collection !== undefined) return bases.collection !== false
-  return typeof preview === 'object' ? (preview.default ?? true) : true
+  return preview.default ?? true
 }
 
 /**
