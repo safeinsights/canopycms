@@ -51,7 +51,7 @@ import {
   assertReadable,
   assertReasonable,
   assertReferencesFit,
-  readingBudget,
+  checkingBudget,
 } from './mdx-limits'
 import type { ReadingBudget } from './mdx-limits'
 import { collectDefinitions, nodeIssues } from './mdx-node-policy'
@@ -107,7 +107,7 @@ export function findUnsafeMarkdown(
   source: string,
   dialect: MarkdownDialect,
   allow: ResolvedMdxAllowlist = resolveMdxAllowlist(undefined, undefined),
-  budget: ReadingBudget = readingBudget(),
+  budget: ReadingBudget = checkingBudget(),
 ): MarkdownSafetyIssue[] {
   // Line endings are not part of what MDX compiles, and a save may turn CRLF into LF.
   const field = source.replace(/\r\n?/g, '\n')
@@ -201,7 +201,7 @@ export function findMarkdownSafetyIssues(
   const hasBody = format === 'md' || format === 'mdx'
   const bodyName = hasBody ? findBodyFieldName(fields) : undefined
   const findings: MarkdownSafetyFinding[] = []
-  const budget = readingBudget()
+  const budget = checkingBudget()
 
   if (hasBody && bodyName !== undefined) {
     const found = flattenGroupFields(fields).find((field) => field.name === bodyName)

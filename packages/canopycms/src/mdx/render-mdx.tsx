@@ -13,7 +13,13 @@ import { getErrorMessage } from '../utils/error'
 import { SAFE_HTML_TAGS, resolveMdxAllowlist } from '../validation/mdx-allowlist'
 import type { ResolvedMdxAllowlist } from '../validation/mdx-allowlist'
 import type { MdxIssue } from '../validation/mdx-node-policy'
-import { TooMuchToReadError, assertReadable, assertReasonable } from '../validation/mdx-limits'
+import {
+  TooMuchToReadError,
+  assertReadable,
+  assertReasonable,
+  checkingBudget,
+} from '../validation/mdx-limits'
+import type { ReadingBudget } from '../validation/mdx-limits'
 import { boundedMdxjs } from '../validation/mdx-syntax'
 import { isRecord } from '../validation/mdx-values'
 import { PLAIN_TAG, prepareHtml, refuseInMarkdown } from './apply-policy'
@@ -66,17 +72,24 @@ function DefaultPlaceholder({ issues }: MdxPlaceholderProps) {
 }
 
 /** `remark-mdx` without its serializer: the MDX syntax for `remark-parse`. */
-function mdxSyntax(this: Processor) {
+function mdxSyntax(this: Processor, budget: ReadingBudget) {
   const data = this.data()
-  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), boundedMdxjs({ readEsm: false })]
+  data.micromarkExtensions = [
+    ...(data.micromarkExtensions ?? []),
+    boundedMdxjs({ budget, readEsm: false }),
+  ]
   data.fromMarkdownExtensions = [...(data.fromMarkdownExtensions ?? []), mdxFromMarkdown()]
 }
 
-function createPipeline(options: RenderMdxOptions, allow: ResolvedMdxAllowlist) {
+function createPipeline(
+  options: RenderMdxOptions,
+  allow: ResolvedMdxAllowlist,
+  budget: ReadingBudget,
+) {
   const issues: MdxIssue[] = []
   const processor = unified()
     .use(remarkParse)
-    .use(mdxSyntax)
+    .use(mdxSyntax, budget)
     .use(() => (tree: TreeNode) => {
       assertReasonable(tree)
       for (const item of refuseInMarkdown(tree, allow)) issues.push(item)
@@ -163,8 +176,9 @@ const convertFailure = (options: RenderMdxOptions, err: unknown) =>
 /** Parses `body`, and says how to turn its tree into the result once the plugins have run. */
 function start(body: string, options: RenderMdxOptions) {
   const allow = resolveMdxAllowlist(options.fieldAllow, options.allow)
-  const { processor, issues } = createPipeline(options, allow)
-  assertReadable(body)
+  const budget = checkingBudget()
+  assertReadable(body, budget)
+  const { processor, issues } = createPipeline(options, allow, budget)
   const markdown = processor.parse(body)
   return {
     body,

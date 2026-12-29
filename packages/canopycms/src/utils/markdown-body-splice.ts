@@ -31,6 +31,7 @@ import {
   type MarkdownBodyFormat,
   type MarkdownRoot as Root,
 } from './markdown-parse'
+import { splicingBudget } from '../validation/mdx-limits'
 import { orderedNumber, restyleMarkdown, type MdNode } from './markdown-restyle'
 import { withSourceLineEndings } from './yaml-source-splice'
 
@@ -480,8 +481,9 @@ function splice(
   updated: string,
   format: MarkdownBodyFormat,
 ): string | undefined {
-  const before = original === undefined ? undefined : parse(original, format)
-  const after = parse(updated, format)
+  const budget = splicingBudget()
+  const before = original === undefined ? undefined : parse(original, format, budget)
+  const after = parse(updated, format, budget)
   if (after === undefined) return undefined
   const target = canonical(after)
   const fromDisk = diskBlocks(before?.children ?? [], after.children)
@@ -490,7 +492,7 @@ function splice(
     after,
     (index) => fromDisk.has(index),
     (text) => {
-      const tree = parse(text, format)
+      const tree = parse(text, format, budget)
       return tree !== undefined && canonical(tree) === target ? tree : undefined
     },
   )
@@ -503,7 +505,7 @@ function splice(
     for (const deep of [true, false]) {
       const candidate = new Splicer(original, edit.text, deep).body(before, edit.tree)
       if (candidate === undefined) continue
-      const reparsed = parse(candidate, format)
+      const reparsed = parse(candidate, format, budget)
       if (reparsed !== undefined && canonical(reparsed) === target) return candidate
       log.debug('markdown-body-splice', 'splice does not read back as the edit', {
         deep,

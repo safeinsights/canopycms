@@ -15,7 +15,7 @@ import type { DataPathSegment } from '../editor/entry-diff'
 import { ITEM_KEY, isItemKey, itemKeysAsRead } from '../item-keys'
 import { findBodyFieldName } from '../utils/body-field'
 import { entryAsRead } from '../utils/calendar-day'
-import { parseMarkdownBody } from '../utils/markdown-parse'
+import { UNREAD, readMarkdownBody } from '../utils/markdown-parse'
 import { isPlainRecord } from '../validation/field-traversal'
 import { describePath, type RawSegment } from './conflict-path'
 import { diff3Regions } from './diff3'
@@ -654,7 +654,16 @@ function withListKey(
 const withBody = (side: MergeSide, bodyName: string): Record<string, unknown> =>
   side.body === undefined ? side.data : { ...side.data, [bodyName]: side.body }
 
-const mdxParses = (text: string): boolean => parseMarkdownBody(text, 'mdx') !== undefined
+/**
+ * True when merging two texts may have broken their MDX: the merged one is not known to parse, and
+ * neither side is known not to. One too costly to read counts as not known, so it is a conflict
+ * for a person rather than a guess.
+ */
+function mayHaveBrokenMdx(merged: string, a: string, b: string): boolean {
+  const tree = readMarkdownBody(merged, 'mdx')
+  if (tree !== undefined && tree !== UNREAD) return false
+  return [a, b].every((side) => readMarkdownBody(side, 'mdx') !== undefined)
+}
 
 const sameContent = (x: MergeSide, y: MergeSide): boolean =>
   sameValue(x.data, y.data) && (x.body ?? '') === (y.body ?? '')
@@ -675,8 +684,7 @@ function mergeBody(
     return b
   }
   const { text, regions } = merged
-  const parses = (body: string) => format !== 'mdx' || mdxParses(body)
-  if (!parses(text) && parses(a) && parses(b)) {
+  if (format === 'mdx' && mayHaveBrokenMdx(text, a, b)) {
     walk.conflicts.push({
       at: at.segments,
       places: at.places,
@@ -1059,7 +1067,7 @@ function undoUnparseableMdx(
   for (const text of walk.texts) {
     if (describePath(fields, data, text.at).field?.type !== 'mdx') continue
     const { o, a, b } = text.versions
-    if (mdxParses(String(valueAt(data, text.at))) || !mdxParses(a) || !mdxParses(b)) continue
+    if (!mayHaveBrokenMdx(String(valueAt(data, text.at)), a, b)) continue
     setAt(data, text.at, b)
     const whole: RawConflict = {
       at: text.at,

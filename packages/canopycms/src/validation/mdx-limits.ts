@@ -6,43 +6,36 @@
 /** A body refused for its size, whose content nobody has checked. */
 export class TooMuchToReadError extends Error {}
 
-const MAX_LENGTH = 100_000
-
-/** Of all the text one entry's check reads. */
-const MAX_ENTRY_LENGTH = 200_000
-
-/** Characters of `{…}` one check reads, counting each time one is read again (`mdx-syntax.ts`). */
-const MAX_CODE_READ = 20_000_000
-
-/** What may still be read. One is shared by everything that is checked together. */
+/**
+ * What may still be read. One is shared by all that one request reads together, so that many fields
+ * cost no more than one.
+ */
 export interface ReadingBudget {
+  /** Characters in any one body. */
+  readonly body: number
+  /** Characters in all of them. */
   text: number
+  /** What `costOf` makes of their blocks. */
+  cost: number
+  /** What `mdx-syntax.ts` charges for the `{…}` in them. */
   code: number
 }
 
-export const readingBudget = (): ReadingBudget => ({
-  text: MAX_ENTRY_LENGTH,
-  code: MAX_CODE_READ,
+/** For checking or rendering. */
+export const checkingBudget = (): ReadingBudget => ({
+  body: 100_000,
+  text: 150_000,
+  cost: 1_000_000_000,
+  code: 20_000_000,
 })
 
-/**
- * Of one line. Much of the parser reads the rest of its line, or of a run of like characters, again
- * at each one, so this and the next two bound what no list of characters could.
- */
-const MAX_LINE = 4_000
-
-/** Punctuation in a row, but for what draws rules and tables, which may be as wide as their text. */
-const LONG_RUN = /(?:(?![-=|+])[\p{P}\p{S}]){501}/u
-
-/** Between two blank lines. */
-const MAX_BLOCK = 20_000
-
-/**
- * Marks that open or close something, and line breaks, between two blank lines. The parser looks back from
- * each over those before it.
- */
-const MAX_MARKS = 2_500
-const MARKS = /[*_~`[\]]|<[!?]/g
+/** For putting an edit into its file, which parses the file, the edit and what it makes of them. */
+export const splicingBudget = (): ReadingBudget => ({
+  body: 1_000_000,
+  text: 6_000_000,
+  cost: 1_500_000_000,
+  code: 20_000_000,
+})
 
 /** `|` in the whole body: each cell of a table moves all that was read before it. */
 const MAX_CELLS = 10_000
@@ -62,48 +55,90 @@ function nestedAt(line: string): number {
   return depth
 }
 
+/** What opens or closes something. The parser looks back from each, or ahead for its end. */
+const MARKS = /[*_~`[\]]|<[!?]/g
+
+/** Text between two blank lines. */
+interface Block {
+  line: number
+  start: string
+  length: number
+  marks: number
+  /** The sum of its lines' lengths, squared. */
+  lines: number
+  image: boolean
+}
+
+/**
+ * How long the parser could take over a block, in no particular unit. At worst it reads the rest of
+ * a line, or of the block, again at each character, so the time grows with the square of either. The
+ * weights are measured: a mark costs as much as four characters, and a line three times its block.
+ */
+const costOf = ({ length, marks, lines }: Block) => (length + 4 * marks) ** 2 + 3 * lines
+
 const refuse = (reason: string): never => {
   throw new TooMuchToReadError(reason)
 }
 
+const inFigures = (count: number) => count.toLocaleString('en')
+
+function refuseBlock({ line, start, image }: Block): never {
+  // On one line, since a message may reach a build log.
+  const words = start.replace(/[\s\p{C}]+/gu, ' ').trim()
+  const where = `the part that starts "${words}…" (line ${line})`
+  return refuse(
+    image
+      ? `${where} holds an image pasted in as text. Upload the image instead`
+      : `${where} is too long, or has too much formatting, with no blank line in it. Divide it into smaller parts`,
+  )
+}
+
 /** Refuses a body the parser could take many seconds over. It must be called before parsing. */
-export function assertReadable(source: string, budget: ReadingBudget = readingBudget()): void {
+export function assertReadable(source: string, budget: ReadingBudget): void {
   // Save makes each line ending one character before it checks, and a renderer may not have.
   const text = source.replace(/\r\n?/g, '\n')
-  if (text.length > MAX_LENGTH) {
-    refuse(`it is longer than ${MAX_LENGTH.toLocaleString('en')} characters. Split it up`)
+  if (text.length > budget.body) {
+    refuse(`it is longer than ${inFigures(budget.body)} characters. Divide it`)
   }
   budget.text -= text.length
-  if (budget.text < 0) {
-    refuse(
-      `the entry holds more than ${MAX_ENTRY_LENGTH.toLocaleString('en')} characters of text in all. Split it up`,
-    )
-  }
-  let block = 0
-  let marks = 0
+  if (budget.text < 0) refuse('the entry holds too much text in all. Divide it')
+
+  let block: Block | undefined
+  let worst: Block | undefined
   let cells = 0
   let opened = 0
+  const close = () => {
+    if (block === undefined) return
+    budget.cost -= costOf(block)
+    if (worst === undefined || costOf(block) > costOf(worst)) worst = block
+    block = undefined
+  }
   for (const [index, line] of text.split('\n').entries()) {
     if (/^[ \t]*$/.test(line)) {
-      block = 0
-      marks = 0
+      close()
       continue
     }
-    const at = `line ${index + 1}`
-    if (line.length > MAX_LINE) refuse(`${at} is too long. Split it up`)
-    if (LONG_RUN.test(line)) refuse(`${at} has too much punctuation in a row`)
-    block += line.length + 1
-    marks += 1 + (line.match(MARKS)?.length ?? 0)
-    if (block > MAX_BLOCK || marks > MAX_MARKS) {
-      refuse(`the text up to ${at} is too long without a blank line. Split it up`)
+    block ??= {
+      line: index + 1,
+      start: line.slice(0, 40),
+      length: 0,
+      marks: 0,
+      lines: 0,
+      image: false,
     }
+    block.length += line.length + 1
+    block.marks += line.match(MARKS)?.length ?? 0
+    block.lines += line.length ** 2
+    block.image ||= line.length > 5_000 && line.includes('data:image/')
     const nested = nestedAt(line)
-    if (nested > MAX_NESTED) refuse(`${at} is too deeply nested`)
+    if (nested > MAX_NESTED) refuse(`line ${index + 1} is too deeply nested`)
     opened += nested
-    if (opened > MAX_OPENED) refuse('it has too many list items and quotes. Split it up')
+    if (opened > MAX_OPENED) refuse('it has too many list items and quotes. Divide it')
     cells += line.split('|').length - 1
-    if (cells > MAX_CELLS) refuse('it has too many table cells, or "|" characters. Split it up')
+    if (cells > MAX_CELLS) refuse('it has too many table cells, or "|" characters. Divide it')
   }
+  close()
+  if (budget.cost < 0 && worst !== undefined) refuseBlock(worst)
 }
 
 /** A syntax-tree node, as far as its size goes. */

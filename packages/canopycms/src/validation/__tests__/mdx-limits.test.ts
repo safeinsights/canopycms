@@ -5,51 +5,52 @@ import { renderMdx } from '../../mdx'
 import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../markdown-safety'
 import { preserveMarkdownSource } from '../../utils/markdown-body-splice'
 import { parseMarkdownBody } from '../../utils/markdown-parse'
-import { assertReadable } from '../mdx-limits'
+import { assertReadable, checkingBudget } from '../mdx-limits'
 
 const table = (rows: number, columns: number) => {
   const line = (cell: string) => `|${`${cell}|`.repeat(columns)}\n`
   return line('a') + line('-') + line('b').repeat(rows)
 }
 
+const rows = (count: number, row: (i: number) => string) =>
+  Array.from({ length: count }, (_, i) => row(i)).join('\n')
+
 /** Label, body, what the refusal says, and the dialects that refuse it. */
 const TOO_MUCH: Array<[string, string, RegExp, Array<'md' | 'mdx'>]> = [
   ['a long body', 'words and\n\n'.repeat(10_000), /longer than 100,000 characters/, ['md', 'mdx']],
-  ['a long line', `a\n\n${'word '.repeat(1_000)}`, /line 3 is too long/, ['md', 'mdx']],
-  ['punctuation in a row', `http://a.b/${'!'.repeat(600)}a`, /too much punctuation/, ['md', 'mdx']],
-  ['a long block', `${'word '.repeat(100)}\n`.repeat(50), /up to line 40 is/, ['md', 'mdx']],
-  ['emphasis that never closes', '*a_ \n'.repeat(1_500), /up to line 834 is/, ['md', 'mdx']],
   [
-    'brackets that never open',
-    `${'a]'.repeat(40)}\n`.repeat(90),
-    /without a blank line/,
+    'a long line',
+    `a\n\n${'word '.repeat(4_000)}`,
+    /starts "word word.*line 3.*too long/,
     ['md', 'mdx'],
   ],
-  ['code that never ends', `${'``,\\'.repeat(40)}\n`.repeat(90), /without a blank/, ['md', 'mdx']],
+  ['a long block', `${'word '.repeat(100)}\n`.repeat(70), /line 1.*Divide it/, ['md', 'mdx']],
+  ['punctuation in a row', `http://a.b/${'!'.repeat(17_000)}a`, /starts "http:/, ['md', 'mdx']],
+  ['emphasis that never closes', '*a_ '.repeat(3_000), /too much formatting/, ['md', 'mdx']],
+  ['brackets that never open', `${'a]'.repeat(40)}\n`.repeat(170), /formatting/, ['md', 'mdx']],
+  ['code that never ends', `${'``,\\'.repeat(40)}\n`.repeat(90), /formatting/, ['md', 'mdx']],
+  ['comments that never end', `${'a<!--'.repeat(40)}\n`.repeat(170), /formatting/, ['md', 'mdx']],
+  ['many blocks that add up', `[${'\\\\h'.repeat(3_500)}\n\n`.repeat(9), /too long/, ['md', 'mdx']],
   [
-    'comments that never end',
-    `${'a<!--'.repeat(40)}\n`.repeat(90),
-    /without a blank/,
+    'an image pasted in as text',
+    `![a](data:image/png;base64,${'iVBORw0K'.repeat(4_000)})`,
+    /Upload the image instead/,
     ['md', 'mdx'],
   ],
-  ['lines with no blank one', 'a\n'.repeat(3_000), /up to line 2501 is/, ['md', 'mdx']],
-  ['rows', `${table(400, 6)}\n`.repeat(5), /too many table cells/, ['md', 'mdx']],
+  ['cells', `${table(400, 6)}\n`.repeat(5), /too many table cells/, ['md', 'mdx']],
   ['quotes in one line', `${'>'.repeat(60)} a`, /line 1 is too deeply nested/, ['md', 'mdx']],
   ['lists in one line', '- 1. + * '.repeat(20) + 'a', /too deeply nested/, ['md', 'mdx']],
   ['list items', `${'- a\n'.repeat(1_000)}\n`.repeat(11), /too many list items/, ['md', 'mdx']],
-  [
-    'braces in a string',
-    `{"${'a}'.repeat(1_900)}"}\n\n`.repeat(12),
-    /values are too long/,
-    ['mdx'],
-  ],
-  [
-    'braces with no end',
-    `<A b={"${'a} '.repeat(1_300)}\n`.repeat(5),
-    /values are too long/,
-    ['mdx'],
-  ],
+  ['braces in a string', `{"${'a}'.repeat(4_000)}"}`, /values are too long/, ['mdx']],
+  ['braces with no end', `<A b={"${'a} '.repeat(3_000)}`, /values are too long/, ['mdx']],
   ['a value of many lines', `{[${'1,\n\n'.repeat(3_000)}]}`, /values are too long/, ['mdx']],
+  ['values that add up', `{"${'a}'.repeat(700)}"}\n\n`.repeat(30), /values are too long/, ['mdx']],
+  [
+    'names acorn looks up one by one',
+    `{() => { let ${rows(4_000, (i) => `a${i},`).replace(/\n(?!a\d*00,)/g, '')} a; "${'}'.repeat(400)}" }}`,
+    /values are too long/,
+    ['mdx'],
+  ],
 ]
 
 const cases = TOO_MUCH.flatMap(([label, body, message, dialects]) =>
@@ -80,14 +81,21 @@ describe('a body that would take the parser too long', () => {
       'a long article',
       'A sentence of *plain* text, with a [link](/x). It goes on.\n\n'.repeat(1_500),
     ],
-    ['a long list', '- An item with **bold** text\n'.repeat(400)],
-    ['a list of a thousand plain items', '- An item\n'.repeat(1_000)],
+    ['a paragraph of two thousand words', 'words and '.repeat(1_000)],
+    ['a list of links', rows(600, (i) => `- [Page ${i}](/docs/page-${i})`)],
+    ['a glossary', rows(450, (i) => `- **Term ${i}**: means`)],
+    ['a list of a thousand plain items', rows(1_000, () => '- An item')],
     ['a large table', table(400, 10)],
+    [
+      'a table of links and figures',
+      table(0, 3) + rows(400, (i) => `| [r](/x/${i}) | ${i}.25 | b |`),
+    ],
     ['an aligned table of wide cells', `| a |\n|${'-'.repeat(900)}|\n| ${'b '.repeat(450)}|`],
     ['a rule and a border', `${'-'.repeat(200)}\n\n+${'-'.repeat(200)}+`],
-    ['a wide code comment', `\`\`\`\n${'#'.repeat(200)}\n\`\`\``],
-    ['a long code block', `\`\`\`js\n${'const a = { b: [1, 2] }\n'.repeat(600)}\`\`\``],
-    ['a value of many objects', `<A rows={[${'{ name: "a", size: 3 },\n'.repeat(400)}]} />`],
+    ['a row of dots', `Contents ${'.'.repeat(600)} 4`],
+    ['a long code block', `\`\`\`js\n${rows(500, (i) => `const a${i} = { b: [1, 2] }`)}\n\`\`\``],
+    ['a value of many objects', `<A rows={[${'{ name: "a", size: 3 },'.repeat(400)}]} />`],
+    ['a small image pasted in', `![a](data:image/png;base64,${'iVBORw0K'.repeat(1_200)})`],
     ['lines ended as on Windows', 'A line.\r\n\r\n'.repeat(3_000)],
   ])('is not %s', (_label, body) => {
     expect(findUnsafeMarkdown(body, 'mdx')).toEqual([])
@@ -96,18 +104,23 @@ describe('a body that would take the parser too long', () => {
 
   it('counts any line ending as one', () => {
     for (const end of ['\n', '\r\n', '\r']) {
-      expect(() => assertReadable(`a${end}`.repeat(2_400))).not.toThrow()
-      expect(() => assertReadable(`a${end}`.repeat(2_600))).toThrow(/line 2501/)
-      expect(() =>
-        assertReadable(`a${end}`.repeat(2_400) + end + `a${end}`.repeat(500)),
-      ).not.toThrow()
+      const read = (body: string) => () => assertReadable(body, checkingBudget())
+      expect(read(`word${end}${end}`.repeat(16_000))).not.toThrow()
+      expect(read(`word${end}${end}`.repeat(17_000))).toThrow(/longer than/)
+      expect(read(`${'word '.repeat(80)}${end}`.repeat(70))).not.toThrow()
+      expect(read(`${'word '.repeat(80)}${end}`.repeat(80))).toThrow(/line 1\)/)
     }
+  })
+
+  it('quotes a body on one line, without what could forge another', () => {
+    const body = `a\u001b[2J\u0000b ${'word '.repeat(6_000)}`
+    expect(findUnsafeMarkdown(body, 'md')[0]?.message).toMatch(/starts "a \[2J b word/)
   })
 
   it('keeps a stored field saved unchanged, so the rest of its entry can change', () => {
     const schema: EntrySchema = [{ name: 'notes', type: 'mdx' }]
     const find = (notes: string) => findMarkdownSafetyIssues(schema, 'json', { notes })
-    const stored = 'word '.repeat(1_000)
+    const stored = 'word '.repeat(5_000)
     expect(splitByStored(find(stored), find(stored))).toMatchObject({
       refused: [],
       kept: [{ fieldPath: 'notes' }],
@@ -120,21 +133,24 @@ describe('what one entry may hold in all', () => {
   const schema: EntrySchema = [{ name: 'notes', type: 'mdx', list: true }]
   const find = (notes: string[]) => findMarkdownSafetyIssues(schema, 'json', { notes })
 
-  it('is bounded, however many fields hold it', () => {
-    const page = 'A sentence of plain text.\n\n'.repeat(2_300)
+  it('is bounded in length, however many fields hold it', () => {
+    const page = 'A sentence of plain text.\n\n'.repeat(1_800)
     expect(find([page, page, page])).toEqual([])
     const [finding, ...rest] = find([page, page, page, page])
     expect(rest).toEqual([])
     expect(finding).toMatchObject({ fieldPath: 'notes[3]' })
-    expect(finding?.issues[0]?.message).toMatch(/entry holds more than 200,000 characters/)
+    expect(finding?.issues[0]?.message).toMatch(/too much text in all/)
   })
 
-  it('bounds the values read in all of them together', () => {
-    const braces = `{"${'a}'.repeat(1_900)}"}`
-    expect(find([braces])).toEqual([])
+  it.each([
+    ['blocks', `[${'\\\\h'.repeat(4_000)}`],
+    ['values', `{"${'a}'.repeat(700)}"}`],
+  ])('is bounded in the cost of its %s, and refuses at once all that follows', (_label, costly) => {
+    expect(find([costly])).toEqual([])
     const started = performance.now()
-    const found = find(Array<string>(40).fill(braces))
+    const found = find([...Array<string>(40).fill(costly), '{1}'])
     expect(found.length).toBeGreaterThan(20)
+    expect(found.at(-1)?.fieldPath).toBe('notes[40]')
     expect(performance.now() - started).toBeLessThan(6_000)
   })
 })
@@ -144,7 +160,7 @@ describe('a stored body that nobody has checked', () => {
 
   it.each(['md', 'mdx'] as const)('is not parsed to splice an edit into it, in %s', (format) => {
     const started = performance.now()
-    expect(parseMarkdownBody('word '.repeat(1_000), format)).toBeUndefined()
+    expect(parseMarkdownBody('word '.repeat(9_000), format)).toBeUndefined()
     expect(preserveMarkdownSource(braces, 'Short', format).trim()).toBe('Short')
     expect(performance.now() - started).toBeLessThan(4_000)
   })
