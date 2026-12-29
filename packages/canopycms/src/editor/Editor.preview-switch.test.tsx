@@ -421,6 +421,21 @@ describe('an entry with no preview', () => {
     await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
   })
 
+  it('hands focus on only once the pane is gone, however soon a frame runs', async () => {
+    const api = stubApi()
+    renderEditor()
+    await api.release(hello, 'Hello title')
+    await waitFor(() => expect(iframe()?.getAttribute('src')).toBe(helloSrc))
+    act(() => screen.getByRole('button', { name: 'Reload preview' }).focus())
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
+      run(0)
+      return 0
+    })
+
+    sayReady({ noView: true })
+    expect(document.activeElement).toBe(entryMenu())
+  })
+
   it('leaves focus where it is when that is outside the pane', async () => {
     const api = stubApi()
     renderEditor()

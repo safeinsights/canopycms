@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState, useRef } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react'
 
 import {
   ActionIcon,
@@ -2599,6 +2599,14 @@ const EditorContent: React.FC<EditorProps> = ({
   const [noViewSrc, setNoViewSrc] = useState<string | undefined>()
   const entrySrc = currentEntry?.previewSrc
   if (noViewSrc !== undefined && noViewSrc !== entrySrc) setNoViewSrc(undefined)
+  // Once the pane has unmounted with its focus, the entry's menu takes it, where Back lands too.
+  const noViewTookFocusRef = useRef(false)
+  useLayoutEffect(() => {
+    if (noViewSrc !== undefined && noViewTookFocusRef.current) {
+      focusIfIdle(navigatorToggleRef.current)
+    }
+    noViewTookFocusRef.current = false
+  }, [noViewSrc])
   const shownPreviewSrc =
     currentEntry && entrySrc !== noViewSrc && isPreviewOn(currentEntry, previewContext)
       ? entrySrc
@@ -2689,9 +2697,7 @@ const EditorContent: React.FC<EditorProps> = ({
         src={shownPreviewSrc}
         onNoView={(src, hasFocus) => {
           setNoViewSrc(src)
-          // The pane unmounts with its focus; Back lands on the entry's menu too.
-          if (!hasFocus || src !== entrySrc) return
-          requestAnimationFrame(() => focusIfIdle(navigatorToggleRef.current))
+          noViewTookFocusRef.current = hasFocus && src === entrySrc
         }}
         pending={previewPending}
         data={previewFrameData}
