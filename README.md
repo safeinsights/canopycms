@@ -569,8 +569,9 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
-- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe set, which site scripts may act on (Alpine's `x-init`); on tags and components alike, event handlers (`onClick`, `onclick`), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), script directives (`x-init`, `hx-on`), SVG animation of links or handlers, `target` other than `_blank` and `_self`, `rel="opener"`, styles positioned over the page, ids that start with `__`, and any prop value that names a tag such as `script`, `iframe` or `link`, unless `mdxAllow` lists that value;
-- URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images; React 18 renders a `javascript:` href as given.
+- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe one; on tags and components alike, event handlers (`onClick`, `onclick`), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), `x-`, `hx-`, `v-` and `ng-` directives, SVG animation of links, handlers or styles, `target` other than `_blank`/`_self` (components may take plain words), `rel="opener"`, `style` positions besides `static` and `relative`, and ids starting `__`;
+- on components, a prop value naming a tag such as `script`, `iframe`, `form` or `link`, except in text props like `title`, or when `mdxAllow` lists it: list every value the prop takes (`variant: ['primary', 'link']`);
+- URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images.
 
 Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data` under its field name.
 
@@ -580,7 +581,7 @@ Plainly named components (`<Callout type="tip">`) are your code and pass. Other 
 
 `executable: true` turns the check off for one field, giving its editors the equivalent of repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
-`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes, never widens it; a field's keys replace the site's:
+`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes, tag names above aside: where it lists `components` or `props`, others are refused. A field's keys replace the site's:
 
 ```typescript
 mdxAllow: {
@@ -625,13 +626,13 @@ export const PublishedBody = ({ body }: { body: string }) => (
 )
 ```
 
-- Literal props (`matches={[1, 2, 3]}`) reach your component as the values written.
+- Literal props (`matches={[1, 2, 3]}`) reach your component as the values written (`style` as an object).
 - An asynchronous plugin, such as a syntax highlighter, needs `await renderMdxAsync(body, options)`. For instant plain code, preview with a second options object without it.
 - `components` may be an `MDXComponents` map (`wrapper` is ignored). A missing component is refused, as is an object used as text.
 - A wrong-typed prop can still make your component throw; `withCanopyPreview` contains that.
 - `failed` means the body could not be parsed or converted; keep the last good render.
 - `placeholder` replaces the default `<span role="note">`.
-- Plugins are your code, but what they produce is checked again: script URLs, handlers written as text, `srcdoc`, `<script>` and raw HTML are refused, and elements named after your components must pass `mdxAllow`.
+- Plugins are your code, but their elements face the same rules, so `<style>`, `<iframe>`, script URLs, handlers written as text and raw HTML are refused (`position: absolute` passes); those named after your components must also pass `mdxAllow`.
 - About 120 KB gzipped: load it only where MDX renders.
 
 ### Field Groups

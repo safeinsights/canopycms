@@ -22,5 +22,6 @@ an author wrote it or a plugin made it. They now also refuse:
 
 A field already holding one saves while unchanged.
 
-**To adopt.** If a component takes a prop whose value is such a word (`variant="link"`), list the
-value for it in `mdxAllow`. If a plugin makes a frame, have it name one of your components instead.
+**To adopt.** If a component takes a prop whose value is such a word, list every value that prop takes
+in `mdxAllow` (`variant: ['primary', 'link']`), and the component's other props with it. If a plugin
+makes a frame, have it name one of your components instead.
