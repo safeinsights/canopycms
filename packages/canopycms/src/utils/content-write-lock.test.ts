@@ -170,4 +170,20 @@ describe('withContentWriteLock outcomes', () => {
     ).rejects.toMatchObject({ outcome: 'unknown' })
     consoleSpy.restore()
   })
+
+  it("answers a worker's check with no when the lock cannot be checked", async () => {
+    const consoleSpy = mockConsole()
+    const release = await tryAcquireContentWriteLock(branchRoot)
+    expect(await release.isHeld()).toBe(true)
+    const leases = path.join(branchRoot, '.canopy-meta', 'content-write.leases')
+    await fs.chmod(leases, 0)
+    try {
+      expect(await release.isHeld()).toBe(false)
+    } finally {
+      await fs.chmod(leases, 0o755)
+    }
+    await release()
+    expect(consoleSpy).toHaveWarned('Could not check the content-write lock')
+    consoleSpy.restore()
+  })
 })

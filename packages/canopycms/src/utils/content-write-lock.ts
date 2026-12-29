@@ -262,7 +262,10 @@ const CONTENT_WRITE_LOCK_STALE_MS = 30_000
 /** Releases the lock when called. */
 export interface ContentWriteLockRelease {
   (): Promise<void>
-  /** Whether it is still held. Ask before each step that must not run beside another writer. */
+  /**
+   * Whether it is surely still held. Ask before each step that must not run beside another writer.
+   * Never rejects: a caller asks between steps it must finish or undo.
+   */
   isHeld(): Promise<boolean>
 }
 
@@ -275,7 +278,15 @@ export async function tryAcquireContentWriteLock(
   onCompromised?: OnLockCompromised,
 ): Promise<ContentWriteLockRelease> {
   const lease = await ContentWriteLease.acquire(branchRoot, onCompromised)
-  return Object.assign(() => lease.release(), { isHeld: () => lease.isHeld() })
+  const isHeld = () =>
+    lease.isHeld().catch((err: unknown) => {
+      canopyLogWarn(
+        `[canopy] Could not check the content-write lock for ${branchRoot}:`,
+        getErrorMessage(err),
+      )
+      return false
+    })
+  return Object.assign(() => lease.release(), { isHeld })
 }
 
 /**
