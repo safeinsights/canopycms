@@ -178,7 +178,18 @@ function attributeRefusal(
     }
   }
   const own = listed?.get(name)
-  const values = props?.get(name) ?? (own === 'text' ? undefined : own)
+  return (
+    valueRefusal(tag, attribute, props?.get(name)) ??
+    valueRefusal(tag, attribute, own === 'text' ? undefined : own)
+  )
+}
+
+/** Why what the allowlist takes for a prop refuses its value, if it does. */
+function valueRefusal(
+  tag: string,
+  { name, value }: { name: string; value: unknown },
+  values: MdxPropAllow | undefined,
+): string | undefined {
   const stringOnly = stringAllowance(values)
   if (stringOnly !== undefined) {
     if (typeof value !== 'string') {

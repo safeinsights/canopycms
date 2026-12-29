@@ -131,7 +131,8 @@ export interface MdxAllowlist {
    * What a component's prop takes, by component and prop. A list closes that prop to those values:
    * use it for one that picks an element, `{ Heading: { size: ['h2', 'h3'] } }`. `'text'` says the
    * component only shows the prop, so a word such as `Style` is just a word there. The component's
-   * other props, and other components, stay as they are.
+   * other props, and other components, stay as they are. It only narrows what `components` allows,
+   * and a field's adds to the site's prop by prop, where its other keys replace the site's.
    */
   propValues?: Record<string, Record<string, MdxPropValues>>
   /** Allowed HTML tags, from the base policy's safe set. Omitted: that whole set. `[]`: none. */

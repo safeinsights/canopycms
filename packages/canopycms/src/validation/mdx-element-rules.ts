@@ -8,7 +8,8 @@
  * component it guarantees only what values reach its props, since it cannot know what the component
  * does with them. One that picks its element from a prop, or spreads props onto an element, is outside
  * the guarantee unless the site lists its props and their values in `mdxAllow`. The rules that judge
- * props as if spread onto a tag they name are defence in depth for that case.
+ * props as if spread onto a tag they name are defence in depth for that case. One that puts a prop
+ * into raw HTML, a script or code it evaluates is outside it too, and no rule here can help.
  */
 
 import { find, hastToReact, html } from 'property-information'
@@ -308,9 +309,13 @@ const TAGS_THAT_LOAD = new Set([
 const LOADING_RELS =
   /(?:^|\s)(?:stylesheet|import|(?:module)?preload|prefetch|prerender|preconnect|dns-prefetch|manifest|expect|(?:[\w-]+-)?icon|compression-dictionary)(?:\s|$)/i
 
-/** A path, or an address with a scheme. `Note: this` is prose, and one word leads nowhere else. */
+/**
+ * A path, or text with a scheme anywhere in it, as a refresh has after its delay. `Note: this` is
+ * prose, and one word leads nowhere else. A browser drops control characters before it reads one.
+ */
 const isAddress = (text: string) =>
-  /[\\/]/.test(text) || /^\s*[a-z][a-z0-9+.-]*:(?! )/i.test(text.replace(/[\t\n\r]/g, ''))
+  // eslint-disable-next-line no-control-regex
+  /[\\/]|[a-z+.-]:[^ ]/i.test(text.replace(/[\u0000-\u001f]/g, ''))
 
 /** Names that say a prop is a tag. */
 const TAG_LIKE_NAME = /^(?:as|component|el|element|renderas)$|tag(?:name)?$/i
@@ -318,9 +323,8 @@ const TAG_LIKE_NAME = /^(?:as|component|el|element|renderas)$|tag(?:name)?$/i
 /** React 19 gives the page's own `<html>`, `<head>` and `<body>` what is put in one so spelt. */
 const PAGE_TAGS = new Set(['body', 'head', 'html'])
 
-/** Props that name a language or a place and never a tag, where those three are ordinary words. */
-const PAGE_WORD_PROPS =
-  /^(?:format|lang|language|placement|position|region|slot|syntax|variant)$|^data-(?!tag)/i
+/** Names that may be a tag's, for those three only: anywhere else they are ordinary words. */
+const isPageTagProp = (name: string) => TAG_LIKE_NAME.test(name) || /^(?:size|type)$/i.test(name)
 
 /** Every text in a value: itself, a list's items, and an object's values, to any depth. */
 function textsIn(value: unknown): string[] {
@@ -349,13 +353,29 @@ function hasName({ attributes }: ElementFacts, name: string): boolean {
   return false
 }
 
+/** `answer` for an element and a question, worked out once: a long list may ask it for every item. */
+const answers = new WeakMap<ElementFacts, Map<string, boolean>>()
+function once(element: ElementFacts, question: string, answer: () => boolean): boolean {
+  const known = answers.get(element) ?? new Map<string, boolean>()
+  answers.set(element, known)
+  const found = known.get(question) ?? answer()
+  known.set(question, found)
+  return found
+}
+
+const hasAddress = (element: ElementFacts) =>
+  once(element, 'an address', () => someText(element, isAddress))
+
 /** True when the element has something a tag of this name could load or send. */
-function canAct(element: ElementFacts, word: string): boolean {
+const canAct = (element: ElementFacts, word: string) =>
+  (word === 'link' || TAGS_THAT_LOAD.has(word)) && once(element, word, () => actsAs(element, word))
+
+function actsAs(element: ElementFacts, word: string): boolean {
   if (word === 'link') return someText(element, (text) => LOADING_RELS.test(text))
-  if (!TAGS_THAT_LOAD.has(word)) return false
+  if (word === 'meta' && someText(element, (text) => /^\s*referrer\s*$/i.test(text))) return true
   // These two act on words alone: a window for every link, and a rule for the whole page.
   const wordy = word === 'base' ? 'target' : word === 'meta' ? 'content' : undefined
-  return someText(element, isAddress) || (wordy !== undefined && hasName(element, wordy))
+  return hasAddress(element) || (wordy !== undefined && hasName(element, wordy))
 }
 
 /**
@@ -373,7 +393,7 @@ function tagWordProblem(
   // A component for `h2` or `a` gets what markdown and plugins set there: slugs, addresses, titles.
   if (element.by === 'component for a tag' && !TAG_LIKE_NAME.test(key)) return undefined
   // Any object key may name a tag too, and its value is then what the tag holds.
-  const keyTag = key.toLowerCase()
+  const keyTag = localTagName(key.trim()).toLowerCase()
   const keyActs = isActiveTag(keyTag) ? keyTag !== 'style' : canAct(element, keyTag)
   if (nested && !isInert(item) && keyActs) return [`The key ${key}`, NESTED_TAG_WORD]
   if (typeof item !== 'string' || (!nested && element.listed?.(key, item) === true))
@@ -382,7 +402,7 @@ function tagWordProblem(
   const refused = tagProp
     ? REFUSED_TAGS.has(word) || ANIMATION_TAGS.has(word)
     : isActiveTag(word) ||
-      (PAGE_TAGS.has(item.trim()) && !PAGE_WORD_PROPS.test(key)) ||
+      (PAGE_TAGS.has(item.trim()) && isPageTagProp(key)) ||
       canAct(element, word)
   if (!refused) return undefined
   return [`${key}=${quote(item)}`, nested ? NESTED_TAG_WORD : TAG_WORD]
@@ -390,8 +410,9 @@ function tagWordProblem(
 
 const isActiveTag = (word: string) => ACTIVE_TAGS.has(word.toLowerCase())
 
-const NESTED_TAG_WORD = `${NOT_ALLOWED}: a component could render that tag`
-const TAG_WORD = `${NESTED_TAG_WORD}. The site can list the value in mdxAllow.propValues`
+const COULD_RENDER = `${NOT_ALLOWED}: a component could render that tag. Reword it, or the site can`
+const NESTED_TAG_WORD = `${COULD_RENDER} set the prop to 'text' in mdxAllow.propValues if it is only shown`
+const TAG_WORD = `${COULD_RENDER} list the value in mdxAllow.propValues, or set the prop to 'text' there if it is only shown`
 
 /** Attributes by which a click acts on a control named by its id. */
 const REMOTE_CONTROLS = new Set(['for', 'form', 'htmlfor'])
@@ -421,7 +442,10 @@ function valueProblem(
   if (typeof value !== 'string') return undefined
 
   if (REMOTE_CONTROLS.has(lower) && by !== 'browser' && element.listed?.(key, value) !== true) {
-    return [key, `${NOT_ALLOWED}: it could work a form or a button elsewhere on the page`]
+    return [
+      key,
+      `${NOT_ALLOWED}: it could work a form or a button elsewhere on the page. The site can list the value in mdxAllow.propValues`,
+    ]
   }
   if (lower === 'attributename' && isRefusedTarget(value)) {
     return [`Animating ${quote(value)}`, NOT_ALLOWED]
@@ -431,7 +455,8 @@ function valueProblem(
   if (scheme !== undefined) return [`The URL scheme "${scheme}:" in ${key}`, NOT_ALLOWED]
   if (
     (lower === 'id' && isReservedId(value, authored)) ||
-    (lower === 'name' && (isReservedId(value, false) || DOCUMENT_MEMBERS.has(value)))
+    (lower === 'name' && (RESERVED_ID.test(value) || DOCUMENT_MEMBERS.has(value))) ||
+    (lower === 'name' && !nested && isPictureName(element, value))
   ) {
     return [`${key}=${quote(value)}`, `${NOT_ALLOWED}: scripts reserve names like it`]
   }
@@ -525,12 +550,51 @@ const DOCUMENT_MEMBERS = new Set([
 ])
 
 /**
+ * More of them, which are ordinary words: an icon may be called `cookie`. Only a picture's name takes
+ * their place, so they are refused beside an address, on what is or may be one.
+ */
+const DOCUMENT_WORDS = new Set([
+  'URL',
+  'all',
+  'anchors',
+  'applets',
+  'body',
+  'characterSet',
+  'close',
+  'contains',
+  'cookie',
+  'dir',
+  'domain',
+  'embeds',
+  'fonts',
+  'forms',
+  'head',
+  'hidden',
+  'images',
+  'links',
+  'open',
+  'plugins',
+  'referrer',
+  'scripts',
+  'title',
+  'write',
+  'writeln',
+])
+
+function isPictureName(element: ElementFacts, name: string): boolean {
+  const picture = element.by === 'component' || localTagName(element.tag).toLowerCase() === 'img'
+  return picture && DOCUMENT_WORDS.has(name) && hasAddress(element)
+}
+
+/**
  * An id becomes a global variable, and a name a member of `document`. An author can pick another, so
- * gets none led by `__`; a plugin's may be the slug of a heading such as `__init__`.
+ * gets none led by `__`. A plugin's may be the slug of a heading, such as `__init__` or `gtag`, whose
+ * own script declares a function that no id can stand in for.
  */
 function isReservedId(id: string, authored: boolean): boolean {
-  if (authored && id.startsWith('__')) return true
-  return RESERVED_ID.test(id)
+  return authored
+    ? id.startsWith('__') || RESERVED_ID.test(id)
+    : id !== 'gtag' && RESERVED_ID.test(id)
 }
 
 /** True unless a link opens in this page or a new one: `_top` is the editor around the preview. */
@@ -539,7 +603,7 @@ function isRefusedWindow(element: ElementFacts, value: string): boolean {
   const target = withoutBlanks(value).toLowerCase()
   if (target === '_blank' || target === '_self' || target === '') return false
   // With no address beside it, a component's `target` may be an ordinary prop, such as a goal's.
-  return by === 'browser' || someText(element, isAddress)
+  return by === 'browser' || hasAddress(element)
 }
 
 /** Names a browser's style object has that are not CSS, on some of which assigning throws. */

@@ -225,14 +225,22 @@ export function allowlistIdentity(allow: ResolvedMdxAllowlist): string {
   return JSON.stringify([components, htmlTags, allow.expressions, allow.fragments, propValues])
 }
 
-/** Each key the field sets replaces the site's; a key neither sets keeps the base policy. */
+/**
+ * Each key the field sets replaces the site's; a key neither sets keeps the base policy. `propValues`
+ * alone is merged, prop by prop: a list lost to another component's would leave a prop open.
+ */
 export function resolveMdxAllowlist(
   field: MdxAllowlist | undefined,
   site: MdxAllowlist | undefined,
 ): ResolvedMdxAllowlist {
   const components = field?.components ?? site?.components
   const htmlTags = field?.htmlTags ?? site?.htmlTags
-  const propValues = field?.propValues ?? site?.propValues ?? {}
+  const propValues = new Map<string, Map<string, MdxPropValues>>()
+  for (const source of [site?.propValues, field?.propValues]) {
+    for (const [name, props] of Object.entries(source ?? {})) {
+      propValues.set(name, new Map([...(propValues.get(name) ?? []), ...Object.entries(props)]))
+    }
+  }
   return {
     components:
       components === undefined
@@ -243,9 +251,7 @@ export function resolveMdxAllowlist(
               props === undefined ? undefined : new Map(Object.entries(props)),
             ]),
           ),
-    propValues: new Map(
-      Object.entries(propValues).map(([name, props]) => [name, new Map(Object.entries(props))]),
-    ),
+    propValues,
     htmlTags: htmlTags === undefined ? SAFE_HTML_TAGS : new Set(htmlTags),
     expressions: field?.expressions ?? site?.expressions ?? true,
     fragments: field?.fragments ?? site?.fragments ?? true,

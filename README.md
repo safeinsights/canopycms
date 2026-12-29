@@ -562,15 +562,16 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 
 #### MDX content cannot run code
 
-**What this guarantees, and where it stops.** CanopyCMS guarantees which HTML elements and attributes an author's text, and your plugins, can produce. For a component it guarantees only what values reach its props, because it cannot see what the component does with them. **A component that picks its element from a prop, or spreads props onto an element, is outside the guarantee until its props and their values are listed:**
+**What this guarantees, and where it stops.** CanopyCMS guarantees which HTML elements and attributes an author's text, and your plugins, can produce. For a component it guarantees only what values reach its props, because it cannot see what the component does with them. **A component that picks its element from a prop, or spreads props onto an element, is outside the guarantee until its props and their values are listed.** One that puts a prop into raw HTML, a script or code it evaluates is outside it even then.
 
 ```typescript
 mdxAllow: {
   // `as` takes these only; `title` is shown as text, so any word is fine. Narrows nothing else.
   propValues: { Heading: { as: ['h2', 'h3'], title: 'text' } },
-  components: { Callout: { props: { type: ['info', 'warning'] } } }, // the only component, and its only prop
 }
 ```
+
+Listing `components` with their `props`, as below, refuses every other component and prop too.
 
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
@@ -588,7 +589,7 @@ Plainly named components (`<Callout type="tip">`) are your code and pass. Other 
 
 `executable: true` turns the check off for one field, giving its editors the equivalent of repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
-`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused. A field's keys replace the site's:
+`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused. A field's keys replace the site's, but its `propValues` add to them, prop by prop:
 
 ```typescript
 mdxAllow: {
@@ -619,7 +620,7 @@ import { renderMdx, requireMdx, type RenderMdxOptions } from 'canopycms/mdx'
 
 const options: RenderMdxOptions = {
   components: { Callout, a: SiteLink }, // <Callout>, and what markdown makes
-  allow: mdxAllow, // your config's object, from a module both import; add a field's own: { ...site, ...field }
+  allow: mdxAllow, // your config's object, from a module both import; `fieldAllow` takes a field's own
   remarkPlugins: [remarkGfm],
   rehypePlugins: [rehypeSlug],
 }

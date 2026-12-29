@@ -312,6 +312,23 @@ describe('renderMdx and the save check', () => {
     await expectInert(result.html)
   })
 
+  it('combine the allowlists of a field and its site alike', () => {
+    const allow = { propValues: { Box: { as: ['h2'] } }, fragments: false }
+    const fieldAllow = { propValues: { Box: { size: ['h3'] } }, fragments: true }
+    const saved = resolveMdxAllowlist(fieldAllow, allow)
+    for (const [body, count] of [
+      ['<Box as="h2" size="h3" />', 0],
+      ['<Box as="h4" />', 1],
+      ['<Box size="h4" />', 1],
+      ['<>x</>', 0],
+    ] as const) {
+      expect(
+        renderMdx(body, { components: { Box: Spread }, allow, fieldAllow }).issues,
+      ).toHaveLength(count)
+      expect(findUnsafeMarkdown(body, 'mdx', saved)).toHaveLength(count)
+    }
+  })
+
   it('share one allowlist', () => {
     const allow = {
       components: { Callout: { props: { type: ['info'], title: 'string' } } },
@@ -614,13 +631,20 @@ describe('renderMdx: plugins', () => {
     expect(result.issues).toEqual([])
   })
 
-  it('that set an id from a heading such as __init__ keep it', () => {
+  it.each(['__init__', 'gtag'])('that set the id %s from a heading keep it', (id) => {
     const slug = () => (tree: HtmlNode) => {
-      for (const child of tree.children ?? []) child.properties = { id: '__init__' }
+      for (const child of tree.children ?? []) child.properties = { id }
     }
-    const result = render('# `__init__`', { components, rehypePlugins: [slug] })
+    const result = render(`# ${id}`, { components, rehypePlugins: [slug] })
     expect(result.issues).toEqual([])
-    expect(result.html).toContain('id="__init__"')
+    expect(result.html).toContain(`id="${id}"`)
+  })
+
+  it('may name a link after a heading, but no picture after a member of the document', () => {
+    const named = (tagName: string, properties: Record<string, unknown>) =>
+      render('x', { components, rehypePlugins: [adding(element(tagName, properties))] }).issues
+    expect(named('a', { name: 'forms', href: '/x#forms' })).toEqual([])
+    expect(named('img', { name: 'forms', src: '/a.png' })).toHaveLength(1)
   })
 
   it('may add syntax of their own, judged as the HTML it becomes', () => {
@@ -959,6 +983,15 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a stylesheet of any name',
     'the top window under any name',
     'a named window beside an address of any name',
+    'an object with a renamed address',
+    'an embed with a renamed address',
+    'a frame with a renamed address',
+    'a base beside an address behind a control character',
+    'a refresh of any name, to an address with no slash',
+    'a referrer rule of any name',
+    'the page itself by a size',
+    'a picture named as a member of the document',
+    'another named so',
     'an embed with an address',
     'a frame with an address',
     'a form with an address',
@@ -983,21 +1016,27 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a tag name that is none',
     'a list as a tag name',
     'an object as children',
+    'a picture named as a member of the document',
+    'another named so',
   ]
   const otherStyle = 'a style in another spelling'
+  // The slug of a heading so called.
+  const slug = 'the id gtag'
   const styleKey = 'a handler in a style object'
   // Under these names a component for a tag reads an ordinary word.
-  const anyWord = anyTag.filter((rule) => !/any name|another prop/.test(rule))
+  const tagProps = /any name|another prop|control character/
+  const anyWord = anyTag.filter((rule) => !tagProps.test(rule))
   const inertOn: Record<string, string[]> = {
     'a tag written out': [...anyTag, otherStyle, styleKey],
-    "a plugin's tag": [...anyProp, ...anyTag, otherStyle, styleKey],
-    'an element in a nested tree': [...anyProp, ...anyTag, otherStyle, styleKey],
+    "a plugin's tag": [...anyProp, ...anyTag, otherStyle, styleKey, slug],
+    'an element in a nested tree': [...anyProp, ...anyTag, otherStyle, styleKey, slug],
     "a plugin's tag that the site maps": [
       'a vbscript: URL in any prop',
       'a script URL later in a value of any name',
       'a component told so in another case',
       ...anyWord,
       otherStyle,
+      slug,
     ],
     'an element a plugin returns as the whole tree': [
       'a vbscript: URL in any prop',
@@ -1005,9 +1044,10 @@ describe('renderMdx: every rule holds on every route to an element', () => {
       'a component told so in another case',
       ...anyWord,
       otherStyle,
+      slug,
     ],
     "a plugin's element named after a component": [otherStyle],
-    "a plugin's element with a name of the site's": [otherStyle],
+    "a plugin's element with a name of the site's": [otherStyle, slug],
     'a component a plugin returns as the whole tree': [otherStyle],
     'an object prop': inObjects,
     'an object in a list in a prop': inObjects,

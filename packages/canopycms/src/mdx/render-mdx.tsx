@@ -33,10 +33,12 @@ export interface RenderMdxOptions {
    */
   components: Readonly<Record<string, unknown>>
   /**
-   * The config's `mdxAllow`, so a body renders under the allowlist it saves under. For a field with
-   * its own, pass `{ ...siteAllow, ...fieldAllow }`. Omitted: the base policy.
+   * The config's `mdxAllow`, so a body renders under the allowlist it saves under. Omitted: the base
+   * policy.
    */
   allow?: MdxAllowlist
+  /** The `mdxAllow` of the field the body is from, if it has its own; it combines as at save. */
+  fieldAllow?: MdxAllowlist
   /** Run in order on the markdown, after the policy. GFM needs `remark-gfm` here. */
   remarkPlugins?: PluggableList
   /** Run in order on the HTML; the policy then checks what they leave. */
@@ -159,7 +161,7 @@ const convertFailure = (options: RenderMdxOptions, err: unknown) =>
 
 /** Parses `body`, and says how to turn its tree into the result once the plugins have run. */
 function start(body: string, options: RenderMdxOptions) {
-  const allow = resolveMdxAllowlist(options.allow, undefined)
+  const allow = resolveMdxAllowlist(options.fieldAllow, options.allow)
   const { processor, issues } = createPipeline(options, allow)
   const markdown = processor.parse(body)
   return {
