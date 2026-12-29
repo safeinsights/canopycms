@@ -694,6 +694,10 @@ Mocking `'../api'` will not intercept it. See `useReferenceResolution.test.ts`, 
 - **Type with `@testing-library/user-event`** (`user.click(paragraph)`, `user.keyboard(...)`); `src/editor/test-setup.ts` stubs the `Range.prototype.getBoundingClientRect` this needs. Edits inside a JSX element's nested editor reach `onChange` only after focus leaves it, so click elsewhere before asserting.
 - **Cover a new markdown construct** with a file in `src/editor/fields/__fixtures__/markdown-corpus/`; `markdown-roundtrip-corpus.test.tsx` round-trips it with every `apps/*/content` body. A body the editor gets wrong is listed there with its future-task, and unlisted once fixed.
 
+### Testing MDX Policy Rules
+
+Add a new rule's case once, to `REFUSED_MDX` or `ACCEPTED_MDX` in `src/validation/__tests__/mdx-corpus.ts`. Save (`markdown-safety.test.ts`) and render (`src/mdx/render-mdx.test.tsx`) tests both run it, checking both report the same issues. The render test proves nothing executes by loading markup in a script-running jsdom.
+
 ### Testing with Real Git Operations
 
 Rebase behavior — conflict resolution, upstream tracking, dirty-tree detection — is too nuanced to mock reliably, and real repos in temp directories are fast, so the worker's rebase logic is tested against actual git. `initTestRepo()` (`src/test-utils/git-helpers.ts`) sets `canopycms.managed=true` plus a test identity so the repo works with `GitManager.ensureAuthor()`.
@@ -1225,7 +1229,7 @@ stories, `.storybook/`, the config barrel and the groups barrel are the entries.
 
 ### Client-Bundle Boundary Check
 
-The editor reaches browsers through `canopycms/client` and `canopycms-next/client`, host pages through the `/preview` entries of both, and the bare `canopycms` entry (`assetUrl`) through adopters' client components. Anything reachable from those entries, at any depth, must stay free of node built-ins, or an adopter's production `next build` dies with `Module not found: Can't resolve 'fs'`. `next dev` tolerates the violation, so without this check the mistake only surfaces in a production build. The `/preview` entries and the bare entry also must not reach a `.css` file or a `@mantine/` module (`host-page-entries-no-editor-styles`); `node_modules` is not followed, but the edge into it is still checked.
+The editor reaches browsers through `canopycms/client` and `canopycms-next/client`, host pages through the `/preview` entries of both and `canopycms/mdx`, and the bare `canopycms` entry (`assetUrl`) through adopters' client components. Anything reachable from those entries, at any depth, must stay free of node built-ins, or an adopter's production `next build` dies with `Module not found: Can't resolve 'fs'`. `next dev` tolerates the violation, so without this check the mistake only surfaces in a production build. The `/preview`, `canopycms/mdx` and bare entries also must not reach a `.css` file or a `@mantine/` module (`host-page-entries-no-editor-styles`); `node_modules` is not followed, but the edge into it is still checked.
 
 ```bash
 pnpm lint:bundle

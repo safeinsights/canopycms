@@ -64,12 +64,12 @@
     "AGENTS.md": {
       "historyMarkers": 0,
       "maxSectionWords": 333,
-      "words": 1283
+      "words": 1314
     },
     "ARCHITECTURE.md": {
       "historyMarkers": 0,
       "maxSectionWords": 2901,
-      "words": 25049
+      "words": 25110
     },
     "CHANGELOG.md": {
       "historyMarkers": null,
@@ -78,17 +78,17 @@
     "CODEBASE_GUIDE.md": {
       "historyMarkers": 0,
       "maxSectionWords": 854,
-      "words": 4615
+      "words": 4660
     },
     "DEVELOPING.md": {
       "historyMarkers": 0,
       "maxSectionWords": 5597,
-      "words": 13498
+      "words": 13544
     },
     "README.md": {
       "historyMarkers": 0,
       "maxSectionWords": 5100,
-      "words": 17856
+      "words": 18023
     },
     "docs/concurrency.md": {
       "historyMarkers": 0,
@@ -177,8 +177,8 @@
     },
     "packages/canopycms/src/validation/AGENTS.md": {
       "historyMarkers": 0,
-      "maxSectionWords": 392,
-      "words": 429
+      "maxSectionWords": 407,
+      "words": 443
     },
     "packages/canopycms/src/worker/AGENTS.md": {
       "historyMarkers": 0,

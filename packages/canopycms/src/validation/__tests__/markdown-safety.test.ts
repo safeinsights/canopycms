@@ -4,120 +4,13 @@ import type { EntrySchema, MdxAllowlist } from '../../config'
 import { validateEntryFormValue } from '../entry-validator'
 import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../markdown-safety'
 import { resolveMdxAllowlist } from '../mdx-allowlist'
+import { ACCEPTED_MDX, REFUSED_MDX } from './mdx-corpus'
 
 const mdx = (source: string) => findUnsafeMarkdown(source, 'mdx')
 const md = (source: string) => findUnsafeMarkdown(source, 'md')
 
 describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
-  const refused: Array<[string, string, RegExp | string]> = [
-    ['an import', "import Chart from './chart'\n\n# Hi", /import\/export/],
-    ['an export', 'export const meta = { a: 1 }', /import\/export/],
-    [
-      'a flow expression',
-      'Intro\n\n{fetch("/api/canopycms/x", { method: "POST" })}',
-      /expressions/,
-    ],
-    ['a text expression', 'Hello {window.parent.document.title} there', /expressions/],
-    [
-      'an expression inside a component',
-      '<Callout>\n  {globalThis.x = 1}\n</Callout>',
-      /expressions/,
-    ],
-    ['an IIFE', '{(() => { new Image().src = "//x" })()}', /expressions/],
-    ['an identifier', 'Total: {count}', /expressions/],
-    ['a template literal with a hole', '{`a ${b}`}', /expressions/],
-    ['a computed attribute value', '<Chart data={load()} />', /plain value/],
-    ['an identifier attribute value', '<Chart data={rows} />', /plain value/],
-    ['a call nested in an object value', '<Chart opts={{ a: f() }} />', /plain value/],
-    ['a getter in an object value', '<Chart opts={{ get a() { return 1 } }} />', /plain value/],
-    ['a computed key in an object value', '<Chart opts={{ [k]: 1 }} />', /plain value/],
-    ['a spread inside an array value', '<Chart rows={[...xs]} />', /plain value/],
-    ['a spread attribute', '<Chart {...props} />', /spread/],
-    ['a member-expression component', '<motion.div animate="x" />', /<motion\.div>/],
-    [
-      'the content function MDX defines, which recurses forever',
-      '<_createMdxContent />',
-      /<_createMdxContent>/,
-    ],
-    ['the MDXContent binding', '<MDXContent />', /<MDXContent>/],
-    ['the MDXLayout binding', '<MDXLayout>x</MDXLayout>', /<MDXLayout>/],
-    ['a dollar-led name', '<$x />', /<\$x>/],
-    ['a script tag', '<script>alert(1)</script>', '<script>'],
-    ['a script tag inline', 'Text <script>alert(1)</script> more', '<script>'],
-    ['an iframe with srcdoc', '<iframe srcdoc="<script>parent.x()</script>" />', /<iframe>/],
-    ['an object tag', '<object data="/x.swf" />', /<object>/],
-    ['an embed tag', '<embed src="/x" />', /<embed>/],
-    ['a base tag', '<base href="https://evil.example/" />', /<base>/],
-    ['a form', '<form action="/api/canopycms/x"><button>Go</button></form>', /<form>/],
-    ['a style tag', '<style>{"body{}"}</style>', /<style>/],
-    ['a link tag', '<link rel="stylesheet" href="https://evil.example/x.css" />', /<link>/],
-    ['an svg', '<svg><a href="#">x</a></svg>', /<svg>/],
-    ['a custom element', '<my-widget />', /<my-widget>/],
-    ['a namespaced tag', '<svg:script />', /<svg:script>/],
-    ['an event-handler attribute', '<img src="/a.png" onerror="alert(1)" />', /onerror/],
-    ['a camel-case handler on a component', '<Button onClick="steal()" />', /onClick/],
-    [
-      'dangerouslySetInnerHTML',
-      '<div dangerouslySetInnerHTML={{ __html: "<img>" }} />',
-      /dangerouslySetInnerHTML/,
-    ],
-    ['srcDoc on a component', '<Frame srcDoc="<script></script>" />', /srcDoc/],
-    ['a javascript: link', '[click](javascript:fetch("/api"))', /javascript:/],
-    [
-      'a javascript: link spelled with a character reference',
-      '[click](&#106;avascript:alert(1))',
-      /javascript:/,
-    ],
-    [
-      'a javascript: link with a tab inside the scheme',
-      '[click](<java\tscript:alert(1)>)',
-      /scheme/,
-    ],
-    ['an upper-case JAVASCRIPT: link', '[click](JAVASCRIPT:alert(1))', /scheme/],
-    ['a javascript: definition', '[click][a]\n\n[a]: javascript:alert(1)', /javascript:/],
-    ['a javascript: image', '![x](javascript:alert(1))', /javascript:/],
-    ['a javascript: href on an anchor', '<a href="javascript:alert(1)">x</a>', /javascript:/],
-    ['a javascript: href with a leading space', '<a href=" javascript:alert(1)">x</a>', /scheme/],
-    [
-      'a javascript: href via a character reference',
-      '<a href="&#x6A;avascript:alert(1)">x</a>',
-      /scheme/,
-    ],
-    [
-      'a javascript: href on a component',
-      '<Link href="javascript:alert(1)">x</Link>',
-      /javascript:/,
-    ],
-    ['an expression href', '<a href={"javascript:alert(1)"}>x</a>', /plain/],
-    ['a data:text/html link', '[x](data:text/html,<script>alert(1)</script>)', /data:/],
-    ['a vbscript: src', '<img src="vbscript:msgbox(1)" />', /vbscript:/],
-    [
-      'a javascript: srcset candidate',
-      '<img src="/a.png" srcSet="/a.png 1x, javascript:alert(1) 2x" />',
-      /javascript:/,
-    ],
-    ['a javascript: xlinkHref', '<Icon xlinkHref="javascript:alert(1)" />', /javascript:/],
-    ['a javascript: formAction', '<Submit formAction="javascript:alert(1)" />', /javascript:/],
-    ['a javascript: router link', '<Link to="javascript:alert(1)">x</Link>', /javascript:/],
-    ['a javascript: url prop', '<Card url="javascript:alert(1)" />', /javascript:/],
-    ['a javascript: URL in any prop', '<Card link="javascript:alert(1)" />', /javascript:/],
-    ['a vbscript: URL in any prop', '<Card target="vbscript:x" />', /vbscript:/],
-    [
-      'a javascript: URL nested in a static value',
-      '<Nav items={[{ "href": "javascript:alert(1)" }]} />',
-      /javascript:/,
-    ],
-    [
-      'a javascript: URL in a static template literal',
-      '<Card link={`javascript:alert(1)`} />',
-      /javascript:/,
-    ],
-    ['an Alpine directive on a tag', '<div x-data="{}" x-init="alert(1)">x</div>', /x-data/],
-    ['an htmx handler on a tag', '<span hx-on:click="alert(1)">x</span>', /hx-on:click/],
-    ['a data- attribute on a tag', '<span data-run="alert(1)">x</span>', /data-run/],
-  ]
-
-  it.each(refused)('refuses %s', (_label, source, pattern) => {
+  it.each(REFUSED_MDX)('refuses %s', (_label, source, pattern) => {
     const issues = mdx(source)
     expect(issues.length).toBeGreaterThan(0)
     expect(issues.map((i) => i.message).join('\n')).toMatch(pattern)
@@ -161,62 +54,7 @@ describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
 })
 
 describe('findUnsafeMarkdown: MDX that runs no code is accepted', () => {
-  const accepted: Array<[string, string]> = [
-    ['plain markdown', '# Title\n\nSome *text* with a [link](/docs/intro) and `code {x}`.'],
-    ['a fenced code block holding code', '```js\nimport x from "y"\n{fetch()}\n```'],
-    ['an MDX comment', 'Text {/* a note for editors */} more'],
-    ['a flow comment', '{/*\n  hidden\n*/}'],
-    [
-      'a component with string props',
-      '<Callout type="warning" title="Careful">Body *text*</Callout>',
-    ],
-    ['a self-closing component', '<YouTube id="dQw4w9WgXcQ" />'],
-    ['a boolean attribute', '<Details open>Hidden</Details>'],
-    ['props that merely start with on', '<Callout online ongoing="yes" onlyMobile />'],
-    ['a plain string prop with a colon', '<Callout title="Note: read this" />'],
-    [
-      'common attributes on tags',
-      '<td colSpan="2" className="x" id="a" aria-label="b" title="t">1</td>',
-    ],
-    ['prose that starts with Data:', '<img src="/a.png" alt="Data: sales by region" />'],
-    ['a title that starts with data:', '<Callout title="data: see the 2024/25 table" />'],
-    [
-      'a static value holding ordinary URLs',
-      '<Nav items={[{ href: "/docs" }, { href: "https://x.test" }]} />',
-    ],
-    ['a number literal attribute', '<Chart height={300} />'],
-    ['a negative number attribute', '<Offset by={-4} />'],
-    ['a string literal attribute', '<Chart title={"Sales"} />'],
-    ['a static template literal attribute', '<Chart title={`Sales`} />'],
-    ['an array of literals', '<Tabs items={["One", "Two", 3, null, true]} />'],
-    [
-      'an object of literals',
-      '<Box style={{ color: "red", "margin-top": 4, nested: { a: [1] } }} />',
-    ],
-    ['a literal text expression', 'A{" "}B'],
-    ['a fragment', '<>Grouped</>'],
-    [
-      'safe HTML',
-      '<div className="note"><p>Para <strong>bold</strong> <a href="/x">x</a></p></div>',
-    ],
-    ['a details element', '<details><summary>More</summary>Hidden</details>'],
-    [
-      'a table',
-      '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>',
-    ],
-    ['an image with a srcset', '<img src="/a.png" srcSet="/a.png 1x, /a@2x.png 2x" alt="" />'],
-    ['a video with a poster', '<video src="/v.mp4" poster="/p.png" controls />'],
-    [
-      'http, https, mailto and tel links',
-      '[a](http://x.test) [b](https://x.test) [c](mailto:a@x.test) [d](tel:+15551234)',
-    ],
-    ['relative and fragment links', '[a](/a) [b](../b) [c](#c) [d](?q=1) [e](//cdn.x.test/e)'],
-    ['a raster data: image', '![dot](data:image/png;base64,iVBORw0KGgo=)'],
-    ['an entry link, which the site resolves to a path', '[About](entry:abcdefghijkm#team)'],
-    ['a path with a colon after the first slash', '[a](/a:b)'],
-  ]
-
-  it.each(accepted)('accepts %s', (_label, source) => {
+  it.each(ACCEPTED_MDX)('accepts %s', (_label, source) => {
     expect(mdx(source)).toEqual([])
   })
 })
