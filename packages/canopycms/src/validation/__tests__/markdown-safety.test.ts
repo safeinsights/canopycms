@@ -293,6 +293,25 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     expect(md(`{% include note.html %}\n\n<b>x</b>\n\n${prose}`)).toEqual([])
   })
 
+  it.each([
+    ['{% note %}', 80],
+    ['{# note #}', 80],
+    ['{{@index}}', 80],
+  ])('accepts %s throughout a long body, beside a tag', (syntax, kilobytes) => {
+    const paragraph = `${syntax} starts this line.\n\n`
+    const body = paragraph.repeat(Math.ceil((kilobytes * 1024) / paragraph.length))
+    expect(md(`<b>x</b>\n\n${body}`)).toEqual([])
+  })
+
+  it.each([
+    ['a tag', '<iframe src="/x" />'],
+    ['an event handler', '<a onclick="x"></a>'],
+  ])('finds %s in a tag only the brace-counting syntax reads', (_label, inner) => {
+    const body = `<b title={"{"} /> \`"}>${inner}</b>\n\``
+    expect(md(body)).not.toEqual([])
+    expect(mdx(body)).not.toEqual([])
+  })
+
   it('reads on past a brace inside a string or comment', () => {
     for (const code of ['"\\u{1F600}"', '"}"', '/* } */ 1', '`}`', '[{ a: "}" }]']) {
       expect(md(`{${code}} <iframe src="/x" />`)).toHaveLength(1)
@@ -305,6 +324,18 @@ describe('findUnsafeMarkdown: markdown dialect', () => {
     const stored = '<b>'.repeat(20_000) + 'x' + '</b>'.repeat(20_000)
     expect(splitByStored(find(stored), find(stored)).refused).toEqual([])
     expect(splitByStored(find(`${stored}!`), find(stored)).refused).toHaveLength(1)
+  })
+
+  it('shares one reading limit between the strings of an entry', () => {
+    const fields: EntrySchema = [
+      { name: 'notes', type: 'markdown', list: true },
+      { name: 'more', type: 'markdown' },
+    ]
+    const costly = `<b>x</b>\n\nexport const a = [${'1,\n\n'.repeat(1_000)}`
+    const find = (data: Record<string, unknown>) =>
+      findMarkdownSafetyIssues(fields, 'json', data).map((finding) => finding.fieldPath)
+    expect(find({ notes: [costly], more: costly })).toEqual([])
+    expect(find({ notes: Array.from({ length: 8 }, () => costly), more: costly })).toContain('more')
   })
 
   it('reads no code in a body without a tag', () => {

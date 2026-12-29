@@ -1287,7 +1287,8 @@ export class GitManager {
       if (await holdsGitObjects(path.join(workspacePath, '.git'))) {
         throw new Error(
           `CanopyCMS: git cannot open ${workspacePath}/.git, which holds objects, so it was left ` +
-            `as it is. Repair it, or move it aside to have it cloned again: ${said.trim()}`,
+            `as it is. Repair it, or move ${workspacePath} aside whole (copying out anything you ` +
+            `need) to have it cloned again: ${said.trim()}`,
         )
       }
       return false

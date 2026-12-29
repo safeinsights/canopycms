@@ -372,6 +372,9 @@ importers:
       micromark-extension-gfm-autolink-literal:
         specifier: ^2.1.0
         version: 2.1.0
+      micromark-extension-mdx-jsx:
+        specifier: ^3.0.0
+        version: 3.0.2
       micromark-extension-mdxjs:
         specifier: ^3.0.0
         version: 3.0.0
