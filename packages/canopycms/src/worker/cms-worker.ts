@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { simpleGit } from 'simple-git'
+import type { SimpleGit } from 'simple-git'
 import lockfile from 'proper-lockfile'
 import { recoverOrphanedTasks, cmsTaskQueueLogger } from '../task-queue/cms-task-queue'
 import type { Task } from '../task-queue/cms-task-queue'
@@ -15,7 +15,7 @@ import {
   type GitHubPullRequest,
 } from './github-gateway'
 import type { BranchMetadataFile } from '../branch-metadata'
-import { GITHUB_TRACKING_REF_PREFIX, ensureRemoteGitConfig, failOnSignalExit } from '../git-manager'
+import { GITHUB_TRACKING_REF_PREFIX, ensureRemoteGitConfig } from '../git-manager'
 import { readHeadBranch } from '../utils/git'
 import { type SanitizedBranchName } from '../paths/types'
 import {
@@ -264,7 +264,7 @@ class RemoteGitKeptError extends Error {}
  */
 async function listRemoteGitRefs(gitDir: string): Promise<Map<string, string>> {
   let stderr = ''
-  const output = await sharedRepoGit(gitDir, 'bare', { errors: failOnSignalExit })
+  const output = await sharedRepoGit(gitDir, 'bare')
     .outputHandler((_command, _stdout, err) => {
       err.on('data', (chunk: Buffer | string) => {
         stderr += String(chunk)
@@ -1218,7 +1218,7 @@ export class CmsWorker {
 
   /** Whether the bare repo at `gitDir` has a branch that is not a settings branch. */
   private async hasContentBranch(gitDir: string): Promise<boolean> {
-    const branches = await sharedRepoGit(gitDir, 'bare', { errors: failOnSignalExit }).raw([
+    const branches = await sharedRepoGit(gitDir, 'bare').raw([
       'for-each-ref',
       '--format=%(refname:strip=2)',
       'refs/heads/',
@@ -1287,8 +1287,8 @@ export class CmsWorker {
   private async scrubPersistedRemote(gitDir: string): Promise<void> {
     const git = sharedRepoGit(gitDir, 'bare')
     // `git config --get` exits 1 with no output when the key is absent, and
-    // simple-git resolves with an empty string rather than throwing (verified
-    // against 3.36), so an empty result means "absent" too.
+    // simple-git resolves with an empty string rather than throwing, so an
+    // empty result means "absent" too. A killed git throws (utils/git-client.ts).
     //
     // 'unreadable' is deliberately DISTINCT from 'absent'. A read that fails
     // for any other reason must not be mistaken for "no token here": that would
@@ -1766,7 +1766,7 @@ export class CmsWorker {
   }
 
   private async pushSettingsBranches(
-    git: ReturnType<typeof simpleGit>,
+    git: SimpleGit,
     trackedTips: ReadonlyMap<string, string>,
   ): Promise<void> {
     return pushSettingsBranches(this.ctx(), git, trackedTips)

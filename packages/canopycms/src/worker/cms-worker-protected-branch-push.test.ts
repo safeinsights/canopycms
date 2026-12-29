@@ -12,7 +12,13 @@ import { simpleGit } from 'simple-git'
 
 import { BranchMetadataFileManager } from '../branch-metadata'
 import { enqueueTask, listTasks } from '../task-queue/cms-task-queue'
-import { fixtureCredential, initTestRepo, mockConsole, useLocalGitHubGateway } from '../test-utils'
+import {
+  openBareRepo,
+  fixtureCredential,
+  initTestRepo,
+  mockConsole,
+  useLocalGitHubGateway,
+} from '../test-utils'
 import { CmsWorker } from './cms-worker'
 import { BranchPolicy } from './branch-policy'
 import { GitHubMirror, RefusedPushError } from './github-mirror'
@@ -51,7 +57,7 @@ describe('the worker refuses to push protected branches', () => {
   })
 
   const githubLog = async (branch: string) =>
-    (await simpleGit().raw(['--git-dir', github, 'log', '--format=%s', branch])).trim()
+    (await openBareRepo(github).raw(['log', '--format=%s', branch])).trim()
 
   /** Put a commit on `branch` in remote.git: a fast-forward of `main`, or a history of its own. */
   const commitInRemoteGit = async (branch: string, mode: 'on-main' | 'unrelated') => {
@@ -99,7 +105,7 @@ describe('the worker refuses to push protected branches', () => {
   })
 
   it('refuses a leased (forced) push of the base branch, even with a lease marker on it', async () => {
-    const githubTip = (await simpleGit().raw(['--git-dir', github, 'rev-parse', 'main'])).trim()
+    const githubTip = (await openBareRepo(github).raw(['rev-parse', 'main'])).trim()
     await commitInRemoteGit('main', 'unrelated')
     // The marker the worker would lease on, written where it reads it.
     const basePath = path.join(workspacePath, 'content-branches', 'main')
@@ -139,9 +145,7 @@ describe('the worker refuses to push protected branches', () => {
   it("refuses the base branch on its own, when it is not GitHub's default branch", async () => {
     // GitHub's default is `main`; this deployment's base is `production`.
     await commitInRemoteGit('production', 'on-main')
-    await simpleGit().raw([
-      '--git-dir',
-      remoteGitPath,
+    await openBareRepo(remoteGitPath).raw([
       'push',
       '--force',
       github,
@@ -205,11 +209,9 @@ describe('the worker refuses to push protected branches', () => {
   })
 
   it('refuses at the mirror itself, for a caller that passes no protected branches and a lease', async () => {
-    const githubTip = (await simpleGit().raw(['--git-dir', github, 'rev-parse', 'main'])).trim()
+    const githubTip = (await openBareRepo(github).raw(['rev-parse', 'main'])).trim()
     await commitInRemoteGit('main', 'unrelated')
-    const sha = (
-      await simpleGit().raw(['--git-dir', remoteGitPath, 'rev-parse', 'refs/heads/main'])
-    ).trim()
+    const sha = (await openBareRepo(remoteGitPath).raw(['rev-parse', 'refs/heads/main'])).trim()
     const mirror = new GitHubMirror(path.join(tmp, 'state'), 30_000)
 
     await expect(

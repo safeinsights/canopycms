@@ -126,7 +126,8 @@ describe('GET /:branch/reference-options through the { config } handler path', (
     ['sort=field', 'sortField'],
     ['sortField=publishedAt', 'sortField'],
     ['sort=label&sortDir=desc', 'sortDir'],
-    ['sort=newest', 'newest'],
+    ['sort=newest', '"sort" must be one of label, collection, field, not "newest"'],
+    ['sort=field&sortField=a&sortDir=up', '"sortDir" must be one of asc, desc, not "up"'],
     ['sort=field&sortField=a..b', 'dotted path'],
   ])(
     'refuses %s with a 400',

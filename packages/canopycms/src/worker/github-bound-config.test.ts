@@ -18,7 +18,8 @@ import { initTestRepo, mockConsole, type MockConsole } from '../test-utils'
 import { resolveWorkerGitHubAuth } from './github-auth'
 import { createLocalGitHubGateway } from './github-gateway'
 import { pushToGitHub } from './github-transfer'
-import { mirrorGitOptions, sharedRepoGitOptions } from './shared-repo-git'
+import { createGit } from '../utils/git-client'
+import { mirrorPins, sharedRepoGitOptions } from './shared-repo-git'
 
 const recorded: { args: string[]; configGlobal: string | undefined }[] = []
 const originalSpawn = childProcess.spawn
@@ -119,18 +120,17 @@ describe('GIT_CONFIG_GLOBAL', () => {
   })
 
   it.each([
-    ['the mirror', mirrorGitOptions()],
+    ['the mirror', { config: mirrorPins() }],
     ['a shared bare repository', sharedRepoGitOptions('bare')],
     ['a shared clone', sharedRepoGitOptions('worktree')],
   ])(
     'is refused for every simple-git the gateway or the worker builds: %s',
     async (_label, options) => {
-      const { simpleGit } = await vi.importActual<typeof import('simple-git')>('simple-git')
       await expect(
-        simpleGit({ baseDir: root, ...options })
-          .env({ GIT_CONFIG_GLOBAL: '/dev/null' })
-          .raw(['version']),
-      ).rejects.toThrow(/allowUnsafeConfigPaths/)
+        createGit({ baseDir: root, ...options, env: { GIT_CONFIG_GLOBAL: '/dev/null' } }).raw([
+          'version',
+        ]),
+      ).rejects.toThrow(/"GIT_CONFIG_GLOBAL" is not permitted/)
     },
   )
 })

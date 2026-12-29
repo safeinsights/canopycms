@@ -18,9 +18,10 @@
  *   prop. React 18 renders a `javascript:` href as given.
  *
  * An `mdxAllow` allowlist (`mdx-allowlist.ts`) narrows this further. Other markdown renders braces
- * and imports as text and runs no tag without raw HTML, so only its URLs are checked; a field with
- * `executable: true` is not checked. A body is parsed with and without GFM, so `remark-gfm` cannot
- * hide a construct; an MDX body that does not parse cannot be checked, so is refused.
+ * and imports as text, so its URLs are checked, and its HTML tags by the rules above, read as the
+ * rich-text editor reads them (`editorHtmlIssues`); a field with `executable: true` is not
+ * checked. A body is parsed with and without GFM, so `remark-gfm` cannot hide a construct; an MDX
+ * body that does not parse cannot be checked, so is refused.
  *
  * A save keeps code the stored entry already holds (from outside the CMS, or from before this
  * policy) only in a field saved unchanged: code reads what surrounds it (the props beside it, its
@@ -32,6 +33,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { mdxFromMarkdown } from 'mdast-util-mdx'
 import { gfm } from 'micromark-extension-gfm'
+import { mdxJsx } from 'micromark-extension-mdx-jsx'
 
 import type { ContentFormat, EntrySchema, MdxAllowlist } from '../config'
 import { findBodyFieldName } from '../utils/body-field'
@@ -40,6 +42,7 @@ import { getErrorMessage } from '../utils/error'
 import type { EntryFieldError } from './entry-validator'
 import { appendAll, traverseFields } from './field-traversal'
 import {
+  SAFE_HTML_TAGS,
   allowlistIdentity,
   isMarkdownField,
   markdownPolicyOf,
@@ -54,9 +57,10 @@ import {
   checkingBudget,
 } from './mdx-limits'
 import type { ReadingBudget } from './mdx-limits'
-import { collectDefinitions, nodeIssues } from './mdx-node-policy'
+import { collectDefinitions, issue, nodeIssues } from './mdx-node-policy'
 import type { MdNode, MdxIssue } from './mdx-node-policy'
 import { boundedMdxjs } from './mdx-syntax'
+import { isRecord } from './mdx-values'
 
 type MarkdownDialect = 'md' | 'mdx'
 
@@ -99,6 +103,82 @@ function parse(
     ...(dialect === 'mdx' ? [mdxFromMarkdown()] : []),
   ]
   return fromMarkdown(source, { extensions, mdastExtensions })
+}
+
+/** A name the editor may draw as an element; it shows any other as a labelled box. */
+const HTML_NAME = /^[a-z][a-z0-9]*$/
+
+/** The base policy, which HTML in the editor follows: `mdxAllow` applies to MDX only. */
+const BASE_ALLOW = resolveMdxAllowlist(undefined, undefined)
+
+/** A tag loads no definition. */
+const NO_DEFINITIONS: ReadonlyMap<string, string> = new Map()
+
+/**
+ * The editor's two readings of a tag, tried in its order: `mdxjs()`, then, for a tag that declines,
+ * JSX whose `{…}` ends where its braces balance, whatever they hold.
+ */
+const editorTags = (budget: ReadingBudget) => [mdxJsx(), boundedMdxjs({ budget, readEsm: true })]
+
+/** The rich-text editor reads tables, strikethrough, task lists and bare URLs, but no footnotes. */
+const NO_FOOTNOTES = {
+  disable: { null: ['gfmFootnoteDefinition', 'gfmFootnoteCall', 'gfmPotentialFootnoteCall'] },
+}
+
+/**
+ * The HTML tags the editor would draw that the base policy refuses. The rich-text editor parses
+ * every body as MDX, trimmed when it mounts and as given after, and draws its HTML tags as
+ * elements, so this reads the body with the editor's own syntax. One that does not parse so has
+ * none: the editor opens it as source. `checkNode` reads MDX already, so MDX is read again here
+ * only where the editor's reading can differ: a trim, a footnote, or a `{` (`editorTags`).
+ */
+function editorHtmlIssues(
+  source: string,
+  dialect: MarkdownDialect,
+  entryBudget: ReadingBudget,
+): MarkdownSafetyIssue[] {
+  if (!source.includes('<')) return []
+  const visit = (node: MdNode): MarkdownSafetyIssue[] => {
+    const isTag = node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement'
+    const own: MarkdownSafetyIssue[] = []
+    if (isTag && typeof node.name === 'string' && HTML_NAME.test(node.name)) {
+      if (SAFE_HTML_TAGS.has(node.name)) own.push(...nodeIssues(node, NO_DEFINITIONS, BASE_ALLOW))
+      else {
+        own.push(
+          issue(
+            node,
+            `The <${node.name}> tag is not allowed in markdown. Remove it, or format it as code to show it as text`,
+          ),
+        )
+      }
+    }
+    return [...own, ...(node.children ?? []).flatMap(visit)]
+  }
+  const trimmed = source.trim()
+  const lead = source.length - source.trimStart().length
+  // Line endings around a body do not change how it parses.
+  const trimMatters = /[^\n]/.test(source.slice(0, lead) + source.slice(lead + trimmed.length))
+  // `checkNode`'s parses of MDX have paid for its code, so reading it again must not refuse it.
+  const budget = dialect === 'md' ? entryBudget : checkingBudget()
+  const readAsGiven = dialect === 'md' || /\[\^|\{/.test(source)
+  for (const text of [...(readAsGiven ? [source] : []), ...(trimMatters ? [trimmed] : [])]) {
+    let tree: MdNode
+    try {
+      tree = fromMarkdown(text, {
+        extensions: [gfm(), NO_FOOTNOTES, ...editorTags(budget)],
+        mdastExtensions: [gfmFromMarkdown(), mdxFromMarkdown()],
+      })
+    } catch (err: unknown) {
+      // Neither exhausting the stack nor stopping early says what the editor's own parse would do.
+      // The expression parser's own RangeError arrives as the parse error's cause.
+      const gaveUp = (e: unknown) => e instanceof RangeError || e instanceof TooMuchToReadError
+      if (gaveUp(err) || (isRecord(err) && gaveUp(err.cause))) throw err
+      continue
+    }
+    const issues = visit(tree)
+    if (issues.length > 0) return issues
+  }
+  return []
 }
 
 /**
@@ -157,6 +237,14 @@ export function findUnsafeMarkdown(
     const count = unmatched.get(id(item)) ?? 0
     if (count > 0) unmatched.set(id(item), count - 1)
     else issues.push(item)
+  }
+  if (dialect === 'md' || issues.length === 0) {
+    try {
+      issues.push(...editorHtmlIssues(field, dialect, budget))
+    } catch (err: unknown) {
+      if (err instanceof TooMuchToReadError) return unread(err)
+      issues.push({ message: `This body cannot be checked: ${getErrorMessage(err)}` })
+    }
   }
   return issues.map((item) => ({ ...item, key }))
 }

@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Stats } from 'node:fs'
-import { simpleGit, type SimpleGit } from 'simple-git'
+import type { SimpleGit } from 'simple-git'
 
 import type { OperatingMode } from '../operating-mode'
 import { BaseBranchUnresolvedError } from './base-branch'
 import { getErrorMessage } from './error'
+import { createGit, createGitIn } from './git-client'
 
 const NETWORK_SCHEME_PATTERN = /^(https?|ssh|git):\/\//i
 // git's "transport helper" syntax (`ext::sh -c ...`, `fd::7`): any `scheme::` prefix hands the
@@ -68,7 +69,7 @@ const REJECTION_HINT = 'Updates were rejected because'
  * structurally-unretryable shape fails fast (worker) or returns 409 (API).
  *
  * Matches git's literal English rejection text, which is gettext-translated: callers MUST run the
- * git command with a locale-pinning env (`gitChildEnv` in `../git-manager.ts`), or an ambient
+ * git command with a locale-pinning env (`gitChildEnv` in `./git-client.ts`), or an ambient
  * LANG/LC_ALL silently turns this into a permanent no-op.
  */
 export function isNonFastForwardRejection(message: string): boolean {
@@ -276,7 +277,7 @@ export async function detectHeadBranch(
   fallback: string = 'main',
 ): Promise<string> {
   try {
-    const git = simpleGit({ baseDir: repoRoot })
+    const git = createGit({ baseDir: repoRoot })
     const head = (await git.revparse(['--abbrev-ref', 'HEAD'])).trim()
     return head && head !== 'HEAD' ? head : fallback
   } catch {
@@ -288,19 +289,19 @@ export async function detectHeadBranch(
  * The branch the HEAD of the repository at `gitDir` names; for a bare repo, its default branch.
  * Throws when HEAD is detached, unreadable, or names a branch with no commit.
  *
- * `--git-dir` rather than cwd discovery, which `safe.bareRepository=explicit` refuses for bare
- * repos. `git` is how the worker passes the instance it runs a shared repository with.
+ * `git` is how the worker passes the instance it runs a shared repository with; it must run in
+ * `gitDir`.
  */
 export async function readHeadBranch(
   gitDir: string,
-  git: SimpleGit = simpleGit(),
+  git: SimpleGit = createGitIn(gitDir),
 ): Promise<string> {
-  const ref = (await git.raw(['--git-dir', gitDir, 'symbolic-ref', 'HEAD'])).trim()
+  const ref = (await git.raw(['symbolic-ref', 'HEAD'])).trim()
   if (!ref.startsWith('refs/heads/')) {
     throw new Error(`its HEAD does not name a branch (${ref || 'empty'})`)
   }
   // No `--quiet`: simple-git rejects only on a non-zero exit WITH stderr output.
-  await git.raw(['--git-dir', gitDir, 'rev-parse', '--verify', `${ref}^{commit}`])
+  await git.raw(['rev-parse', '--verify', `${ref}^{commit}`])
   return ref.slice('refs/heads/'.length)
 }
 

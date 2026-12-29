@@ -18,13 +18,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import {
-  simpleGit,
-  type ConfigListSummary,
-  type SimpleGit,
-  type SimpleGitOptions,
-  type StatusResult,
-} from 'simple-git'
+import type { ConfigListSummary, SimpleGit, StatusResult } from 'simple-git'
 
 import type { CanopyConfig } from './config'
 import { invalidateContentIndexesForRoot } from './content-index-registry'
@@ -39,6 +33,7 @@ import {
   resolveBaseBranch,
   stageAllExceptCanopyState,
 } from './utils/git'
+import { createGit, createGitIn, gitChildEnv, gitNetworkChildEnv } from './utils/git-client'
 import { BaseBranchUnresolvedError } from './utils/base-branch'
 import { canopyLogWarn } from './utils/logger'
 import type { ProvisionLog } from './utils/provision-log'
@@ -46,73 +41,6 @@ import { acquireProvisioningLock } from './utils/provisioning-lock'
 import { GitProcessError, runGit, spawnGit } from './worker/git-process'
 
 const log = createDebugLogger({ prefix: 'GitManager' })
-
-/**
- * Child environment for spawned git processes: a deterministic ALLOWLIST of
- * process basics plus the author/tracing families. simple-git's `.env()`
- * REPLACES the child env entirely, and a spawn that loses the runtime's git
- * variables fails with "dubious ownership" against uid-mismatched EFS clones;
- * spreading all of process.env instead trips simple-git's unsafe-variable
- * blocklist on hosts that set GIT_EDITOR/GIT_SSH_COMMAND.
- *
- * GIT_CONFIG_* stays out: simple-git hard-blocks env-based git config
- * (allowUnsafeConfigEnvCount) since it can inject arbitrary settings. Host
- * config such as the safe.directory workaround for uid-mismatched EFS clones
- * belongs in the image's SYSTEM gitconfig — Dockerfile.cms.template's
- * `git config --system` line.
- */
-const GIT_ENV_PASSTHROUGH =
-  /^(PATH|HOME|USER|LANG|LC_[A-Z]+|TZ|TMPDIR|GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|GIT_TERMINAL_PROMPT|GIT_TRACE[0-9A-Z_]*)$/
-/**
- * Forces the "C" locale on every `gitChildEnv` caller. Push-rejection
- * classification (`utils/git.ts`'s `isNonFastForwardRejection`) matches git's
- * literal English rejection strings (`[rejected]`, `non-fast-forward`, the
- * "Updates were rejected because" hint), all of them gettext-translated: a host
- * that sets a LANG/LC_* of its own would silently turn that classifier into a
- * permanent no-op. LC_ALL outranks LANG and every other LC_* category in
- * gettext's resolution order, so both are pinned. Applied AFTER the passthrough
- * loop so it beats any LANG/LC_* carried through from process.env, and BEFORE
- * `overrides` so an explicit override still wins.
- */
-const FORCE_C_LOCALE = { LC_ALL: 'C', LANG: 'C' }
-export function gitChildEnv(overrides: Record<string, string>): Record<string, string> {
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && GIT_ENV_PASSTHROUGH.test(key)) env[key] = value
-  }
-  return { ...env, ...FORCE_C_LOCALE, ...overrides }
-}
-
-/**
- * Child env for git commands that talk to a NETWORK remote (the worker's
- * GitHub fetch/push).
- *
- * Deliberately NOT `gitChildEnv`: that allowlist is for LOCAL operations and
- * drops `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`/`GIT_SSL_*`/`GIT_SSH_COMMAND`,
- * which on the GitHub calls would break every adopter who reaches GitHub
- * through a corporate proxy or a custom CA bundle.
- *
- * So this inherits the ambient environment and forces only the locale, which
- * is all the push-rejection classifier (isNonFastForwardRejection in
- * utils/git.ts) needs: git's `[rejected] … (non-fast-forward)` text is
- * gettext-translated, and a non-English host would silently turn that
- * classifier into a no-op.
- *
- * `GIT_SSH_COMMAND` stays out even though it is a "network" variable:
- * simple-git hard-blocks it (`allowUnsafeSshCommand`), and the worker's GitHub
- * gateway builds an `https://` URL, so the worker never reaches GitHub over SSH.
- */
-const GIT_NETWORK_ENV_PASSTHROUGH =
-  /^((HTTPS?|ALL)_PROXY|(https?|all)_proxy|NO_PROXY|no_proxy|GIT_SSL_(CAINFO|CAPATH|NO_VERIFY|VERSION)|CURL_CA_BUNDLE|SSL_CERT_(FILE|DIR)|REQUESTS_CA_BUNDLE|NODE_EXTRA_CA_CERTS)$/
-
-export function gitNetworkChildEnv(): Record<string, string> {
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue
-    if (GIT_ENV_PASSTHROUGH.test(key) || GIT_NETWORK_ENV_PASSTHROUGH.test(key)) env[key] = value
-  }
-  return { ...env, ...FORCE_C_LOCALE }
-}
 
 /**
  * `-c` on every git process a GitManager starts, so gc and auto-maintenance
@@ -165,21 +93,21 @@ export const REMOTE_GIT_CONFIG: ReadonlyArray<readonly [key: string, value: stri
 
 /**
  * Write each of {@link REMOTE_GIT_CONFIG} into the bare repo `gitDir` only where it differs. `git`
- * is how the worker passes the instance it runs every shared repository with.
+ * is how the worker passes the instance it runs every shared repository with; it must run in `gitDir`.
  */
 export async function ensureRemoteGitConfig(
   gitDir: string,
-  git: SimpleGit = simpleGit().env(gitChildEnv({})),
+  git: SimpleGit = createGitIn(gitDir, { configKeys: REMOTE_GIT_CONFIG.map(([key]) => key) }),
 ): Promise<void> {
   const current = new Map<string, string>()
-  const listed = await git.raw(['--git-dir', gitDir, 'config', '--local', '--list'])
+  const listed = await git.raw(['config', '--local', '--list'])
   for (const line of listed.split('\n')) {
     const eq = line.indexOf('=')
     if (eq > 0) current.set(line.slice(0, eq).toLowerCase(), line.slice(eq + 1))
   }
   for (const [key, value] of REMOTE_GIT_CONFIG) {
     if (current.get(key.toLowerCase()) === value) continue
-    await git.raw(['--git-dir', gitDir, 'config', '--local', key, value])
+    await git.raw(['config', '--local', key, value])
   }
 }
 
@@ -192,8 +120,8 @@ interface BareRemoteObjectCounts {
   packs: number
 }
 
-async function countObjects(git: SimpleGit, gitDir: string): Promise<BareRemoteObjectCounts> {
-  const output = await git.raw(['--git-dir', gitDir, 'count-objects', '-v', '--end-of-options'])
+async function countObjects(git: SimpleGit): Promise<BareRemoteObjectCounts> {
+  const output = await git.raw(['count-objects', '-v', '--end-of-options'])
   const fields = new Map(
     output.split('\n').map((line): [string, string] => {
       const [name, value = ''] = line.split(': ')
@@ -233,35 +161,17 @@ export type BareRemoteRepackResult =
  */
 export async function repackBareRemoteIfNeeded(
   gitDir: string,
-  git: SimpleGit = simpleGit().env(gitChildEnv({})),
+  git: SimpleGit = createGitIn(gitDir),
 ): Promise<BareRemoteRepackResult> {
-  const before = await countObjects(git, gitDir)
+  const before = await countObjects(git)
   if (before.loose <= REMOTE_GIT_MAX_LOOSE_OBJECTS && before.packs <= REMOTE_GIT_MAX_PACKS) {
     return { repacked: false, before }
   }
   const startedAt = Date.now()
-  await git.raw(['--git-dir', gitDir, 'repack', '-a', '-d', '--cruft', '-q', '--end-of-options'])
-  await git.raw(['--git-dir', gitDir, 'pack-refs', '--all', '--end-of-options'])
-  const after = await countObjects(git, gitDir)
+  await git.raw(['repack', '-a', '-d', '--cruft', '-q', '--end-of-options'])
+  await git.raw(['pack-refs', '--all', '--end-of-options'])
+  const after = await countObjects(git)
   return { repacked: true, before, after, ms: Date.now() - startedAt }
-}
-
-/**
- * simple-git reads a git that exited by signal (exit code null, often with no stderr) as success,
- * so a clone or checkout the OOM killer stopped would pass for complete. Given as `errors` to a
- * GitManager's own instance, to `cloneRepo`'s, and to the worker's ref probes of an existing
- * remote.git (worker/cms-worker.ts); its static helpers and the bare-remote functions do not pass
- * it yet (safeinsights/canopycms#845).
- */
-export function failOnSignalExit(
-  error: Buffer | Error | undefined,
-  result: { exitCode: number },
-): Buffer | Error | undefined {
-  if (error) return error
-  if ((result.exitCode as number | null) === null) {
-    return new Error('git was killed by a signal before it finished')
-  }
-  return undefined
 }
 
 /** EFS cost is per-file latency, which parallel file creation overlaps. git >= 2.32. */
@@ -271,6 +181,30 @@ const PARALLEL_CHECKOUT_ARGS = [
   '-c',
   'checkout.thresholdForParallelism=1',
 ]
+
+/** Config a GitManager's own commands set, beyond what every instance may: `ensureLocalConfig`'s, and the above. */
+const WORKSPACE_CONFIG_KEYS = [
+  'canopycms.managed',
+  'checkout.workers',
+  'checkout.thresholdForParallelism',
+]
+
+/** Whether the git directory `gitDir` holds any object. Throws when part of it cannot be read. */
+async function holdsGitObjects(gitDir: string): Promise<boolean> {
+  const list = (dir: string): Promise<string[]> =>
+    fs.readdir(dir).catch((err: unknown) => {
+      if (isNodeError(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return []
+      throw err
+    })
+  const objects = path.join(gitDir, 'objects')
+  for (const name of await list(objects)) {
+    // Loose objects are in two-hex-digit directories; `info` and an empty `pack` hold none.
+    if (/^([0-9a-f]{2}|pack)$/.test(name) && (await list(path.join(objects, name))).length > 0) {
+      return true
+    }
+  }
+  return false
+}
 
 async function dirState(dir: string): Promise<'absent' | 'empty' | 'occupied'> {
   try {
@@ -568,17 +502,11 @@ export class GitManager {
   private readonly remote: string
   private readonly skipIndexMarker: boolean
 
-  constructor(options: GitManagerOptions, gitOptions?: Partial<SimpleGitOptions>) {
+  constructor(options: GitManagerOptions) {
     this.repoPath = path.resolve(options.repoPath)
     this.baseBranch = options.baseBranch ?? 'main'
     this.remote = options.remote ?? 'origin'
     this.skipIndexMarker = options.skipIndexMarker ?? false
-    this.git = simpleGit({
-      baseDir: this.repoPath,
-      errors: failOnSignalExit,
-      ...gitOptions,
-      config: [...NO_AUTO_GC_CONFIG, ...(gitOptions?.config ?? [])],
-    })
     // `this.git` is for LOCAL working-tree ops: in the intended prod topology
     // `origin` resolves to a local path (an auto-detected/initialized
     // `remote.git`), so its env is gitChildEnv's allowlist, which drops
@@ -591,7 +519,12 @@ export class GitManager {
     // GIT_CEILING_DIRECTORIES stops git traversing above repoPath to a parent
     // .git: a corrupt or missing workspace .git must fail, never silently
     // operate on the host repo above.
-    this.git.env(gitChildEnv({ GIT_CEILING_DIRECTORIES: path.dirname(this.repoPath) }))
+    this.git = createGit({
+      baseDir: this.repoPath,
+      env: gitChildEnv({ GIT_CEILING_DIRECTORIES: path.dirname(this.repoPath) }),
+      config: NO_AUTO_GC_CONFIG,
+      configKeys: WORKSPACE_CONFIG_KEYS,
+    })
   }
 
   /**
@@ -619,10 +552,13 @@ export class GitManager {
     }
     for (const setting of NO_AUTO_GC_CONFIG) args.push('-c', setting)
 
-    const git = simpleGit({ config: [...NO_AUTO_GC_CONFIG], errors: failOnSignalExit })
-    git.env({
-      ...(isNetworkRemoteUrl(remoteUrl) ? gitNetworkChildEnv() : gitChildEnv({})),
-      GIT_CEILING_DIRECTORIES: path.dirname(targetPath),
+    const git = createGit({
+      env: {
+        ...(isNetworkRemoteUrl(remoteUrl) ? gitNetworkChildEnv() : gitChildEnv({})),
+        GIT_CEILING_DIRECTORIES: path.dirname(targetPath),
+      },
+      config: NO_AUTO_GC_CONFIG,
+      configKeys: Object.keys(options.config ?? {}),
     })
     const before = await dirState(targetPath)
     try {
@@ -719,14 +655,14 @@ export class GitManager {
         // (`<branch>:<subdirectory>`) is relative to the repository toplevel
         let gitRoot = options.sourcePath
         try {
-          const sourceGit = simpleGit({ baseDir: options.sourcePath })
+          const sourceGit = createGit({ baseDir: options.sourcePath })
           const result = await sourceGit.raw(['rev-parse', '--show-toplevel'])
           gitRoot = result.trim()
         } catch {
           gitRoot = options.sourcePath
         }
 
-        const sourceGit = simpleGit({ baseDir: gitRoot })
+        const sourceGit = createGit({ baseDir: gitRoot })
 
         try {
           await sourceGit.status()
@@ -771,7 +707,7 @@ export class GitManager {
         } else {
           // Create bare remote (parent dir already ensured above, under the lock)
           log.debug('git', 'Creating bare remote repository')
-          await simpleGit().raw([
+          await createGit().raw([
             'init',
             '--bare',
             `--initial-branch=${options.baseBranch}`,
@@ -820,9 +756,9 @@ export class GitManager {
    * checking `refs/heads/*` alone would miss exactly the
    * two-deployments-one-repo collision that guard exists to catch.
    *
-   * Runs git with an explicit `--git-dir` instead of a cwd inside the repo:
+   * Runs git with an explicit `GIT_DIR` (`createGitIn`) instead of a cwd inside the repo:
    * environments with `safe.bareRepository=explicit` (sandboxed/CI git setups)
-   * refuse cwd-based discovery of bare repos but expressly allow `--git-dir`.
+   * refuse cwd-based discovery of bare repos but expressly allow a named one.
    * A single `for-each-ref` call checks both candidate refs at once, without
    * exception-based control flow — it exits 0 whether or not either ref
    * exists, whereas `rev-parse --verify --quiet` suppresses the stderr output
@@ -843,9 +779,7 @@ export class GitManager {
   ): Promise<boolean> {
     let output: string
     try {
-      output = await simpleGit().raw([
-        '--git-dir',
-        remotePath,
+      output = await createGitIn(remotePath).raw([
         'for-each-ref',
         '--format=%(refname)',
         '--end-of-options',
@@ -893,9 +827,7 @@ export class GitManager {
   static async bareRemoteBranchesInside(remotePath: string, branch: string): Promise<string[]> {
     let output: string
     try {
-      output = await simpleGit().raw([
-        '--git-dir',
-        remotePath,
+      output = await createGitIn(remotePath).raw([
         'for-each-ref',
         '--format=%(refname)',
         '--end-of-options',
@@ -933,7 +865,7 @@ export class GitManager {
    * namespace mirrors GitHub's view, so while the branch still exists there the
    * create-time collision check SHOULD keep reporting it.
    *
-   * Same `--git-dir` invocation style as bareRemoteHasBranch above (works under
+   * Same explicit `GIT_DIR` as bareRemoteHasBranch above (works under
    * `safe.bareRepository=explicit`). The existence pre-check makes "absent"
    * deterministic instead of parsing update-ref's locale-dependent failure
    * text, and its captured SHA is passed to `update-ref -d` as the expected old
@@ -945,9 +877,8 @@ export class GitManager {
    */
   static async deleteBareRemoteHead(remotePath: string, branch: string): Promise<void> {
     const ref = `refs/heads/${branch}`
-    const output = await simpleGit().raw([
-      '--git-dir',
-      remotePath,
+    const git = createGitIn(remotePath)
+    const output = await git.raw([
       'for-each-ref',
       '--format=%(refname) %(objectname)',
       '--end-of-options',
@@ -961,7 +892,7 @@ export class GitManager {
       .find(([refname]) => refname === ref)
     if (!match) return
     const [, sha] = match
-    await simpleGit().raw(['--git-dir', remotePath, 'update-ref', '-d', ref, sha])
+    await git.raw(['update-ref', '-d', ref, sha])
   }
 
   /**
@@ -988,7 +919,10 @@ export class GitManager {
         // Snapshot the subdirectory tree at baseBranch (not HEAD) and push it
         // as a single root commit.
         const tree = (
-          await sourceGit.raw(['rev-parse', `${options.baseBranch}:${options.subdirectory}`])
+          await sourceGit.raw([
+            'rev-parse',
+            `refs/heads/${options.baseBranch}:${options.subdirectory}`,
+          ])
         ).trim()
         const commit = (
           await sourceGit.raw([
@@ -1007,6 +941,7 @@ export class GitManager {
         await sourceGit.raw([
           'push',
           '--no-verify',
+          '--end-of-options',
           tempRemoteName,
           `${commit}:refs/heads/${options.baseBranch}`,
         ])
@@ -1015,8 +950,9 @@ export class GitManager {
         await sourceGit.raw([
           'push',
           '--no-verify',
+          '--end-of-options',
           tempRemoteName,
-          `${options.baseBranch}:${options.baseBranch}`,
+          `refs/heads/${options.baseBranch}:refs/heads/${options.baseBranch}`,
         ])
       }
     } finally {
@@ -1034,7 +970,7 @@ export class GitManager {
   static async findGitRoot(): Promise<string> {
     let gitRoot = process.cwd()
     try {
-      const git = simpleGit({ baseDir: process.cwd() })
+      const git = createGit({ baseDir: process.cwd() })
       const result = await git.raw(['rev-parse', '--show-toplevel'])
       gitRoot = result.trim()
     } catch {
@@ -1325,14 +1261,36 @@ export class GitManager {
    * `SettingsWorkspaceManager`'s rename guard (settings-workspace.ts), which
    * must know whether a settings workspace ALREADY exists before touching it —
    * re-initializing one under a different name wipes permissions.json/groups.json.
+   *
+   * `initializeWorkspace` deletes `.git` on false, with any commit only it holds, so false means git
+   * says there is no repository AND `.git` holds no objects. Git says it of a repository it may not
+   * read, or one whose HEAD is torn, too; those throw, as does a git that could not start, was
+   * killed, or refuses the repository (ownership, an unreadable config).
    */
   static async repoExistsAt(workspacePath: string): Promise<boolean> {
     try {
-      const checkGit = simpleGit({ baseDir: workspacePath })
-      checkGit.env(gitChildEnv({ GIT_CEILING_DIRECTORIES: path.dirname(workspacePath) }))
+      if (!(await fs.stat(workspacePath)).isDirectory()) return false
+    } catch (err: unknown) {
+      if (isNotFoundError(err)) return false
+      throw err
+    }
+    try {
+      const checkGit = createGit({
+        baseDir: workspacePath,
+        env: gitChildEnv({ GIT_CEILING_DIRECTORIES: path.dirname(workspacePath) }),
+      })
       await checkGit.raw(['rev-parse', '--git-dir'])
       return true
-    } catch {
+    } catch (err) {
+      const said = getErrorMessage(err)
+      if (!/not a git repository|invalid gitfile format/.test(said)) throw err
+      if (await holdsGitObjects(path.join(workspacePath, '.git'))) {
+        throw new Error(
+          `CanopyCMS: git cannot open ${workspacePath}/.git, which holds objects, so it was left ` +
+            `as it is. Repair it, or move ${workspacePath} aside whole (copying out anything you ` +
+            `need) to have it cloned again: ${said.trim()}`,
+        )
+      }
       return false
     }
   }
@@ -1533,7 +1491,7 @@ export class GitManager {
 
     const remoteRef = `${this.remote}/${this.baseBranch}`
     try {
-      await this.git.fetch(this.remote, this.baseBranch)
+      await this.fetchBase()
     } catch {
       // Best-effort; will fall back to local base branch below if fetch fails
     }
@@ -1563,7 +1521,7 @@ export class GitManager {
   }
 
   private async pullBaseInner(): Promise<void> {
-    await this.git.fetch(this.remote, this.baseBranch)
+    await this.fetchBase()
     // Merge the just-fetched tip pinned to a SHA, not <remote>/<base>:
     // workspaces are cloned --single-branch, so the remote-tracking ref for any
     // branch other than the cloned one never exists (same constraint as the
@@ -1648,7 +1606,7 @@ export class GitManager {
   }
 
   private async rebaseOntoBaseInner(): Promise<void> {
-    await this.git.fetch(this.remote, this.baseBranch)
+    await this.fetchBase()
     // Pinned just-fetched tip, not <remote>/<base> — see pullBaseInner.
     const fetchedTip = (await this.git.revparse(['FETCH_HEAD'])).trim()
     try {
@@ -1815,9 +1773,17 @@ export class GitManager {
     return [...files]
   }
 
+  /**
+   * Fetch the base branch into FETCH_HEAD. By its full ref, which a same-named tag cannot shadow
+   * and which can never read as an option: the name can come from the remote's own HEAD.
+   */
+  private async fetchBase(): Promise<void> {
+    await this.git.raw(['fetch', '--end-of-options', this.remote, `refs/heads/${this.baseBranch}`])
+  }
+
   /** Fetch the base branch and return its tip, pinned as pullBaseInner explains. */
   private async fetchBaseTip(): Promise<string> {
-    await this.git.raw(['fetch', '--end-of-options', this.remote, this.baseBranch])
+    await this.fetchBase()
     // `--verify`: without it rev-parse echoes `--end-of-options` back as output.
     return (await this.git.revparse(['--verify', '--end-of-options', 'FETCH_HEAD'])).trim()
   }

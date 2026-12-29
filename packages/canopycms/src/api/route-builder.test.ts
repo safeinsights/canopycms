@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { defineEndpoint } from './route-builder'
 import type { ApiContext, ApiResponse } from './types'

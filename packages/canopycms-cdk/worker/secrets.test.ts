@@ -5,21 +5,8 @@
  * `main().catch(...)`, so importing it would RUN the worker. Extracting
  * `secrets.ts` is what made any of this testable.
  *
- * **Why not `mockClient(SecretsManagerClient)`, the idiom in
- * lambda/asset-transform/handler.test.ts?** It does not typecheck for this
- * client. `aws-sdk-client-mock@4.1.0` resolves `@smithy/types@4.16.1` while
- * `@aws-sdk/client-secrets-manager@3.1018.0` resolves `@smithy/types@4.13.1`,
- * and two copies of those structural types are not mutually assignable — so
- * `mockClient(SecretsManagerClient)` degrades to `Client<MetadataBearer>` and
- * every `.resolves({ SecretString })` fails `tsc -p worker/tsconfig.json` with
- * TS2353. `handler.test.ts` is clean only because `@aws-sdk/client-s3@3.1092.0`
- * happens to have landed on 4.16.1 too; that is the lockfile's luck, not a
- * property of the idiom. The duplicate is a pre-existing repo condition, filed
- * as safeinsights/canopycms#848 rather than
- * fixed from a PR about secret handling.
- *
- * So: mock the module boundary instead, and keep the REAL
- * `GetSecretValueCommand` via `importOriginal`. Only the client's `send` is
+ * The module boundary is mocked, not the client with `mockClient`, and the REAL
+ * `GetSecretValueCommand` is kept via `importOriginal`. Only the client's `send` is
  * faked. The command this code sends is therefore the genuine SDK command with
  * genuinely serialized input, which is what the SecretId assertion below reads —
  * a hand-rolled command stub could drift from the SDK; this cannot.

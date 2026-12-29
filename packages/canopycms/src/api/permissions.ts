@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import type { PathPermission } from '../config'
@@ -12,6 +12,7 @@ import {
   SettingsFileConflictError,
 } from '../authorization'
 import { permissionPathSchema } from './validators'
+import { objectListSchema, stringListSchema } from '../utils/request-lists'
 import { MAX_ENTRIES_PER_PAGE } from './entries-constants'
 import { MAX_USER_METADATA_BATCH } from './users-constants'
 import { lookupUsersMetadata } from '../auth/user-metadata-lookup'
@@ -37,8 +38,8 @@ export type GetUserMetadataResponse = ApiResponse<{
 export type BatchGetUserMetadataResponse = ApiResponse<{ users: UserSearchResult[] }>
 
 const permissionTargetSchema = z.object({
-  allowedUsers: z.array(z.string()).optional(),
-  allowedGroups: z.array(z.string()).optional(),
+  allowedUsers: stringListSchema.optional(),
+  allowedGroups: stringListSchema.optional(),
 })
 
 const pathPermissionSchema = z.object({
@@ -49,7 +50,7 @@ const pathPermissionSchema = z.object({
 })
 
 const updatePermissionsBodySchema = z.object({
-  permissions: z.array(pathPermissionSchema),
+  permissions: objectListSchema(pathPermissionSchema),
   expectedContentVersion: z.number().optional(),
 })
 

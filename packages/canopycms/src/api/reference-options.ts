@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import type { BranchContextWithSchema } from '../types'
@@ -19,6 +19,13 @@ const getReferenceOptionsParamsSchema = z.object({
   branch: branchNameSchema,
 })
 
+/** One of `choices`. The answer carries an issue's message alone, so it names parameter and value. */
+const queryChoice = <const T extends readonly string[]>(name: string, choices: T) =>
+  z.enum(choices, {
+    error: ({ input }) =>
+      `"${name}" must be one of ${choices.join(', ')}, not ${JSON.stringify(input)}`,
+  })
+
 const getReferenceOptionsHandler = async (
   gc: { branchContext: BranchContextWithSchema },
   ctx: ApiContext,
@@ -34,9 +41,9 @@ const getReferenceOptionsHandler = async (
       entryTypes: z.string().optional(),
       displayField: z.string().optional(),
       search: z.string().optional(),
-      sort: z.enum(['label', 'collection', 'field']).optional(),
+      sort: queryChoice('sort', ['label', 'collection', 'field']).optional(),
       sortField: referenceSortFieldSchema.optional(),
-      sortDir: z.enum(['asc', 'desc']).optional(),
+      sortDir: queryChoice('sortDir', ['asc', 'desc']).optional(),
     })
     .refine((data) => data.collections || data.entryTypes, {
       message: 'At least one of "collections" or "entryTypes" query parameters is required',

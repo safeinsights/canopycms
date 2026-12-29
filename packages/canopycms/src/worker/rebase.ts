@@ -306,6 +306,29 @@ interface RebaseRoundsResult {
 }
 
 /**
+ * Whether the rebase of `branchRef` from `preRebaseHead` onto `baseTip` finished, though the git
+ * running it failed: killed after it moved the branch and removed its state. The history is rewritten
+ * then, so it must be published as a completed rebase; reporting a failure strands it (see
+ * `rebaseOneBranch`). A yes publishes HEAD over the branch, so HEAD must be on the branch: git
+ * replays on a detached HEAD and returns to the branch last, so a detached one holds some of the
+ * commits or none.
+ */
+async function rebaseFinished(
+  git: SimpleGit,
+  branchPath: string,
+  branchRef: string,
+  preRebaseHead: string,
+  baseTip: string,
+): Promise<boolean> {
+  if (await isRebaseInProgress(branchPath)) return false
+  // `-q` makes a detached HEAD an empty answer.
+  const on = (await git.raw(['symbolic-ref', '-q', 'HEAD'])).trim()
+  if (on !== `refs/heads/${branchRef}`) return false
+  const head = (await git.revparse(['HEAD'])).trim()
+  return head !== preRebaseHead && (await contains(git, head, baseTip))
+}
+
+/**
  * Drive `git rebase` to a finished state, stopping at the first conflict, and
  * report what happened. A conflict is never resolved here: settling one by rule
  * in a round's replay reverts base's change, and the merge the caller falls back
@@ -338,6 +361,9 @@ async function runRebaseRounds(
   ctx: Pick<RebaseContext, 'afterConflictDetectedForTesting'>,
   branchGit: SimpleGit,
   branchDir: string,
+  branchPath: string,
+  branchRef: string,
+  preRebaseHead: string,
   fetchedBaseTip: string,
   isLockCompromised: () => Promise<boolean>,
 ): Promise<RebaseRoundsResult> {
@@ -380,6 +406,15 @@ async function runRebaseRounds(
       ) {
         // A replayed commit base already holds: skip it.
         nextAction = 'skip'
+      } else if (
+        // Past a lost lock, another writer can have moved the branch.
+        !(await isLockCompromised()) &&
+        (await rebaseFinished(branchGit, branchPath, branchRef, preRebaseHead, fetchedBaseTip))
+      ) {
+        workerLogWarn(
+          `  ${branchDir}: git died as its rebase finished, so it counts as done: ${msg || 'Unknown error'}`,
+        )
+        completed = true
       } else {
         // Unexpected error — abort and leave the branch behind.
         // conflictStatus/conflictFiles are deliberately not updated: the
@@ -1843,6 +1878,9 @@ async function rebaseOneBranch(
         ctx,
         branchGit,
         branchDir,
+        branchPath,
+        branchRef,
+        preRebaseHead,
         fetchedBaseTip,
         lockCompromised,
       )
