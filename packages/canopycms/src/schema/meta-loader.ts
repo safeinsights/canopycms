@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs'
 import { join } from 'pathe'
-import { z } from 'zod'
+import * as z from 'zod'
 import chokidar from 'chokidar'
 import { getErrorMessage } from '../utils/error'
 // canopyLogError/canopyLogWarn, not console.*: this module sits in the

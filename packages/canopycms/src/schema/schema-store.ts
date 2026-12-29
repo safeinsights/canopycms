@@ -30,7 +30,7 @@
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { z } from 'zod'
+import * as z from 'zod'
 import { atomicWriteFile } from '../utils/atomic-write'
 import { withLock } from '../utils/async-mutex'
 import { createDebugLogger } from '../utils/debug'
@@ -49,6 +49,7 @@ import { findIndexEntryIn, findEntryBySlugIn } from '../url-collision'
 import { isIndexSlug } from '../utils/entry-url'
 import { invalidateBranchContentCaches } from '../content-index-generation'
 import { generateId, isValidId } from '../id'
+import { MAX_REQUEST_LIST_ITEMS, stringListSchema } from '../utils/request-lists'
 import {
   createLogicalPath,
   normalizeCollectionPath as stripContentRootPrefix,
@@ -140,7 +141,10 @@ const createCollectionInputSchema = z.object({
     .regex(SAFE_NAME_PATTERN, `Collection name ${SAFE_NAME_MESSAGE}`),
   label: z.string().max(MAX_LABEL_LENGTH).optional(),
   parentPath: z.string().optional(),
-  entries: z.array(entryTypeInputSchema).min(1, 'Collection must have at least one entry type'),
+  entries: z
+    .array(entryTypeInputSchema)
+    .min(1, 'Collection must have at least one entry type')
+    .max(MAX_REQUEST_LIST_ITEMS),
 })
 
 const updateCollectionInputSchema = z.object({
@@ -158,7 +162,7 @@ const updateCollectionInputSchema = z.object({
     .max(MAX_NAME_LENGTH)
     .regex(SAFE_NAME_PATTERN, `Slug ${SAFE_NAME_MESSAGE}`)
     .optional(),
-  order: z.array(z.string()).optional(),
+  order: stringListSchema.optional(),
 })
 
 const updateEntryTypeInputSchema = z.object({

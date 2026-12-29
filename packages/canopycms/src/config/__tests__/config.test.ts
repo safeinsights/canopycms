@@ -1411,6 +1411,23 @@ describe('editor.previewBase validation', () => {
   })
 })
 
+describe('fields with no default', () => {
+  it.each([
+    'defaultBaseBranch',
+    'defaultRemoteName',
+    'deploymentName',
+    'githubTokenEnvVar',
+    'dev',
+  ] as const)('leaves an unset %s undefined, so what resolves it can tell', (key) => {
+    expect(validateCanopyConfig(gitAuthor)[key]).toBeUndefined()
+    expect(validateCanopyConfig({ ...gitAuthor, [key]: undefined })[key]).toBeUndefined()
+  })
+
+  it('leaves an unset dev.contentSync undefined', () => {
+    expect(validateCanopyConfig({ ...gitAuthor, dev: {} }).dev).toEqual({})
+  })
+})
+
 describe('mdxAllow site default', () => {
   const mdxAllow = { components: { Callout: {} }, htmlTags: [], expressions: false }
 

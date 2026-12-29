@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 
 import type { ApiContext, ApiRequest, ApiResponse } from './types'
 import type { CanopyGroupId } from '../types'
@@ -16,6 +16,7 @@ import { defineEndpoint } from './route-builder'
 import { getSettingsBranchContext, commitSettings } from './settings-helpers'
 import { generateId } from '../id'
 import { getErrorMessage, sanitizeErrorMessage } from '../utils/error'
+import { MAX_REQUEST_LIST_ITEMS, stringListSchema } from '../utils/request-lists'
 
 /** Response type for getting internal groups */
 export type InternalGroupsResponse = ApiResponse<{ groups: InternalGroup[]; version: number }>
@@ -30,11 +31,11 @@ const internalGroupSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),
-  members: z.array(z.string()),
+  members: stringListSchema,
 })
 
 const updateInternalGroupsBodySchema = z.object({
-  groups: z.array(internalGroupSchema),
+  groups: z.array(internalGroupSchema).max(MAX_REQUEST_LIST_ITEMS),
   expectedContentVersion: z.number().optional(),
 })
 

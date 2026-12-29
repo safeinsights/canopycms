@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import type { CanopyUserId, CanopyGroupId } from '../../types'
 import { parsePermissionPath } from '../validation'
 import type { PermissionPath } from '../types'
@@ -16,7 +16,7 @@ const permissionPathSchema = z
     const result = parsePermissionPath(val)
     if (!result.ok) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: result.error,
       })
       return z.NEVER

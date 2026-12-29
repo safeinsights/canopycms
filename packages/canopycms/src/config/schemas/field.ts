@@ -2,7 +2,7 @@
  * Zod schemas for field configuration validation.
  */
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { fieldTypes, markdownFieldTypes, primitiveFieldTypes } from '../types'
 import type { FieldType, MdxAllowlist } from '../types'
@@ -53,36 +53,40 @@ const mdxPropAllowSchema = z.union([
   z.literal(true),
   z.literal('string'),
   z.object({ type: z.literal('string'), maxLength: z.number().int().min(1).optional() }).strict(),
-  z.array(z.union([z.string(), z.number(), z.boolean()])).min(1),
+  z.array(z.union([z.string(), z.number(), z.boolean()])).min(1, 'must list at least 1 value'),
 ])
+
+/**
+ * A record whose keys `keyError` checks. A key schema would do the same, but zod reports one that
+ * fails only as "Invalid key in record".
+ */
+const recordOf = <V extends z.ZodType>(value: V, keyError: (key: string) => string | undefined) =>
+  z.record(z.string(), value).superRefine((record, ctx) => {
+    for (const key of Object.keys(record)) {
+      const message = keyError(key)
+      if (message !== undefined) ctx.addIssue({ code: 'custom', path: [key], message })
+    }
+  })
+
+const componentNameError = (name: string): string | undefined =>
+  isComponentName(name)
+    ? undefined
+    : 'must be a component name: capitalised, with no dot, and not MDXContent or MDXLayout'
+
+const propNameError = (name: string): string | undefined => {
+  if (name === '') return 'must be a prop name, not empty'
+  return isRefusedComponentProp(name)
+    ? 'event handlers, srcdoc and dangerouslySetInnerHTML are always refused'
+    : undefined
+}
 
 /** Strict, so a misspelt key is an error rather than a silently wider policy. */
 export const mdxAllowlistSchema: z.ZodType<MdxAllowlist> = z
   .object({
-    components: z
-      .record(
-        z.string().refine(isComponentName, {
-          message:
-            'must be a component name: capitalised, with no dot, and not MDXContent or MDXLayout',
-        }),
-        z
-          .object({
-            props: z
-              .record(
-                z
-                  .string()
-                  .min(1)
-                  .refine((name) => !isRefusedComponentProp(name), {
-                    message:
-                      'event handlers, srcdoc and dangerouslySetInnerHTML are always refused',
-                  }),
-                mdxPropAllowSchema,
-              )
-              .optional(),
-          })
-          .strict(),
-      )
-      .optional(),
+    components: recordOf(
+      z.object({ props: recordOf(mdxPropAllowSchema, propNameError).optional() }).strict(),
+      componentNameError,
+    ).optional(),
     htmlTags: z
       .array(
         z.string().refine((tag) => SAFE_HTML_TAGS.has(tag), {
@@ -194,18 +198,7 @@ const inlineGroupFieldSchema = z.object({
   fields: z.array(z.lazy(() => fieldHolder[0])).min(1),
 })
 
-const customFieldSchema = z.lazy(() =>
-  fieldBaseSchema
-    .extend({
-      type: z
-        .string()
-        .min(1)
-        .refine((val) => !fieldTypes.includes(val as FieldType), {
-          message: 'Custom field types must not conflict with built-in types',
-        }),
-    })
-    .passthrough(),
-)
+const customFieldSchema = fieldBaseSchema.extend({ type: z.string().min(1) }).passthrough()
 
 const knownFieldSchema: z.ZodTypeAny = z
   .discriminatedUnion('type', [
@@ -221,10 +214,24 @@ const knownFieldSchema: z.ZodTypeAny = z
   .superRefine((field, ctx) => {
     if (field.type !== 'markdown' && field.type !== 'mdx') return
     const message = markdownFieldOptionsError(field)
-    if (message !== undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message })
+    if (message !== undefined) ctx.addIssue({ code: 'custom', message })
   })
 
-const fieldSchema: z.ZodTypeAny = z.lazy(() => z.union([knownFieldSchema, customFieldSchema]))
+const isBuiltInType = (value: unknown): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  'type' in value &&
+  fieldTypes.includes(value.type as FieldType)
+
+/** Picks one schema by `type`: a union of the two would report only "Invalid input". */
+const fieldSchema: z.ZodTypeAny = z.unknown().transform((value, ctx) => {
+  const result = (isBuiltInType(value) ? knownFieldSchema : customFieldSchema).safeParse(value)
+  if (result.success) return result.data
+  ctx.issues.push(
+    ...result.error.issues.map((issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue),
+  )
+  return z.NEVER
+})
 fieldHolder[0] = fieldSchema
 
 export { fieldSchema }
