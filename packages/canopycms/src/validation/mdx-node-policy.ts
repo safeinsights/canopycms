@@ -5,6 +5,7 @@
 
 import type { MdxPropAllow } from '../config/types'
 import {
+  ANIMATION_TAGS,
   FORBIDDEN_ATTRIBUTES,
   REFUSED_TAGS,
   SAFE_HTML_TAGS,
@@ -230,10 +231,11 @@ function urlScheme(url: string): string | undefined {
   // Browsers drop ASCII tab and newline anywhere and C0 controls and spaces at the ends;
   // dropping every one of them anywhere can only find a scheme where a browser finds none.
   // `\s` adds what a component's own `trim()` drops.
-  // eslint-disable-next-line no-control-regex
-  const compact = url.replace(/[\u0000-\u0020\u007f\s]/g, '')
-  return /^([a-z][a-z0-9+.-]*):/i.exec(compact)?.[1]?.toLowerCase()
+  return /^([a-z][a-z0-9+.-]*):/i.exec(withoutBlanks(url))?.[1]?.toLowerCase()
 }
+
+// eslint-disable-next-line no-control-regex
+const withoutBlanks = (text: string) => text.replace(/[\u0000-\u0020\u007f\s]/g, '')
 
 function unsafeUrlScheme(url: string): string | undefined {
   const scheme = urlScheme(url)
@@ -244,35 +246,12 @@ function unsafeUrlScheme(url: string): string | undefined {
 
 /**
  * The scheme of a value that runs script if it reaches an `href` or `src`, which a component may
- * do with any prop: checked on every string a prop holds. `data:` is left to the URL attributes,
+ * do with any prop. `data:` is left to the URL attributes,
  * since a data document runs in an opaque origin and prose often starts with "Data:".
  */
-export function scriptScheme(value: string): string | undefined {
+function scriptScheme(value: string): string | undefined {
   const scheme = urlScheme(value)
   return scheme === 'javascript' || scheme === 'vbscript' ? scheme : undefined
-}
-
-/** Every string a literal holds, object keys included, and every key with its value. */
-function literalParts(value: LiteralValue): {
-  strings: string[]
-  entries: Array<[string, LiteralValue]>
-} {
-  const strings: string[] = []
-  const entries: Array<[string, LiteralValue]> = []
-  const pending: LiteralValue[] = [value]
-  while (pending.length > 0) {
-    const item = pending.pop()
-    if (typeof item === 'string') strings.push(item)
-    else if (Array.isArray(item)) for (const child of item) pending.push(child)
-    else if (typeof item === 'object' && item !== null) {
-      for (const [key, child] of Object.entries(item)) {
-        strings.push(key)
-        entries.push([key, child])
-        pending.push(child)
-      }
-    }
-  }
-  return { strings, entries }
 }
 
 /** Props by which a component commonly picks the tag it renders. */
@@ -282,25 +261,97 @@ const TAG_PROPS = new Set(['as', 'component'])
 function isRefusedTagValue(value: string): boolean {
   if (['Link', 'Object', 'Style'].includes(value)) return false
   const tag = localTagName(value).toLowerCase()
-  return REFUSED_TAGS.has(tag) || tag === 'iframe' || tag === 'style'
+  return REFUSED_TAGS.has(tag) || ANIMATION_TAGS.has(tag) || tag === 'iframe' || tag === 'style'
 }
 
-/** What an attribute, a prop, or a key inside one may not be set to because of its name. */
-export function namedValueProblem(name: string, value: unknown): string | undefined {
+/** An attribute SVG animation may not change: one that is a URL, a handler, a style or markup. */
+function isRefusedTarget(attribute: string): boolean {
+  const name = withoutBlanks(attribute).toLowerCase()
+  const local = name.slice(name.lastIndexOf(':') + 1)
+  return (
+    isUrlAttribute(local) ||
+    local.startsWith('on') ||
+    local === 'style' ||
+    FORBIDDEN_ATTRIBUTES.has(local)
+  )
+}
+
+/** Why `name` may not be set to `value`, going by the name. */
+function namedValueProblem(name: string, value: unknown): string | undefined {
   // As the key of an object, `readLiteral` refuses this.
   if (name === 'constructor' && isRecord(value)) return 'An object in constructor is not allowed'
   if (typeof value !== 'string') return undefined
+  const lower = name.toLowerCase()
   if (TAG_PROPS.has(name) && isRefusedTagValue(value.trim())) {
     return `${name}="${value}" is not allowed`
+  }
+  if (lower === 'attributename' && isRefusedTarget(value)) {
+    return `Animating ${value} is not allowed`
   }
   // A URL object names its scheme without the colon.
   const scheme = name === 'protocol' ? scriptScheme(`${value}:`) : undefined
   if (scheme !== undefined) return `The URL scheme "${scheme}:" is not allowed in ${name}`
   // Frameworks read data from the element they find by such an id. A slug is lower case.
-  if (name.toLowerCase() === 'id' && /^__[A-Z]/.test(value)) {
+  if (lower === 'id' && /^__[A-Z]/.test(value)) {
     return `id="${value}" is not allowed: frameworks reserve ids such as __NEXT_DATA__`
   }
   return undefined
+}
+
+/** What an SVG animation sets its target to; `values` lists several, between semicolons. */
+const ANIMATED_VALUES = new Set(['by', 'from', 'to', 'values'])
+
+/** The parts of a value a browser may read as a URL of their own. */
+function urlParts(name: string, value: string): string[] {
+  const lower = name.toLowerCase()
+  if (lower === 'srcset') return srcsetUrls(value)
+  return ANIMATED_VALUES.has(lower) ? value.split(';') : [value]
+}
+
+/**
+ * Every reason `name` may not be set to `value`, whoever set it: an author on a tag or component, or
+ * a plugin on either. Each route to an element calls this, so a rule about values belongs here and
+ * nowhere else. It reads objects and lists to any depth, since a component may spread or join one.
+ * `mayBeUrl` says which of the element's own attributes to read as a URL; inside an object, all are.
+ */
+export function valueProblems(
+  name: string,
+  value: unknown,
+  mayBeUrl: (name: string) => boolean = () => true,
+): string[] {
+  const problems: string[] = []
+  const pending: Array<{ key: string; item: unknown; nested: boolean }> = [
+    { key: name, item: value, nested: false },
+  ]
+  // The list grows as it is read.
+  for (const { key, item, nested } of pending) {
+    // A plugin's own function is the site's code.
+    if (typeof item === 'function') continue
+    const where = nested ? `${key} inside ${name}` : key
+    if (FORBIDDEN_ATTRIBUTES.has(key.toLowerCase()) || isEventHandlerAttribute(key)) {
+      problems.push(`${where} is not allowed`)
+    }
+    const named = namedValueProblem(key, item)
+    if (named !== undefined) problems.push(named)
+    const read = nested || mayBeUrl(key) || ANIMATED_VALUES.has(key.toLowerCase())
+    const texts = [
+      ...(typeof item === 'string' && read ? urlParts(key, item) : []),
+      ...(nested ? [key] : []),
+    ]
+    for (const text of texts) {
+      const scheme = scriptScheme(text)
+      if (scheme !== undefined) {
+        problems.push(`The URL scheme "${scheme}:" is not allowed in ${name}`)
+      }
+    }
+    if (Array.isArray(item)) for (const child of item) pending.push({ key, item: child, nested })
+    else if (isRecord(item)) {
+      for (const [inner, child] of Object.entries(item)) {
+        pending.push({ key: inner, item: child, nested: true })
+      }
+    }
+  }
+  return problems
 }
 
 /** Each URL a `srcset` names: the first token of every comma-separated candidate. */
@@ -334,7 +385,6 @@ function attributeValueIssues(
   attributeName: string,
   value: unknown,
 ): MdxIssue[] {
-  const lower = attributeName.toLowerCase()
   const isUrl = isUrlAttribute(attributeName)
   const literal = isRecord(value) ? programLiteral(estreeOf(value)) : { value: undefined }
   if (literal === undefined || (isRecord(value) && isUrl)) {
@@ -348,26 +398,12 @@ function attributeValueIssues(
     ]
   }
   if (isUrl && typeof value === 'string') {
-    const urls = lower === 'srcset' ? srcsetUrls(value) : [value]
-    return urls.flatMap((url) => urlIssue(node, url, `${attributeName} on ${tag}`) ?? [])
+    const urls = attributeName.toLowerCase() === 'srcset' ? srcsetUrls(value) : [value]
+    const found = urls.flatMap((url) => urlIssue(node, url, `${attributeName} on ${tag}`) ?? [])
+    if (found.length > 0) return found
   }
   const data = typeof value === 'string' ? value : literal.value
-  const { strings, entries } = literalParts(data)
-  const named = [[attributeName, data] as const, ...entries].flatMap(([name, item]) => {
-    const problem = namedValueProblem(name, item)
-    return problem === undefined ? [] : [issue(node, `${problem} on ${tag}`)]
-  })
-  // A component that spreads an object prop onto a tag would set these on it.
-  const nested = entries
-    .filter(([key]) => FORBIDDEN_ATTRIBUTES.has(key.toLowerCase()) || isEventHandlerAttribute(key))
-    .map(([key]) => issue(node, `${key} inside ${attributeName} on ${tag} is not allowed`))
-  const schemes = strings.flatMap((text) => {
-    const scheme = scriptScheme(text)
-    return scheme === undefined
-      ? []
-      : [issue(node, `The URL scheme "${scheme}:" is not allowed in ${attributeName} on ${tag}`)]
-  })
-  return [...named, ...nested, ...schemes]
+  return valueProblems(attributeName, data).map((problem) => issue(node, `${problem} on ${tag}`))
 }
 
 /**

@@ -22,10 +22,9 @@ import {
   estreeOf,
   isRecord,
   isUrlAttribute,
-  namedValueProblem,
   nodeIssues,
   programLiteral,
-  scriptScheme,
+  valueProblems,
 } from '../validation/mdx-node-policy'
 import type { LiteralValue, MdxIssue } from '../validation/mdx-node-policy'
 import { BLOCKED_NAME, assertReferencesFit, blockedIssues, blockedNode, isBlank } from './tree'
@@ -192,23 +191,18 @@ function elementProblem(
     if (FORBIDDEN_ATTRIBUTES.has(lower) || (/^on/.test(lower) && typeof value !== 'function')) {
       return `${name} on <${tag}> is not allowed`
     }
-    // SMIL can animate a link's target into a script URL.
-    if (lower === 'attributename' && /href$/i.test(String(value).trim())) {
-      return `Animating ${String(value)} is not allowed`
-    }
-    const text = Array.isArray(value) ? value.join(' ') : value
-    if (typeof text === 'object' && text !== null && lower !== 'style') {
+    if (isRecord(value) && !Array.isArray(value) && lower !== 'style') {
       return `${name} on <${tag}> must be a plain value`
     }
     // A site component may use any prop as a URL. One mapped to a tag also gets the text plugins set
     // on that tag, such as a code block's own, so only likely names count there.
-    const mayBeUrl =
-      isUrlAttribute(name) || (mapped && (!SAFE_HTML_TAGS.has(tag) || URL_LIKE_NAME.test(name)))
-    const scheme = mayBeUrl && typeof text === 'string' ? scriptScheme(text) : undefined
-    if (scheme !== undefined) {
-      return `The URL scheme "${scheme}:" is not allowed in ${name} on <${tag}>`
-    }
-    const problem = namedValueProblem(name, text)
+    const [problem] = valueProblems(
+      name,
+      value,
+      (attribute) =>
+        isUrlAttribute(attribute) ||
+        (mapped && (!SAFE_HTML_TAGS.has(tag) || URL_LIKE_NAME.test(attribute))),
+    )
     if (problem !== undefined) return `${problem} on <${tag}>`
   }
   return undefined

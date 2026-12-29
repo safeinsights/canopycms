@@ -13,7 +13,7 @@
  *   run code (`<script>`, `<iframe srcdoc>`);
  * - on an HTML tag, attributes from `SAFE_HTML_ATTRIBUTES` and `aria-*` only; on a component, no
  *   event handler or other prop `isRefusedComponentProp` names; in any value, nothing a component
- *   that spreads or merges it could turn into code (`namedValueProblem`, `readLiteral`);
+ *   that spreads or merges it could turn into code (`valueProblems`, `readLiteral`);
  * - URLs, in links, images, definitions and URL attributes, that are relative, use a scheme in
  *   `SAFE_URL_SCHEMES`, or are raster `data:` images; no `javascript:` or `vbscript:` value in any
  *   prop. React 18 renders a `javascript:` href as given.

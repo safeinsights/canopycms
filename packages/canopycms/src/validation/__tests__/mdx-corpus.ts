@@ -166,6 +166,14 @@ export const REFUSED_MDX: Array<[string, string, RegExp | string]> = [
     '<Card a={{ onClickCapture: "x" }} />',
     /onClickCapture/,
   ],
+  ['a script URL later in a list of values', '<Card values="#;javascript:x()" />', /javascript:/],
+  ['an animation of a link', '<Card attributeName="xlink:href" />', /Animating/],
+  [
+    'an animation of a link inside an object',
+    '<Card a={{ attributeName: "href" }} />',
+    /Animating/,
+  ],
+  ['a component told to render an animation', '<Card as="animate" />', /as="animate"/],
 ]
 
 /** Label and body. */
@@ -224,6 +232,10 @@ export const ACCEPTED_MDX: Array<[string, string]> = [
   [
     'data keys that only resemble handlers',
     '<Card data={{ onSale: true, online: "yes", constructor: 1 }} />',
+  ],
+  [
+    'an animation of its looks',
+    '<Card attributeName="opacity" values="0;1" by="Jane; from London" />',
   ],
   ['an entry link, which the site resolves to a path', '[About](entry:abcdefghijkm#team)'],
   ['a path with a colon after the first slash', '[a](/a:b)'],

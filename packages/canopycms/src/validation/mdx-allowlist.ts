@@ -134,6 +134,16 @@ export const REFUSED_TAGS: ReadonlySet<string> = new Set([
   'script',
 ])
 
+/** SVG animation elements, which change what other elements do. */
+export const ANIMATION_TAGS: ReadonlySet<string> = new Set([
+  'animate',
+  'animatecolor',
+  'animatemotion',
+  'animatetransform',
+  'discard',
+  'set',
+])
+
 /** `script` for `svg:script`, which a browser runs as one inside an `<svg>`. */
 export const localTagName = (tag: string) => tag.slice(tag.lastIndexOf(':') + 1)
 

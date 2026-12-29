@@ -3,6 +3,9 @@ import { createRequire } from 'node:module'
 import { forwardRef, memo } from 'react'
 import type { ElementType, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { mdxFromMarkdown } from 'mdast-util-mdx'
+import { mdxjs } from 'micromark-extension-mdxjs'
 import remarkGfm from 'remark-gfm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -10,6 +13,8 @@ import { mockConsole } from '../test-utils/console-spy'
 import type { MockConsole } from '../test-utils/console-spy'
 import { ACCEPTED_MDX, REFUSED_MDX } from '../validation/__tests__/mdx-corpus'
 import { findUnsafeMarkdown } from '../validation/markdown-safety'
+import { isComponentName } from '../validation/mdx-allowlist'
+import { estreeOf, isRecord, programLiteral } from '../validation/mdx-node-policy'
 import { renderMdx, renderMdxAsync, requireMdx } from './index'
 import type { RenderMdxOptions } from './index'
 
@@ -726,9 +731,12 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     ['an element in a nested tree', made('p', 'nested')],
     ['an element a plugin returns as the whole tree', made('em', 'returned')],
     ['a component a plugin returns as the whole tree', made('Callout', 'returned')],
+    ['an object prop', (properties) => authored('Callout')({ opts: properties })],
+    ['an object in a list in a prop', (properties) => authored('Callout')({ a: [[properties]] })],
   ]
   const rules: Array<[string, Properties]> = [
     ['a script URL', { href: 'javascript:pwned()' }],
+    ['a script URL later in a srcset', { srcSet: '/a.png 1x, javascript:pwned() 2x' }],
     ['a script URL behind a tab', { src: 'java\tscript:pwned()' }],
     ['a handler', { onclick: 'pwned()' }],
     ['a handler as React spells it', { onClick: 'pwned()' }],
@@ -746,9 +754,44 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     ['a script URL inside an object', { opts: { link: 'javascript:pwned()' } }],
     ['a constructor object', { constructor: { prototype: { polluted: 1 } } }],
     ['an unusable style', { style: 'color' }],
+    ...['values', 'to', 'from', 'by'].flatMap(
+      (name): Array<[string, Properties]> => [
+        [`a script URL first in ${name}`, { [name]: 'javascript:pwned();#' }],
+        [`a script URL later in ${name}`, { [name]: '#; java\tscript:pwned()' }],
+      ],
+    ),
+    ['a script URL later in a list of values', { VALUES: ['#', '#;javascript:pwned()'] }],
+    ...[
+      'href',
+      ' HREF ',
+      'xlink:href',
+      'x:Href',
+      'src',
+      'action',
+      'onclick',
+      'onBegin',
+      ' onclick ',
+      ' style',
+      'style',
+      'srcdoc',
+    ].map((target): [string, Properties] => [`animating ${target}`, { attributeName: target }]),
+    ['animating a link, in lower case', { attributename: 'href' }],
+    ...[
+      'animate',
+      'set',
+      'ANIMATE',
+      'animateTransform',
+      'animateMotion',
+      'discard',
+      'svg:animate',
+    ].map((tag): [string, Properties] => [`${tag} to render as`, { as: tag }]),
   ]
   // A component given `style` as a string gets the string, as in MDX.
-  const exempt = new Set(['a component: an unusable style'])
+  const exempt = new Set([
+    'a component: an unusable style',
+    'an object prop: an unusable style',
+    'an object in a list in a prop: an unusable style',
+  ])
   const cells = routes.flatMap(([route, run]) =>
     rules
       .filter(([rule]) => !exempt.has(`${route}: ${rule}`))
@@ -762,10 +805,82 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     await expectInert(result.html)
   })
 
+  /** The literal props of a corpus body that is one component and nothing else. */
+  const propsOf = (body: string): Properties | undefined => {
+    let tree: { children: unknown[] }
+    try {
+      tree = fromMarkdown(body, { extensions: [mdxjs()], mdastExtensions: [mdxFromMarkdown()] })
+    } catch {
+      return undefined
+    }
+    const [only, ...rest] = tree.children
+    const element = isRecord(only) && only.type === 'paragraph' ? only.children : [only]
+    const node: unknown = Array.isArray(element) && element.length === 1 ? element[0] : undefined
+    if (rest.length > 0 || !isRecord(node) || !Array.isArray(node.attributes)) return undefined
+    if (typeof node.name !== 'string' || !isComponentName(node.name)) return undefined
+    // A refused child is no matter of the props.
+    const children: unknown[] = Array.isArray(node.children) ? node.children : []
+    if (!children.every((child) => isRecord(child) && child.type === 'text')) return undefined
+    const properties: Array<[string, unknown]> = []
+    for (const attribute of node.attributes) {
+      if (!isRecord(attribute) || typeof attribute.name !== 'string') return undefined
+      const { name, value } = attribute
+      const literal = isRecord(value) ? programLiteral(estreeOf(value)) : { value: value ?? true }
+      if (literal === undefined) return undefined
+      properties.push([name, literal.value])
+    }
+    // Unlike an assignment, this makes `__proto__` a property like any other.
+    return Object.fromEntries(properties)
+  }
+  const replayed = REFUSED_MDX.flatMap(([label, body]) => {
+    const properties = propsOf(body)
+    return properties === undefined ? [] : [[label, properties] as const]
+  })
+  // What a route may accept, because nothing there reads it: an ordinary attribute of a tag as a URL,
+  // and `is` beside attributes that are themselves refused.
+  const anyProp = [
+    'a javascript: URL in any prop',
+    'a vbscript: URL in any prop',
+    'a javascript: URL in a static template literal',
+    'a javascript: URL after a byte order mark',
+  ]
+  const inertOn: Record<string, string[]> = {
+    "a plugin's tag": ['the is prop', ...anyProp],
+    'an element in a nested tree': ['the is prop', ...anyProp],
+    "a plugin's tag that the site maps": ['the is prop', 'a vbscript: URL in any prop'],
+    'an element a plugin returns as the whole tree': ['the is prop', 'a vbscript: URL in any prop'],
+    "a plugin's element with a name of the site's": ['the is prop'],
+    'an object prop': ['the is prop'],
+    'an object in a list in a prop': ['the is prop'],
+  }
+  const replays = routes.flatMap(([route, run]) =>
+    replayed
+      .filter(([label]) => !inertOn[route]?.includes(label))
+      .map(([label, properties]) => [`${label} on ${route}`, run, properties] as const),
+  )
+
+  it('replays the component cases of the shared corpus', () => {
+    expect(replayed.length).toBeGreaterThan(20)
+  })
+
+  it.each(replays)('refuses the corpus case %s', async (_label, run, properties) => {
+    const result = run(properties)
+    expect(result.issues.length).toBeGreaterThan(0)
+    await expectInert(result.html)
+  })
+
   it.each(routes)('accepts ordinary attributes on %s', (_label, run) => {
-    const { issues } = run({ title: 'JavaScript', id: '__init__', as: 'Link', lang: 'en' })
+    const { issues } = run({
+      title: 'JavaScript',
+      id: '__init__',
+      as: 'Link',
+      lang: 'en',
+      attributeName: 'opacity',
+      values: '0;1;0',
+      to: '#section; more',
+    })
     // Only a tag written out is held to a list of attributes.
-    expect(issues).toHaveLength(run === routes[0]?.[1] ? 1 : 0)
+    expect(issues).toHaveLength(run === routes[0]?.[1] ? 4 : 0)
   })
 
   it.each(['svg:script', 'x:SCRIPT', 'a:b:c'])('refuses the prefixed tag %s', (tag) => {
