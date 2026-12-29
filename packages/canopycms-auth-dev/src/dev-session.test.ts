@@ -3,7 +3,7 @@ import {
   getDevSessionUser,
   setDevSignedOutCookie,
   setDevUserCookie,
-  subscribeToDevUser,
+  observeDevUser,
 } from './cookie-utils'
 
 describe('the dev session', () => {
@@ -24,15 +24,18 @@ describe('the dev session', () => {
     expect(getDevSessionUser()).toBeNull()
   })
 
-  it('tells listeners of a switch, until they unsubscribe', () => {
+  it('reports the user now and after each switch here, not a cookie changed elsewhere', () => {
+    setDevUserCookie('alice')
     const seen: Array<string | null | undefined> = []
-    const stop = subscribeToDevUser(() => seen.push(getDevSessionUser()))
+    const stop = observeDevUser((userId) => seen.push(userId))
+    document.cookie = 'canopy-dev-user=mallory'
+    expect(seen).toEqual(['alice'])
     setDevUserCookie('bob')
     setDevSignedOutCookie()
-    expect(seen).toEqual(['bob', null])
+    expect(seen).toEqual(['alice', 'bob', null])
 
     stop()
     setDevUserCookie('dave')
-    expect(seen).toHaveLength(2)
+    expect(seen).toHaveLength(3)
   })
 })

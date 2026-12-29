@@ -436,7 +436,7 @@ function RevalidateOnReauth({ reauthCount }: { reauthCount: number }) {
 export const SLOW_CHECK_MS = 10_000
 
 const OTHER_USER_MESSAGE =
-  'The CMS answered for a different user than the one signed in here. Try again, or sign out and back in.'
+  'The CMS answered for a different user than the one signed in here. Try again, or reload the page.'
 
 /** A provider whose sign-out failed may never report again, and only a reload restarts it. */
 function CheckingNotice() {

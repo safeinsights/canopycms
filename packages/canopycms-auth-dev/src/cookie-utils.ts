@@ -50,10 +50,15 @@ export function getDevSessionUser(): string | null | undefined {
   return cookie === DEV_SIGNED_OUT ? null : (cookie ?? undefined)
 }
 
-/** Client-side: calls `listener` on a switch in this tab. Another tab's shows as a 401, or not at all. */
-export function subscribeToDevUser(listener: () => void): () => void {
-  window.addEventListener(DEV_USER_CHANGE_EVENT, listener)
-  return () => window.removeEventListener(DEV_USER_CHANGE_EVENT, listener)
+/**
+ * Client-side: reports who is signed in now and after each switch in this tab. A cookie changed
+ * elsewhere is not reported: the editor learns of it from a 401, and keeps unsaved edits.
+ */
+export function observeDevUser(report: (userId: string | null | undefined) => void): () => void {
+  const reportNow = () => report(getDevSessionUser())
+  reportNow()
+  window.addEventListener(DEV_USER_CHANGE_EVENT, reportNow)
+  return () => window.removeEventListener(DEV_USER_CHANGE_EVENT, reportNow)
 }
 
 /** Client-side: sign out (clearing the cookie would only return to the default user). */
