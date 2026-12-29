@@ -86,7 +86,7 @@ const undo = (
   const after = side(saved, body)
   const change = diffOf(before, after).find(pick)
   expect(change).toBeDefined()
-  const value = setChangeBack(formValueOfSide(after), formValueOfSide(before), change!, 'body')
+  const value = setChangeBack(formValueOfSide(after), formValueOfSide(before), change!)
   expect(value).toBeDefined()
   const left = diffOf(before, sideOfFormValue(value!, after)).map((c) => c.key)
   expect(left).not.toContain(change!.key)
@@ -190,7 +190,7 @@ describe('setChangeBack', () => {
   it('redoes an undo from the saved side', () => {
     const saved = { ...baseData, links: [...baseData.links, link('d', 'Four')] }
     const { value, change } = undo(saved, (c) => c.item === true && c.kind === 'added')
-    const redone = setChangeBack(value, formValueOfSide(side(saved)), change, 'body')
+    const redone = setChangeBack(value, formValueOfSide(side(saved)), change)
     expect(redone?.links).toEqual(saved.links)
   })
 
@@ -199,7 +199,7 @@ describe('setChangeBack', () => {
     const after = side({ ...baseData, links: [link('a', 'First'), ...baseData.links.slice(1)] })
     const change = diffOf(before, after).find((c) => c.key === 'links.a.label')!
     const current = { ...formValueOfSide(after), links: baseData.links.slice(1) }
-    expect(setChangeBack(current, formValueOfSide(before), change, 'body')).toBeUndefined()
+    expect(setChangeBack(current, formValueOfSide(before), change)).toBeUndefined()
   })
 
   it('has no place for an entry type change', () => {
@@ -212,15 +212,15 @@ describe('setChangeBack', () => {
 })
 
 describe('setChangeBack, edges', () => {
-  it('sets back a body whose schema field has another name, under the form key', () => {
+  it('sets back a body whose schema field has another name, under that name', () => {
     const named = fields.map((f) => (f.name === 'body' ? { ...f, name: 'content' } : f))
     const before = { ...side(baseData), bodyFieldName: 'content' }
     const after = { ...side(baseData, 'Changed\n'), bodyFieldName: 'content' }
     const change = computeEntryDiff({ fields: named, before, after }).changes[0]
     expect(change.key).toBe('content')
-    const value = setChangeBack(formValueOfSide(after), formValueOfSide(before), change, 'content')
-    expect(value?.body).toBe('Hello\n')
-    expect('content' in (value ?? {})).toBe(false)
+    const value = setChangeBack(formValueOfSide(after), formValueOfSide(before), change)
+    expect(value?.content).toBe('Hello\n')
+    expect('body' in (value ?? {})).toBe(false)
   })
 
   it('refuses a move of an item the value no longer has', () => {
@@ -231,7 +231,7 @@ describe('setChangeBack, edges', () => {
     })
     const change = diffOf(before, after).find((c) => c.kind === 'moved')!
     const current = { ...formValueOfSide(after), links: [link('b', 'Two'), link('c', 'Three')] }
-    expect(setChangeBack(current, formValueOfSide(before), change, 'body')).toBeUndefined()
+    expect(setChangeBack(current, formValueOfSide(before), change)).toBeUndefined()
   })
 })
 
@@ -242,8 +242,8 @@ describe('setChangeBack, empty containers', () => {
     delete saved.seo
     const after = side(saved)
     const change = diffOf(before, after).find((c) => c.key === 'seo.description')!
-    const undone = setChangeBack(formValueOfSide(after), formValueOfSide(before), change, 'body')!
-    const redone = setChangeBack(undone, formValueOfSide(after), change, 'body')
+    const undone = setChangeBack(formValueOfSide(after), formValueOfSide(before), change)!
+    const redone = setChangeBack(undone, formValueOfSide(after), change)
     expect(redone).toEqual(formValueOfSide(after))
   })
 
@@ -251,12 +251,7 @@ describe('setChangeBack, empty containers', () => {
     const bare: Record<string, unknown> = { title: 'Home' }
     const before = side(bare)
     const after = side({ ...bare, seo: { description: 'New' }, links: [link('a', 'One')] })
-    const value = setAllBack(
-      formValueOfSide(after),
-      formValueOfSide(before),
-      diffOf(before, after),
-      'body',
-    )
+    const value = setAllBack(formValueOfSide(after), formValueOfSide(before), diffOf(before, after))
     expect(value).toEqual(formValueOfSide(before))
   })
 })
@@ -289,9 +284,9 @@ describe('setAllBack', () => {
     const after = side(saved, 'Changed\n')
     const changes = diffOf(before, after)
     const current = { ...formValueOfSide(after), unsaved: 'kept' }
-    const value = setAllBack(current, formValueOfSide(before), changes, 'body')
+    const value = setAllBack(current, formValueOfSide(before), changes)
     expect(value).toEqual({ ...formValueOfSide(before), unsaved: 'kept' })
-    const redone = setAllBack(value, formValueOfSide(after), changes, 'body')
+    const redone = setAllBack(value, formValueOfSide(after), changes)
     expect(redone).toEqual(current)
   })
 
@@ -396,9 +391,9 @@ describe('holdsAs, every change shape with an edit since', () => {
       const change = diffOf(before, after).find(pick)!
       expect(change).toBeDefined()
       const [baseValue, savedValue] = [formValueOfSide(before), formValueOfSide(after)]
-      const undone = setChangeBack(savedValue, baseValue, change, 'body')!
-      expect(holdsAs(savedValue, savedValue, change, 'body')).toBe(true)
-      expect(holdsAs(undone, baseValue, change, 'body')).toBe(true)
+      const undone = setChangeBack(savedValue, baseValue, change)!
+      expect(holdsAs(savedValue, savedValue, change)).toBe(true)
+      expect(holdsAs(undone, baseValue, change)).toBe(true)
       // An edit inside an item applies only where the item is: held for an added one, undone
       // for a removed one, both for the rest.
       let edited = 0
@@ -408,7 +403,7 @@ describe('holdsAs, every change shape with an edit since', () => {
       ] as const) {
         if (JSON.stringify(edit(value)) === JSON.stringify(value)) continue
         edited++
-        expect(holdsAs(edit(value), target, change, 'body')).toBe(false)
+        expect(holdsAs(edit(value), target, change)).toBe(false)
       }
       expect(edited).toBeGreaterThan(0)
     })

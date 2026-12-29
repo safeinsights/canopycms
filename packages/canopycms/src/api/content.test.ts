@@ -1017,6 +1017,7 @@ describe('content api', () => {
       existingEntryType: 'article' | 'trusted',
       storedBody = '',
       readError?: Error,
+      storedData: Record<string, unknown> = {},
     ) => {
       const { ContentStore } = await import('../content-store')
       const writeSpy = vi
@@ -1053,7 +1054,7 @@ describe('content api', () => {
             ? vi.fn().mockRejectedValue(readError)
             : vi.fn().mockResolvedValue({
                 format: 'mdx',
-                data: {},
+                data: storedData,
                 body: storedBody,
                 bodyFieldName: 'content',
               }),
@@ -1130,14 +1131,70 @@ describe('content api', () => {
       expect(writeSpy).not.toHaveBeenCalled()
     })
 
-    it('never stores a frontmatter key named like the body field, which nothing would check', async () => {
+    it.each([
+      ['another text', { content: '{globalThis.probe}' }, 'Safe text'],
+      ['an edit sent with no body', { content: 'Edited' }, undefined],
+      ['a value that is not text', { content: null }, 'Safe text'],
+    ])('refuses a frontmatter key that disagrees with the body: %s', async (_, data, bodyText) => {
       const ctx = allowedCtx()
       const { writeSpy } = await mockStoreOnce('article')
 
       const res = await writeContent(ctx, writeReq, writeParams, {
         format: 'mdx',
         expectedVersion: EXISTING_VERSION,
-        data: { content: '{globalThis.probe}' },
+        data,
+        body: bodyText,
+      })
+
+      expect(res.status).toBe(422)
+      expect(res.fieldErrors).toEqual([
+        { fieldPath: 'content', message: expect.stringMatching(/two different values/) },
+      ])
+      expect(writeSpy).not.toHaveBeenCalled()
+    })
+
+    it("drops the file's own frontmatter key named like the body field, sent back as read", async () => {
+      const ctx = allowedCtx()
+      const { writeSpy } = await mockStoreOnce('article', 'Safe text', undefined, {
+        content: 'left over',
+      })
+
+      const res = await writeContent(ctx, writeReq, writeParams, {
+        format: 'mdx',
+        expectedVersion: EXISTING_VERSION,
+        data: { content: 'left over' },
+        body: 'Safe text',
+      })
+
+      expect(res.ok).toBe(true)
+      expect(writeSpy.mock.calls[0][2].data).not.toHaveProperty('content')
+    })
+
+    it('refuses an edit to that key, which the save would drop', async () => {
+      const ctx = allowedCtx()
+      const { writeSpy } = await mockStoreOnce('article', 'Safe text', undefined, {
+        content: 'left over',
+      })
+
+      const res = await writeContent(ctx, writeReq, writeParams, {
+        format: 'mdx',
+        expectedVersion: EXISTING_VERSION,
+        data: { content: 'Edited' },
+        body: 'Safe text',
+      })
+
+      expect(res.status).toBe(422)
+      expect(writeSpy).not.toHaveBeenCalled()
+    })
+
+    it('never stores a frontmatter key named like the body field', async () => {
+      const ctx = allowedCtx()
+      const { writeSpy } = await mockStoreOnce('article')
+
+      const res = await writeContent(ctx, writeReq, writeParams, {
+        format: 'mdx',
+        expectedVersion: EXISTING_VERSION,
+        data: { content: 'Safe text' },
         body: 'Safe text',
       })
 

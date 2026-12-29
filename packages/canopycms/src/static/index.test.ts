@@ -537,13 +537,8 @@ describe('findInvalidEntries', () => {
   })
 
   // -------------------------------------------------------------------------
-  // Regression: the guard must validate on-disk listEntries-shaped data
-  // (validateEntryData), not the editor's FormValue shape (validateEntryFormValue).
-  // listEntries already merges an md/mdx body under the schema's isBody field
-  // name (readEntryData in content-listing.ts) — NOT under a literal 'body' key.
-  // Using validateEntryFormValue here used to remap a (nonexistent) `body` key
-  // over the real content field, wiping out a fully valid entry's data and
-  // reporting it as missing-required.
+  // `listEntries` data is not a form value: it already holds an md/mdx body under the schema's
+  // isBody field name (readEntryData in content-listing.ts), so the guard takes validateEntryData.
   // -------------------------------------------------------------------------
 
   it('validates a valid md entry whose schema uses a custom-named isBody field', () => {
