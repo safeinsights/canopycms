@@ -44,13 +44,16 @@ export function parseYaml(text: string): unknown {
 const isBlankLines = (text: string) => /^\s+$/.test(text) && /\n/.test(text) && /[ \t]/.test(text)
 
 /** Lines a folded block reads back changed, and `yaml` takes quadratic time over some of them. */
-const cannotFold = (text: string) => /\n[ \t]+\n/.test(text) || /^[ \t].*\n/.test(text)
+const cannotFold = (text: string) =>
+  /\n[ \t]+\n/.test(text) ||
+  /^[ \t][^\n]*\n/.test(text) ||
+  (/[\u2028\u2029]/.test(text) && text.includes('\n'))
 
 /**
  * `doc.toString()`, with each string in a style it reads back from: a literal block (`|`) where
  * `yaml` could fold one that `cannotFold`, and quotes for one of only blank lines. Quotes `yaml`
- * spreads over lines lose some of such a string too, so with one in quotes, all of them hold their
- * line breaks as `\n`.
+ * spreads over lines lose some of such a string too, so beside one, all quotes hold their line
+ * breaks as `\n`.
  */
 export function printYaml(doc: Document, options?: ToStringOptions): string {
   let quotesHoldBreaks = false
@@ -64,9 +67,8 @@ export function printYaml(doc: Document, options?: ToStringOptions): string {
       } else if (scalar.type === Scalar.BLOCK_FOLDED || (folds && position !== 'key')) {
         if (cannotFold(text)) scalar.type = Scalar.BLOCK_LITERAL
       }
-      // `yaml` quotes a block whose last line is only blanks.
-      const quoted = scalar.type === Scalar.QUOTE_DOUBLE || /\n[ \t]+$/.test(text)
-      if (quoted && cannotFold(text)) quotesHoldBreaks = true
+      // Whatever its style: `yaml` quotes one that a block cannot hold.
+      if (cannotFold(text)) quotesHoldBreaks = true
     },
   })
   return doc.toString(
