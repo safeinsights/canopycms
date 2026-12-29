@@ -32,7 +32,7 @@ span files.
   own marker path, so two locks never alias one registry entry.
 - `sanitize-href.ts` (`declaresScheme`): the one statement of the WHATWG backslash-equals-slash
   rule; every off-site check routes through it.
-- `sibling-file.ts`: `context.ts` and `ai/generate.ts`.
+- `sibling-file.ts`: `context.ts`, `ai/generate.ts`.
 - `title-field.ts` (`resolveEntryTitle`): client-safe; exported from both `canopycms/server`
   and the root entry.
 - `typed-filename.ts` (`parseTypedFilename`): lives here so url-collision.ts can reach it

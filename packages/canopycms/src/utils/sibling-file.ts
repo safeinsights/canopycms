@@ -12,7 +12,7 @@ import path from 'node:path'
 import { extractIdFromFilename } from '../content-id-index'
 import { isNodeError } from './error'
 
-/** The largest sibling `readEntrySibling` returns: 5 MB. */
+/** @internal The largest sibling `readEntrySibling` returns: 5 MB. */
 export const MAX_SIBLING_BYTES = 5 * 1024 * 1024
 
 /**
