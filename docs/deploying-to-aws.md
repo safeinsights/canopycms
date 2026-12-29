@@ -1601,7 +1601,7 @@ CloudWatch log group (see [Worker observability](#worker-observability)), or run
 
 **Auth cache empty**: Run `npx canopycms worker run-once` to populate, or wait for the EC2 worker's 15-minute refresh cycle.
 
-**Preview not rendering**: `editor.previewPrefix` must name the preview route's folder, and an entry type missing from `views` shows "No preview for this entry." A pane the browser will not frame lacks `frame-ancestors`.
+**Preview not rendering**: `editor.previewPrefix` must name the preview route's folder, and an entry type missing from `views` shows "No preview for this entry." A pane the browser won't frame sends `X-Frame-Options: DENY`.
 
 **Stranded edits on the base branch** (editor saves made directly on `main`): the
 base clone on EFS has uncommitted changes that will never reach a PR. Symptoms: worker logs show

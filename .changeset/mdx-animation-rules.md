@@ -12,11 +12,11 @@ extends: mdx-safe-render
 **What changed.** The save check and `canopycms/mdx` judge every element by one set of rules, whether
 an author wrote it or a plugin made it. They now also refuse:
 
-- a component's value, list item or key that is `script`, `style` or `iframe`, and one such as `form`,
-  `embed` or `base` beside an address it could load or send to;
+- a component's value or list item that is `script`, `style` or `iframe`, a `script` or `iframe` key,
+  and a value such as `form`, `embed` or `base` beside an off-site address;
 - SVG animation of links, handlers, styles and targets;
 - `target` other than `_blank` and `_self`, `rel` types not meant for a link, `position: fixed` and
-  `sticky`, and `data:` addresses except images a plugin draws;
+  `sticky`, and non-raster `data:` addresses, save a plugin's images;
 - ids and names that frameworks, React or scripts look up;
 - directives such as `x-init` and `wire:click`, and most `on…` and `form…` props;
 - `<style>` and `<iframe>` elements made by a plugin.

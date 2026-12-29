@@ -255,7 +255,7 @@ export interface NextCanopyContextResult {
    * Each view is made by `withCanopyPreview` (`canopycms-next/preview`) in a `'use client'` module.
    * It renders each entry from the `?branch=` the editor names, through `views[entryType]` with
    * the live draft. Reads are request-scoped and ACL-checked, and an anonymous request or anything
-   * not readable is a 404.
+   * missing or forbidden is a 404.
    * A view that needs more server reads is `previewView({ view, load })`: `load` runs after the
    * entry is read and its result arrives as the view's `extras` prop.
    */

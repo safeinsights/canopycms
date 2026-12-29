@@ -356,7 +356,7 @@ What each construct creates, the `deploymentName` prop, and the operational deta
 - `request-cache.ts` — React's `cache`, or a pass-through
 - `client.tsx` — `NextCanopyEditorPage`, reads URL search params itself
 - `preview.tsx` — `withCanopyPreview(View, { errorFallback })` renders `useCanopyPreview`'s live draft plus server `extras` in a `PreviewErrorBoundary` (unless `false`); re-exports the draft helpers
-- `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else the first view with `previewNoView`; unreadable is `notFound()`; `layout` (`PreviewLayoutProps`); passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
+- `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else the first view with `previewNoView`; missing/forbidden is `notFound()`; `layout` (`PreviewLayoutProps`); passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
 - `config.ts` — CJS-compatible `canopycms-next/config` entry re-exporting `withCanopy`
 - `test-utils.ts` — `createMockAuthPlugin` and `createRejectingAuthPlugin`
 - `index.ts` — package main exports
