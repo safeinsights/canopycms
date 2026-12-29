@@ -1,9 +1,8 @@
 import React from 'react'
 import { notFound } from 'next/navigation'
-import type { HomeContent } from './schemas'
 import { HomePreview } from './components/HomeView'
 import { SiteChrome } from './components/SiteChrome'
-import { listEntries, readByUrlPath } from './lib/canopy'
+import { onBranch, readByUrlPath } from './lib/canopy'
 import { loadHomeExtras } from './lib/home-extras'
 
 // The home entry is a ROOT INDEX ENTRY: it lives at `content/home.index.<id>.json`, so its slug is
@@ -20,13 +19,13 @@ import { loadHomeExtras } from './lib/home-extras'
 // Prefer this shape for any singleton you serve at a collection's own path.
 const Page = async () => {
   // Phase-selecting read: build context at build, branch-aware runtime context at request time.
-  const result = await readByUrlPath<HomeContent>('/')
+  const result = await readByUrlPath('/', { entryType: 'home' })
 
   if (!result) return notFound()
 
   return (
     <SiteChrome>
-      <HomePreview initialData={result.data} extras={await loadHomeExtras(listEntries)} />
+      <HomePreview initialData={result.data} extras={await loadHomeExtras(onBranch())} />
     </SiteChrome>
   )
 }

@@ -79,7 +79,7 @@ Content, git and branch files have their own sections below; the rest:
 - `config.ts` — re-export shim over the `config/` module
 - `types.ts` — core types: `BranchContext`, `BranchMetadata`, `SyncStatus`, `PullRequestState`, `WorkerStatusReport`, `BaseRefreshReport`
 - `services.ts` — `CanopyServices` factory; resolves and bakes both branch-identity fields (`resolvePendingBaseBranch()` per request in prod), see [ARCHITECTURE.md](ARCHITECTURE.md#branch-identity-defaultbasebranch-vs-defaultactivebranch)
-- `context.ts` — `CanopyContext` / `CanopyBuildContext` creation; see [ARCHITECTURE.md](ARCHITECTURE.md#context-architecture)
+- `context.ts` — `CanopyContext` / `CanopyBuildContext` creation, `onBranch` (`bindReadsToBranch`, `BranchReads`), `ReadByUrlPathOptions.entryType`; see [ARCHITECTURE.md](ARCHITECTURE.md#context-architecture)
 - `build-canopy.ts` — `createBuildCanopy`, one-call build/admin context for standalone scripts; bypasses ACLs
 - `build-mode.ts` — `isDeployedStatic` / `isBuildMode` / `readsFromCheckout`; see [ARCHITECTURE.md](ARCHITECTURE.md#static-deployment-and-build-mode)
 - `version.ts` / `build-identity.ts` — generated `CANOPYCMS_VERSION`; `getBuildIdentity` (version + `CANOPY_SOURCE_SHA`) for System health and admin `whoami`
@@ -349,12 +349,13 @@ What each construct creates, the `deploymentName` prop, and the operational deta
 - `with-canopy.ts` — `withCanopy()` Next config wrapper: transpile and alias setup, asset rewrite, `trailingSlash` to `CANOPY_TRAILING_SLASH` env, dual-build `build`/`editorAssetPrefix` and page extensions, sharp tracing
 - `sharp-tracing.ts` — locates sharp's libvips directories the way a bundler would, for Next's file tracing
 - `adapter.ts` — `createCanopyCatchAllHandler()` and `wrapNextRequest()` for the catch-all API route
-- `context-wrapper.ts` — `createNextCanopyContext()`: request-scoped `getCanopy`, `getCanopyForBuild`, phase-selecting reads, bound static helpers, `createPreviewPage`, `guardBuildContext`
+- `context-wrapper.ts` — `createNextCanopyContext()`: `getCanopy`, `getCanopyForBuild`, phase-selecting reads, static helpers, `createPreviewPage`, `guardBuildContext`
+- `next-canopy.ts` — `createNextCanopy()`: those pre-bound, `routeHandlers`
 - `static.ts` — `collectStaticParams`, `generateContentSitemap`, `entryToMetadata`
 - `request-cache.ts` — React's `cache`, or a pass-through
 - `client.tsx` — `NextCanopyEditorPage`, reads URL search params itself
 - `preview.tsx` — `withCanopyPreview(View, { errorFallback })` renders `useCanopyPreview`'s live draft plus server `extras` in a `PreviewErrorBoundary` (unless `false`); re-exports the draft helpers
-- `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else `notFound()`; passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
+- `preview-page.tsx` — `createPreviewPageFor`, behind `createPreviewPage`: path + `?branch=` → request-scoped `readByUrlPath` → `views[entryType]` or a `previewView`, else the first view with `previewNoView`; unreadable is `notFound()`; passes `previewAssetBase`; types only from `preview.tsx` (`server-entry-client-boundary.test.ts`)
 - `config.ts` — CJS-compatible `canopycms-next/config` entry re-exporting `withCanopy`
 - `test-utils.ts` — `createMockAuthPlugin` and `createRejectingAuthPlugin`
 - `index.ts` — package main exports
@@ -449,11 +450,11 @@ array then alphabetical; with it, the comparator replaces that and runs after `e
 
 **Location**: `packages/canopycms/src/content-listing.ts`
 
-- `content-listing.ts` — `listEntries()`, `listCollectionEntries()`, `sortByOrder()`, `withoutUnavailableEntries()`, `entryRefFromRepoPath()`
+- `content-listing.ts` — `listEntries()`, `listCollectionEntries()`, `sortByOrder()`, `withoutUnavailableEntries()`, `entryRefFromRepoPath()`, `matchesEntryType()`
 
 `ListEntriesItem` carries `pathSegments`, `urlPath`, `slug`, `entryPath`, `entryId`, `collectionId`,
 `updatedAt`, `data` and an optional `schema`. `ListEntriesOptions` takes `extract`, `filter`,
-`rootPath`, `sort` and `resolveReferences` (default `false`, unlike `read()`'s `true`; applies no
+`rootPath`, `entryType`, `sort` and `resolveReferences` (default `false`, unlike `read()`'s `true`; applies no
 path ACLs to resolved targets). A function from `canopycms/server` and a method on `CanopyContext`;
 see [README.md](README.md#listing-entries) and
 [ARCHITECTURE.md](ARCHITECTURE.md#opt-in-reference-resolution).
@@ -526,7 +527,7 @@ Top-level components and helpers:
 - `preview-bridge.tsx` / `PreviewFrame.tsx` — the bridge's host and editor sides; `PreviewPane.tsx` adds the toolbar (`PreviewToolbarTools.tsx`); see [Preview Bridge](#preview-bridge)
 - `unavailable-entry-type.ts` — unavailable-entry-type wording
 - `editor-config.ts` — builds `EditorCollection` / `EditorEntryType` from the flat schema
-- `editor-utils.ts` — `buildPreviewRoute`, `buildPreviewSrc`, `buildBreadcrumbSegments`, `resolveHomeEntry`, `entryNameSource`; see [Preview URL Construction](#preview-url-construction)
+- `editor-utils.ts` — `buildPreviewRoute`, `buildPreviewSrc`, `buildBreadcrumbSegments`, `resolveHomeEntry`, `entryNameSource`, `isPreviewOn`; see [Preview URL Construction](#preview-url-construction)
 - `preview-path.ts` — `normalizePreviewPath`/`isSamePreviewPath`, the page identity both bridge ends compare; `siteChromeSrc`
 - `pane-header.ts` — `PANE_HEADER_HEIGHT`
 - `preview-asset-base.ts` — the preview's asset-route prefix `assetUrl` reads
@@ -998,7 +999,7 @@ Adopter touchpoints, kept minimal:
 1. `canopycms.config.ts` — configuration and content root
 2. `app/api/canopycms/[...canopycms]/route.ts` — the catch-all API handler
 3. `app/edit/page.tsx` — the editor component embedding
-4. `app/lib/canopy.ts` — context setup: `getCanopy`, phase-selecting `readByUrlPath` / `read`, `contentStaticParams`, `getHandler`
+4. `app/lib/canopy.ts` — the site's `createNextCanopy` functions
 5. `app/schemas.ts` — entry schema definitions
 6. `app/ai/config.ts` and `app/ai/[...path]/route.ts` — AI content config and endpoint
 7. `middleware.ts` — a copy of the scaffold's passthrough; `clerkMiddleware` is a commented opt-in

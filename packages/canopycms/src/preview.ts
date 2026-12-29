@@ -20,6 +20,7 @@ export {
   usePreviewData,
   usePreviewFocusEmitter,
   usePreviewHighlight,
+  usePreviewNoViewSentence,
   usePreviewReveal,
 } from './editor/preview-bridge'
 export type {

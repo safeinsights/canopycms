@@ -10,10 +10,15 @@ vi.mock('canopycms/preview', () => ({
   usePreviewBody: vi.fn(),
   useCanopyPreview: vi.fn(),
   usePreviewAssetBaseGate: vi.fn(() => true),
+  usePreviewNoViewSentence: vi.fn(() => true),
 }))
 
-const { PreviewErrorBoundary, useCanopyPreview, usePreviewAssetBaseGate } =
-  await import('canopycms/preview')
+const {
+  PreviewErrorBoundary,
+  useCanopyPreview,
+  usePreviewAssetBaseGate,
+  usePreviewNoViewSentence,
+} = await import('canopycms/preview')
 const { withCanopyPreview } = await import('./preview')
 
 type Element = ReactElement<Record<string, unknown>>
@@ -157,6 +162,27 @@ describe('withCanopyPreview', () => {
         editorOrigin: undefined,
         siteChrome: true,
       })
+    })
+
+    it('tells the bridge there is no view, and renders a sentence instead of the one it wraps', () => {
+      vi.mocked(useCanopyPreview).mockReturnValue({ data: undefined } as never)
+      const View = vi.fn(() => null)
+
+      const Preview = withCanopyPreview(View) as (props: {
+        initialData: undefined
+        previewNoView: boolean
+      }) => ReactElement<Record<string, unknown>>
+      const element = Preview({ initialData: undefined, previewNoView: true })
+
+      expect(useCanopyPreview).toHaveBeenLastCalledWith(expect.objectContaining({ noView: true }))
+      expect(element.type).toBe('p')
+      expect(element.props.children).toBe('No preview for this entry.')
+
+      vi.mocked(usePreviewNoViewSentence).mockReturnValueOnce(false)
+      const waiting = Preview({ initialData: undefined, previewNoView: true })
+      expect(usePreviewNoViewSentence).toHaveBeenLastCalledWith(true)
+      expect(waiting.type).toBe(Fragment)
+      expect(waiting.props.children).toBeUndefined()
     })
 
     it('keeps the asset base out of the props adopter code writes against', () => {
