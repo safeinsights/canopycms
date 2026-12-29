@@ -14,8 +14,8 @@ extends: mdx-safe-render
 in it (fewer with many links or marks, or in one line), or one with thousands of table cells or list items, or long `{…}` values. One entry's markdown may
 hold 150,000 characters in all. The message quotes where the costly part starts. `import` and `export` are
 refused without being read, so the rest of such a body is still checked and shown. A field already holding
-such a body saves while unchanged. An edit to one is written without keeping the formatting around it, and
-a merge of one that both sides changed is a conflict.
+such a body saves while unchanged. An edit to one may be written without keeping its formatting, and a merge of one both sides changed may
+be a conflict.
 
 **To adopt.** Nothing, unless a body is that large: divide it, or put blank lines in its longest list or
 paragraph and make two of a long table.
