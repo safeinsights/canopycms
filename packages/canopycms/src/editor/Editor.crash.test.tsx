@@ -11,6 +11,7 @@ import type { CustomFieldRenderers } from './FormRenderer'
 import { unsafeAsLogicalPath, unsafeAsContentId } from '../paths/test-utils'
 import { mockConsole, type MockConsole } from '../test-utils/console-spy'
 import { silenceReportedRenderErrors } from '../test-utils/render-errors'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 vi.mock('@mantine/modals', () => ({
   ModalsProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -50,6 +51,7 @@ const stubApi = () => {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    if (url.endsWith('/whoami')) return Promise.resolve(okJson({ userId: 'user-1', groups: [] }))
     if (url.endsWith('/api/canopycms/branches')) {
       return Promise.resolve(
         okJson({
@@ -217,7 +219,7 @@ describe('Editor crash containment', () => {
     const input = await titleInput()
     fireEvent.change(input, { target: { value: 'Draft before the crash' } })
     await waitFor(() =>
-      expect(window.localStorage.getItem('canopycms:drafts:main')).toContain(
+      expect(window.localStorage.getItem(draftStorageKey('user-1', 'main'))).toContain(
         'Draft before the crash',
       ),
     )

@@ -64,6 +64,7 @@ describe('useDraftManager - conflict choices waiting on a save', () => {
   const setup = (pendingIds: ReadonlySet<string>) => {
     const rendered = renderHook((props: Partial<UseDraftManagerOptions>) =>
       useDraftManager({
+        userId: 'user-1',
         branchName: 'feature',
         selectedPath: a.path,
         currentEntry: a,

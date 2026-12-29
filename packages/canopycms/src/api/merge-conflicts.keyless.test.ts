@@ -173,7 +173,7 @@ describe('a conflict in a list the base left keyless', () => {
       { field: 'title' },
     ])
     const saved = entryAsRead(fields, merged)
-    const { fields: cards } = buildEntryConflicts(data, fields, undefined, undefined, saved)
+    const { fields: cards } = buildEntryConflicts(data, fields, undefined, saved)
     expect(cards[0].latestPlaceable).toBe(true)
     expect(cards[0].cards[0]).toMatchObject({
       type: 'value',
@@ -181,7 +181,7 @@ describe('a conflict in a list the base left keyless', () => {
       latest: { kind: 'text', text: 'Latest' },
       yours: { kind: 'text', text: 'Mine' },
     })
-    const placed = withLatest(saved, cards[0], undefined)
+    const placed = withLatest(saved, cards[0])
     expect((placed?.items as Array<Record<string, unknown>>)[0]).toMatchObject({
       title: 'Latest',
       _key: baseKey,

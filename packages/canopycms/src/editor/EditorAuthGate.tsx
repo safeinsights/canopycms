@@ -9,10 +9,14 @@
  * - The editor mounts only once `whoami` succeeds, so it always belongs to a known identity. A
  *   401 first shows the provider's `SignInComponent` full-screen; any other failure shows the
  *   error with Retry. The editor's first requests therefore wait one `whoami` round trip.
- * - After mount, a 401 from ANY request overlays the sign-in UI on the still-mounted editor, so
- *   unsaved edits survive re-authentication. The request that 401'd is not retried.
+ * - After mount, a 401 from any of the editor's requests overlays the sign-in UI on the
+ *   still-mounted editor, so unsaved edits survive re-authentication. The request that 401'd is not retried.
  * - Re-authenticating as the same user keeps the editor and revalidates its SWR cache; as a
  *   different user the editor and its cache remount, because the SWRProvider is keyed by user id.
+ * - The session belongs to the browser, so another tab can sign a different user in without this
+ *   one seeing a 401. The server refuses the mounted editor's requests from then on
+ *   (auth/editor-user-check.ts). A refusal, or coming back to the page, asks `whoami` again, and a
+ *   changed user remounts the editor.
  * - A re-check that fails for a non-auth reason keeps the sign-in UI up with the error and Retry,
  *   so a provider that has already reported sign-in is never left waiting on nothing.
  * - A response refusing the editor's mode (`EDITOR_MODE_MISMATCH`, see
@@ -20,8 +24,10 @@
  *   The server answers it before auth, so `whoami` meets it before any sign-in UI.
  */
 
-import React, { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
 import { Alert, Box, Button, Center, Loader, Modal, Paper, Stack, Text, Title } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
+import equal from 'fast-deep-equal'
 import { useSWRConfig } from 'swr'
 
 import type { EditorSignInProps } from '../config'
@@ -30,8 +36,10 @@ import { editorModeMismatchMessage } from '../operating-mode/editor-mode-check'
 import type { OperatingMode } from '../operating-mode/types'
 import type { UserContext } from './BranchManager'
 import {
-  useApiClient,
+  EditorUserApiClient,
+  useIdentityClient,
   useOnEditorModeMismatch,
+  useOnEditorUserMismatch,
   useOnUnauthorized,
 } from './context/ApiClientContext'
 import { EditorIdentityContext, type EditorIdentity } from './context/EditorIdentityContext'
@@ -52,10 +60,14 @@ interface GateState {
   reauthCount: number
   /** Set once the server refuses the editor's mode; never cleared. */
   modeMismatch: boolean
+  /** The last change of user came from outside this editor's own sign-in UI. */
+  switchedUnasked: boolean
 }
 
 type GateAction =
   | { type: 'accepted'; user: UserContext }
+  /** A mounted editor's re-check answered. */
+  | { type: 'reconfirmed'; user: UserContext }
   | { type: 'unauthorized'; afterSignIn: boolean }
   | { type: 'failed'; error: string }
   | { type: 'retry' }
@@ -68,6 +80,24 @@ const initialGateState: GateState = {
   error: undefined,
   reauthCount: 0,
   modeMismatch: false,
+  switchedUnasked: false,
+}
+
+const SESSION_RENEWAL_MS = 1000
+
+/** Names no one: whoever reads it may not be the user whose edits it mentions. */
+const USER_SWITCHED_TOAST = {
+  title: 'Signed in as a different user',
+  message:
+    'The editor switched to the account now signed in to this browser. Unsaved changes to entries are kept on this device for each account, and show when that account is signed in.',
+  color: 'blue',
+  autoClose: false,
+  withCloseButton: true,
+} as const
+
+/** Keeps the held identity's reference when nothing in it changed, so the editor doesn't re-render. */
+function sameUser(a: UserContext | undefined, b: UserContext): boolean {
+  return a?.userId === b.userId && equal(a.groups, b.groups)
 }
 
 function gateReducer(state: GateState, action: GateAction): GateState {
@@ -80,8 +110,16 @@ function gateReducer(state: GateState, action: GateAction): GateState {
         phase: 'signed-in',
         user: action.user,
         sessionRejected: false,
+        switchedUnasked: false,
         error: undefined,
         reauthCount: state.phase === 'signed-out' ? state.reauthCount + 1 : state.reauthCount,
+      }
+    case 'reconfirmed':
+      if (sameUser(state.user, action.user)) return state
+      return {
+        ...state,
+        user: action.user,
+        switchedUnasked: state.user?.userId !== action.user.userId,
       }
     case 'unauthorized': {
       // Sticky while signed out: the mounted editor keeps making requests behind the overlay,
@@ -124,7 +162,7 @@ export function EditorAuthGate({
   themeOptions,
   editorMode,
 }: EditorAuthGateProps) {
-  const apiClient = useApiClient()
+  const apiClient = useIdentityClient()
   const [state, dispatch] = useReducer(gateReducer, initialGateState)
 
   const handleUnauthorized = useCallback(() => {
@@ -137,10 +175,16 @@ export function EditorAuthGate({
   }, [])
   useOnEditorModeMismatch(handleModeMismatch)
 
+  // Only the latest check's answer counts: an older one can name the user before a later sign-in.
+  const latestCheck = useRef(0)
+  const dropPendingChecks = useCallback(() => void latestCheck.current++, [])
+
   const check = useCallback(
     async (afterSignIn: boolean) => {
+      const seq = ++latestCheck.current
       try {
         const result = await apiClient.user.whoami()
+        if (seq !== latestCheck.current) return
         if (result.code === 'EDITOR_MODE_MISMATCH') {
           dispatch({ type: 'modeMismatch' })
         } else if (result.ok && result.data) {
@@ -154,6 +198,7 @@ export function EditorAuthGate({
           dispatch({ type: 'failed', error: result.error ?? 'Failed to load user context' })
         }
       } catch (err) {
+        if (seq !== latestCheck.current) return
         // Only non-auth failures land here: the client returns every 401 as a result.
         dispatch({ type: 'failed', error: getErrorMessage(err) })
       }
@@ -164,6 +209,78 @@ export function EditorAuthGate({
   useEffect(() => {
     void check(false)
   }, [check])
+
+  // The one way a signed-in editor learns that its user changed: every trigger calls this. An
+  // unanswered check changes nothing, as the server refuses the editor's requests meanwhile.
+  const recheckIdentity = useCallback(async () => {
+    const seq = ++latestCheck.current
+    try {
+      let result = await apiClient.user.whoami()
+      if (result.status === 401) {
+        // A provider may still be renewing a session that went stale while the page was away.
+        await new Promise((resolve) => setTimeout(resolve, SESSION_RENEWAL_MS))
+        if (seq !== latestCheck.current) return
+        result = await apiClient.user.whoami()
+      }
+      if (seq !== latestCheck.current) return
+      if (result.code === 'EDITOR_MODE_MISMATCH') {
+        dispatch({ type: 'modeMismatch' })
+      } else if (result.ok && result.data) {
+        const { userId, groups } = result.data
+        dispatch({ type: 'reconfirmed', user: { userId, groups } })
+      } else if (result.status === 401) {
+        dispatch({ type: 'unauthorized', afterSignIn: false })
+      }
+    } catch {
+      return
+    }
+  }, [apiClient])
+
+  // While signed out the sign-in flow does the asking.
+  const signedIn = state.phase === 'signed-in'
+  useEffect(() => {
+    if (!signedIn) return
+    const onReturn = () => {
+      if (document.visibilityState !== 'hidden') void recheckIdentity()
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void recheckIdentity()
+    }
+    // `visibilitychange` covers tabs, `focus` side-by-side windows, `pageshow` the Back button
+    // restoring a page left before a sign-out.
+    window.addEventListener('focus', onReturn)
+    window.addEventListener('pageshow', onPageShow)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      dropPendingChecks()
+      window.removeEventListener('focus', onReturn)
+      window.removeEventListener('pageshow', onPageShow)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [signedIn, recheckIdentity, dropPendingChecks])
+
+  // A burst of refusals shares one check.
+  const refusalCheck = useRef<Promise<void> | null>(null)
+  const handleUserMismatch = useCallback(() => {
+    if (!signedIn || refusalCheck.current) return
+    refusalCheck.current = recheckIdentity().finally(() => {
+      refusalCheck.current = null
+    })
+  }, [signedIn, recheckIdentity])
+  useOnEditorUserMismatch(handleUserMismatch)
+
+  // Toasts live in a store outside the tree, so the previous user's would outlast their editor,
+  // naming their entries. A layout effect, so none the new editor raises on mounting is cleared.
+  const userId = state.user?.userId
+  const shownUserId = useRef(userId)
+  useLayoutEffect(() => {
+    const previous = shownUserId.current
+    shownUserId.current = userId
+    if (!previous || previous === userId) return
+    notifications.clean()
+    notifications.cleanQueue()
+    if (state.switchedUnasked) notifications.show(USER_SWITCHED_TOAST)
+  }, [userId, state.switchedUnasked])
 
   const onSignedIn = useCallback(() => {
     void check(true)
@@ -236,7 +353,7 @@ export function EditorAuthGate({
     <EditorIdentityContext.Provider value={identity}>
       <SWRProvider key={state.user.userId}>
         <RevalidateOnReauth reauthCount={state.reauthCount} />
-        {children}
+        <EditorUserApiClient userId={state.user.userId}>{children}</EditorUserApiClient>
       </SWRProvider>
       {modeMismatchNotice && (
         <CanopyCMSProvider {...themeOptions} withNotifications={false}>
@@ -268,8 +385,8 @@ export function EditorAuthGate({
           >
             <Stack gap="md" data-testid="canopy-sign-in-overlay">
               <Text size="sm">
-                Your session has ended. Unsaved edits stay in place if you sign back in as the same
-                user.
+                Your session has ended. Unsaved changes to entries are kept on this device for when
+                you sign back in.
               </Text>
               {signIn}
             </Stack>

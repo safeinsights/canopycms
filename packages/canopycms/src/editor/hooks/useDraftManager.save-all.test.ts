@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useDraftManager, type UseDraftManagerOptions } from './useDraftManager'
+import { draftStorageKey, useDraftManager, type UseDraftManagerOptions } from './useDraftManager'
 import { SAVE_ALL_REASONS, SAVE_ALL_RESULT_TOAST_ID, type SaveAllResult } from './save-all'
 import { showSaveAllResult } from '../components/SaveAllResult'
 import { SaveApiError } from './useEntryManager'
@@ -108,14 +108,14 @@ const persistDrafts = (
   baseVersions: Record<string, number | null>,
 ) => {
   window.localStorage.setItem(
-    `canopycms:drafts:${branch}`,
+    draftStorageKey('user-1', branch),
     JSON.stringify({ v: 2, drafts, baseVersions }),
   )
 }
 
 const persistedDrafts = (branch: string): Record<string, FormValue> =>
   (
-    JSON.parse(window.localStorage.getItem(`canopycms:drafts:${branch}`) ?? '{}') as {
+    JSON.parse(window.localStorage.getItem(draftStorageKey('user-1', branch)) ?? '{}') as {
       drafts?: Record<string, FormValue>
     }
   ).drafts ?? {}
@@ -157,6 +157,7 @@ describe('useDraftManager - Save all', () => {
   const setup = (overrides: Partial<UseDraftManagerOptions> = {}) => {
     const rendered = renderHook((props: Partial<UseDraftManagerOptions>) =>
       useDraftManager({
+        userId: 'user-1',
         branchName: 'feature',
         selectedPath: a.path,
         currentEntry: a,
@@ -483,6 +484,35 @@ describe('useDraftManager - Save all', () => {
     },
   )
 
+  it("says a save refused as another user's needs a reload, not another try", async () => {
+    draftAll()
+    server.failures.set(idOf(b), async () => {
+      throw new SaveApiError(412, 'Refused', undefined, 'EDITOR_USER_MISMATCH')
+    })
+    const { result } = setup()
+    await waitFor(() => expect(result.current.modifiedCount).toBe(3))
+    const outcome = await run(result)
+    expect(outcome?.failed).toEqual([
+      expect.objectContaining({ kind: 'error', reason: SAVE_ALL_REASONS.otherUser }),
+    ])
+    expect(result.current.drafts[idOf(b)]).toEqual({ title: 'B2' })
+  })
+
+  it('sends a user to the entry for text its form does not show', async () => {
+    draftAll()
+    server.failures.set(idOf(b), async () => {
+      const fieldErrors = [{ fieldPath: 'body', message: 'Unshown' }]
+      throw new SaveApiError(422, 'Copy the text here', fieldErrors, undefined, 'Hidden')
+    })
+    const { result } = setup()
+    await waitFor(() => expect(result.current.modifiedCount).toBe(3))
+    const outcome = await run(result)
+    expect(consoleSpy).toHaveErrored('Copy the text here')
+    expect(outcome?.failed).toEqual([
+      expect.objectContaining({ kind: 'blocked', reason: SAVE_ALL_REASONS.unshownText }),
+    ])
+  })
+
   it('keeps the entries that saved when others fail, and names each failure and its reason', async () => {
     draftAll()
     server.failures.set(idOf(b), async () => {
@@ -584,7 +614,7 @@ describe('useDraftManager - Save all', () => {
     expect(server.stored.get(idOf(c))?.version).toBe(2)
   })
 
-  it('asks for a draft from an older editor to be saved on its own', async () => {
+  it('asks for a draft with no recorded base to be saved on its own', async () => {
     persistDrafts('feature', { [idOf(b)]: { title: 'B2' } }, { [idOf(b)]: null })
     const { result } = setup()
     await waitFor(() => expect(result.current.modifiedCount).toBe(1))
@@ -883,7 +913,9 @@ describe('useDraftManager - Save all', () => {
       await pending()
     })
 
-    const stored = JSON.parse(window.localStorage.getItem('canopycms:drafts:feature') ?? '{}') as {
+    const stored = JSON.parse(
+      window.localStorage.getItem(draftStorageKey('user-1', 'feature')) ?? '{}',
+    ) as {
       baseVersions?: Record<string, number>
     }
     expect(stored.baseVersions?.[idOf(a)]).toBe(server.stored.get(idOf(a))?.version)
@@ -957,7 +989,9 @@ describe('useDraftManager - Save all', () => {
       await pending()
     })
 
-    const stored = JSON.parse(window.localStorage.getItem('canopycms:drafts:feature') ?? '{}') as {
+    const stored = JSON.parse(
+      window.localStorage.getItem(draftStorageKey('user-1', 'feature')) ?? '{}',
+    ) as {
       baseVersions?: Record<string, unknown>
     }
     expect(stored.baseVersions).not.toHaveProperty(idOf(a))

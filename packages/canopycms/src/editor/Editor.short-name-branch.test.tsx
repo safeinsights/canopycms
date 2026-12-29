@@ -19,6 +19,7 @@ import { RESERVED_GROUPS } from '../authorization/helpers'
 import { mockConsole } from '../test-utils/console-spy'
 import { unsafeAsContentId, unsafeAsLogicalPath } from '../paths/test-utils'
 import { exactBranchSegment } from '../paths/validation'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 vi.mock('@mantine/modals', () => ({
   ModalsProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -260,7 +261,9 @@ describe('the editor on a namespace branch named by its short name', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
 
-    expect(setItem.mock.calls.map(([key]) => key)).not.toContain('canopycms:drafts:spring')
+    expect(setItem.mock.calls.map(([key]) => key)).not.toContain(
+      draftStorageKey('author-1', 'spring'),
+    )
   })
 
   it('rewrites a link carrying the full name to the short name, replacing the entry', async () => {
@@ -543,7 +546,7 @@ describe('the editor on a namespace branch named by its short name', () => {
 
     fireEvent.change(await titleBox(), { target: { value: 'Drafted on spring' } })
     await waitFor(() =>
-      expect(window.localStorage.getItem(`canopycms:drafts:${SPRING}`)).toContain(
+      expect(window.localStorage.getItem(draftStorageKey('author-1', SPRING))).toContain(
         'Drafted on spring',
       ),
     )
@@ -566,7 +569,7 @@ describe('the editor on a namespace branch named by its short name', () => {
     await waitFor(async () => expect((await titleBox()).value).toBe('hello title'))
     fireEvent.change(await titleBox(), { target: { value: 'Drafted on spring' } })
     await waitFor(() =>
-      expect(window.localStorage.getItem(`canopycms:drafts:${SPRING}`)).toContain(
+      expect(window.localStorage.getItem(draftStorageKey('author-1', SPRING))).toContain(
         'Drafted on spring',
       ),
     )
@@ -588,10 +591,12 @@ describe('the editor on a namespace branch named by its short name', () => {
 
     await waitFor(async () => expect((await titleBox()).value).toBe('Drafted on spring'))
     expect(urlBranch()).toBe('spring')
-    expect(getItem.mock.calls.map(([key]) => key)).not.toContain('canopycms:drafts:spring')
+    expect(getItem.mock.calls.map(([key]) => key)).not.toContain(
+      draftStorageKey('author-1', 'spring'),
+    )
     const emptied = setItem.mock.calls.filter(
       ([key, value]) =>
-        key === `canopycms:drafts:${SPRING}` &&
+        key === draftStorageKey('author-1', SPRING) &&
         Object.keys((JSON.parse(value) as { drafts: object }).drafts).length === 0,
     )
     expect(emptied).toEqual([])
@@ -604,7 +609,7 @@ describe('the editor on a namespace branch named by its short name', () => {
     await waitFor(async () => expect((await titleBox()).value).toBe('hello title'))
     fireEvent.change(await titleBox(), { target: { value: 'Drafted on spring' } })
     await waitFor(() =>
-      expect(window.localStorage.getItem(`canopycms:drafts:${SPRING}`)).toContain(
+      expect(window.localStorage.getItem(draftStorageKey('author-1', SPRING))).toContain(
         'Drafted on spring',
       ),
     )
@@ -649,7 +654,9 @@ describe('the editor on a namespace branch named by its short name', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
 
-    expect(setItem.mock.calls.map(([key]) => key)).not.toContain('canopycms:drafts:spring')
+    expect(setItem.mock.calls.map(([key]) => key)).not.toContain(
+      draftStorageKey('author-1', 'spring'),
+    )
     expect(urlBranch()).toBe('main')
     expect(fetchMock.mock.calls.some(([input]) => urlOf(input).includes('/spring/'))).toBe(false)
     expect(consoleSpy).toHaveErrored(/Listing failed/)
