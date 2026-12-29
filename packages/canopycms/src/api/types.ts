@@ -47,9 +47,10 @@ export interface ApiResponse<TData = unknown> {
    * Structured per-field validation errors accompanying a 422 rejection
    * (schema validation at the content write boundary). `fieldPath` uses the
    * canonical CanopyCMS path format (e.g. `blocks[0].title`) so the editor can
-   * surface each error next to its form field.
+   * surface each error next to its form field. `moreFields`, on the last of a list
+   * cut short, counts the fields left out.
    */
-  fieldErrors?: Array<{ fieldPath: string; message: string }>
+  fieldErrors?: Array<{ fieldPath: string; message: string; moreFields?: number }>
   /** A machine-readable reason for some failures; see {@link ApiErrorCode}. */
   code?: ApiErrorCode
   /** The users or groups a refused access change names, from among those it sent. */

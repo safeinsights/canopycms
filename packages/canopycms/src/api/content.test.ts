@@ -1132,7 +1132,7 @@ describe('content api', () => {
       [
         'a part too long to read',
         'word '.repeat(5_000),
-        /already had it: the part that starts .*\. Split it the next time you edit it\.$/,
+        /already had it: the part that starts .*\. Fix this the next time you edit it\.$/,
       ],
     ])('advises on the %s it kept', async (_label, stored, advice) => {
       const ctx = allowedCtx()

@@ -520,7 +520,7 @@ const writeContentHandler = async (
           : []
         const { refused, kept } = splitByStored(unsafe, stored, ({ message }, tooLarge) => {
           const advice = tooLarge
-            ? 'Split it the next time you edit it.'
+            ? 'Fix this the next time you edit it.'
             : 'Ask a developer to move it into a component, or to allow it.'
           return `holds content this field refuses, kept because the saved entry already had it: ${message.replace(/\.$/, '')}. ${advice}`
         })
