@@ -31,6 +31,7 @@ import {
   validateEntryData,
   type EntryFieldError,
 } from '../validation/entry-validator'
+import { entrySizeProblem } from '../validation/entry-size'
 import { validateEntryLinks } from '../validation/entry-link-validator'
 import { findMarkdownSafetyIssues, splitByStored } from '../validation/markdown-safety'
 import type { MarkdownSafetyFinding } from '../validation/markdown-safety'
@@ -591,6 +592,8 @@ const writeContentHandler = async (
   // read fills one.
   const normalizedData =
     requestData === undefined ? undefined : entryDataAsSaved(fields, body.format, requestData)
+  const tooLarge = entrySizeProblem(normalizedData ?? {})
+  if (tooLarge !== undefined) return { ok: false, status: 422, error: tooLarge }
   // Computed before the validateEntry hook and the entry-link scan too, not just the write, so
   // every consumer agrees on the same bytes — otherwise an adopter's hook could see a resolved
   // object while the file got an ID string, depending on whether the post came from the editor.

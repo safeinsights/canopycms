@@ -14,7 +14,10 @@ import {
 import { invalidateBranchContentCaches } from '../content-index-generation'
 import { ensureGitExcludePattern } from '../git-manager'
 import { RESERVED_SETTINGS_BRANCH_PREFIX } from '../paths/branch-name'
-import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
+import {
+  tryAcquireContentWriteLock,
+  type ContentWriteLockRelease,
+} from '../utils/content-write-lock'
 import { branchProvisioningLockName, tryAcquireProvisioningLock } from '../utils/provisioning-lock'
 import { getErrorMessage, isNodeError, redactCredentials } from '../utils/error'
 import { escapeForLog } from '../utils/escape-text'
@@ -999,7 +1002,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
   const basePath = path.join(ctx.contentBranchesPath, ctx.sanitizedBaseBranch)
   let trackedCanopyMeta: string[] | undefined
   let releaseProvisioning: (() => Promise<void>) | undefined
-  let releaseContentLock: (() => Promise<void>) | undefined
+  let releaseContentLock: ContentWriteLockRelease | undefined
 
   try {
     // Held to the end, so no git step below races a clone of this directory.
@@ -1037,8 +1040,9 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     // Checked before each destructive step: a lost provisioning lock means
     // another process may be cloning into this directory, a lost content lock
     // that an editor save may be landing in it.
-    const lockLost = (): BaseRefreshReport | null => {
-      if (!hold.isCompromised() && !contentLockCompromised) return null
+    const lockLost = async (): Promise<BaseRefreshReport | null> => {
+      const held = !contentLockCompromised && ((await releaseContentLock?.isHeld()) ?? false)
+      if (!hold.isCompromised() && held) return null
       const lost = hold.isCompromised() ? 'provisioning' : 'content-write'
       workerLogWarn(
         `Base branch workspace (${ctx.baseBranch}): ${lost} lock lost mid-refresh, stopping`,
@@ -1073,7 +1077,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     }
 
     let status = await baseGit.status([...SHARED_REPO_STATUS_ARGS])
-    const lostBeforeRestore = lockLost()
+    const lostBeforeRestore = await lockLost()
     if (lostBeforeRestore) return lostBeforeRestore
     if (await restoreRetiredSchemaCache(baseGit, status)) {
       workerLog(
@@ -1126,7 +1130,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
         workerLogError(`Base branch workspace (${ctx.baseBranch}): ${refused}`)
         return { outcome: 'failed', message: redactCredentials(refused), trackedCanopyMeta }
       }
-      const lostBeforeMerge = lockLost()
+      const lostBeforeMerge = await lockLost()
       if (lostBeforeMerge) return lostBeforeMerge
       // Untrack, in the index only, any state the tip has stopped tracking:
       // the merge would otherwise refuse to overwrite a modified copy, or

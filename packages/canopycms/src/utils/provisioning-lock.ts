@@ -1,5 +1,7 @@
+import nodeFs from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { callbackify } from 'node:util'
 
 import lockfile from 'proper-lockfile'
 import type { LockOptions } from 'proper-lockfile'
@@ -52,6 +54,65 @@ export function guardOnCompromised(
 }
 
 /**
+ * A lock marker's `stat`, answered by the server: opening revalidates attributes that a path `stat`
+ * on EFS serves from this host's cache for up to 60s, in which a live holder's refreshes look late.
+ */
+async function markerStat(marker: string): Promise<nodeFs.Stats> {
+  let handle: fs.FileHandle
+  try {
+    handle = await fs.open(marker, 'r')
+  } catch (err: unknown) {
+    if (isNodeError(err) && err.code === 'ENOENT') throw err
+    // A platform that cannot open a directory.
+    return fs.stat(marker)
+  }
+  try {
+    return await handle.stat()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** How far a marker's mtime may read from the one written to it: file systems keep seconds. */
+const MTIME_TOLERANCE_MS = 1000
+
+/**
+ * The file system one proper-lockfile lock runs on. It judges staleness by {@link markerStat}, and
+ * releasing removes the marker only while it carries the mtime this lock last wrote: the library
+ * removes whatever is there, which after a takeover is the next holder's. A release that finds
+ * another's marker reports it to `onCompromised`, and one told `takenOver()` is so removes nothing.
+ */
+export function lockMarkerFs(
+  onCompromised: OnLockCompromised,
+  takenOver: () => boolean = () => false,
+): Record<string, unknown> {
+  const stat = callbackify(markerStat)
+  // The last two, since a refresh may still be in flight. Written first right after the `mkdir`
+  // that acquires, so an `rmdir` before any is a takeover of a stale marker.
+  let written: number[] = []
+  return {
+    ...nodeFs,
+    stat,
+    utimes(marker: string, atime: Date, mtime: Date, done: nodeFs.NoParamCallback) {
+      written = [...written.slice(-1), mtime.getTime()]
+      nodeFs.utimes(marker, atime, mtime, done)
+    },
+    rmdir(marker: string, done: nodeFs.NoParamCallback) {
+      if (written.length === 0) return nodeFs.rmdir(marker, done)
+      if (takenOver()) return done(null)
+      stat(marker, (err, stats) => {
+        if (err) return done(err)
+        if (written.some((at) => Math.abs(stats.mtimeMs - at) < MTIME_TOLERANCE_MS)) {
+          return nodeFs.rmdir(marker, done)
+        }
+        onCompromised(new Error('another process took the lock over during the hold'))
+        done(null)
+      })
+    },
+  }
+}
+
+/**
  * When an acquirer may take a provisioning marker over. Staleness is read from the marker's mtime,
  * which EFS serves from the NFS attribute cache for up to 60s, so a live holder's 15s refreshes
  * can look 60s late; one threshold above that for every acquirer means none reaps a live hold.
@@ -76,7 +137,20 @@ function provisioningLockOptions(
   retries: LockOptions['retries'],
   onCompromised: OnLockCompromised | undefined,
   staleMs: number,
+  takenOver?: () => boolean,
 ): LockOptions {
+  const compromised = guardOnCompromised(
+    onCompromised ??
+      ((err) =>
+        // Default: log and let the holder finish. proper-lockfile's own default rethrows from
+        // the refresh timer, which protects nothing -- by the time a compromise is reported the
+        // mutual exclusion is already gone.
+        canopyLogWarn(
+          `[canopy] Provisioning lock compromised mid-hold for ${lockPath}:`,
+          getErrorMessage(err),
+        )),
+    lockPath,
+  )
   return {
     lockfilePath: lockPath,
     realpath: false,
@@ -84,18 +158,8 @@ function provisioningLockOptions(
     stale: staleMs,
     // Fixed, not stale/2: every holder refreshes at 15s whatever threshold it judges others by.
     update: 15_000,
-    onCompromised: guardOnCompromised(
-      onCompromised ??
-        ((err) =>
-          // Default: log and let the holder finish. proper-lockfile's own default rethrows from
-          // the refresh timer, which protects nothing -- by the time a compromise is reported the
-          // mutual exclusion is already gone.
-          canopyLogWarn(
-            `[canopy] Provisioning lock compromised mid-hold for ${lockPath}:`,
-            getErrorMessage(err),
-          )),
-      lockPath,
-    ),
+    fs: lockMarkerFs(compromised, takenOver),
+    onCompromised: compromised,
   }
 }
 
@@ -192,6 +256,9 @@ export async function acquireProvisioningLock(
  * @param createParents whether a missing parent of `lockTargetDir` is created. A lock inside a
  *   branch passes false: a waiter must never recreate a branch root a delete removed, so a missing
  *   parent fails with ENOENT instead.
+ *
+ * Release it with `takenOver` when the caller knows another process has the lock now, so that
+ * process's marker stays.
  */
 export async function tryAcquireProvisioningLock(
   lockTargetDir: string,
@@ -199,7 +266,7 @@ export async function tryAcquireProvisioningLock(
   onCompromised?: OnLockCompromised,
   staleMs: number = PROVISIONING_LOCK_STALE_MS,
   createParents = true,
-): Promise<() => Promise<void>> {
+): Promise<(options?: { takenOver?: boolean }) => Promise<void>> {
   if (createParents) {
     await fs.mkdir(lockTargetDir, { recursive: true })
   } else {
@@ -209,11 +276,16 @@ export async function tryAcquireProvisioningLock(
   }
   const lockPath = path.join(lockTargetDir, lockName)
 
+  let takenOver = false
   const release = await lockfile.lock(
     lockPath,
-    provisioningLockOptions(lockPath, 0, onCompromised, staleMs),
+    provisioningLockOptions(lockPath, 0, onCompromised, staleMs, () => takenOver),
   )
-  return releaseIgnoringAlreadyReleased(release, lockPath)
+  const releaseMarker = releaseIgnoringAlreadyReleased(release, lockPath)
+  return (options) => {
+    takenOver = options?.takenOver ?? false
+    return releaseMarker()
+  }
 }
 
 const sleep = (ms: number): Promise<void> =>

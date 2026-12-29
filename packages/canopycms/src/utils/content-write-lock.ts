@@ -26,11 +26,15 @@
  * `.canopy-meta/` is git-excluded in every branch clone
  * (`ensureGitExclude`), so the lock directory cannot dirty the tree or be staged.
  *
- * Mutual exclusion is not proven: on EFS a stale cached mtime lets a waiter take over a live lock,
- * leaving two unsynchronized writers -- the unlocked behaviour, so still a strict improvement.
+ * **A holder can still lose the marker**: one whose thread is blocked, or whose host is suspended,
+ * past the stale window cannot refresh it. So holding is a lease ({@link ContentWriteLease}), which a takeover
+ * revokes, and which every write under the lock goes through: a holder that lost the lock writes
+ * nothing.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { assertUnlinkedState } from './contained-file'
@@ -92,6 +96,143 @@ function lockTargetDir(branchRoot: string): string {
   return path.join(path.resolve(branchRoot), META_DIR)
 }
 
+/** Where each holder's lease directory lives, under {@link META_DIR}. */
+const LEASES_DIR = 'content-write.leases'
+
+/** Raised by a write under the lock once the lock is another's, or by a hold that ends lost. */
+function lockLostError(changed: boolean): ContentWriteLockBusyError {
+  if (!changed) return new ContentWriteLockBusyError()
+  // "Reload, then decide" rather than "retry", which would resend a now-stale expectedVersion and
+  // bounce off the caller's own landed write as a phantom editor collision. The API marks this
+  // case `WRITE_OUTCOME_UNKNOWN` so the editor holds further saves of the entry until it is re-read.
+  return new ContentWriteLockBusyError(
+    "We couldn't confirm your change was saved because the branch was syncing at the same time. Reload to check before saving again (your unsaved edits will be lost).",
+    'unknown',
+  )
+}
+
+/**
+ * One hold of a branch's content-write lock.
+ *
+ * The holder owns a directory of its own name under `.canopy-meta/content-write.leases`, and an
+ * acquirer, once it has the marker, creates its own and then removes every other. Of two that raced
+ * for the marker, whichever cleared last therefore holds the only lease. A lease is never
+ * re-created, and all of this is `mkdir`, `rmdir` and `rename`, which the file server decides, so no
+ * host's cache can show a revoked lease as live.
+ */
+export class ContentWriteLease {
+  private lost = false
+  /** Something under this hold may have changed the tree, so losing it leaves the outcome unknown. */
+  private changed = false
+  private staged = 0
+
+  private constructor(
+    private readonly dir: string,
+    private readonly releaseMarker: (options: { takenOver: boolean }) => Promise<void>,
+  ) {}
+
+  static async acquire(
+    branchRoot: string,
+    onCompromised?: OnLockCompromised,
+  ): Promise<ContentWriteLease> {
+    const root = path.resolve(branchRoot)
+    const leases = path.join(root, META_DIR, LEASES_DIR)
+    await assertUnlinkedState(root, leases)
+    let lease: ContentWriteLease | undefined
+    const releaseMarker = await tryAcquireProvisioningLock(
+      lockTargetDir(branchRoot),
+      CONTENT_WRITE_LOCK_NAME,
+      (err) => {
+        if (lease) lease.lost = true
+        onCompromised?.(err)
+      },
+      CONTENT_WRITE_LOCK_STALE_MS,
+      false,
+    )
+    try {
+      const own = randomUUID()
+      await fs.mkdir(leases).catch((err: unknown) => {
+        if (!isNodeError(err) || err.code !== 'EEXIST') throw err
+      })
+      await fs.mkdir(path.join(leases, own))
+      lease = new ContentWriteLease(path.join(leases, own), releaseMarker)
+      // Before anything else: until these are gone, a writer this one took over from can publish.
+      for (const other of await fs.readdir(leases)) {
+        if (other === own) continue
+        await fs.rm(path.join(leases, other), { recursive: true, force: true, maxRetries: 3 })
+      }
+      return lease
+    } catch (err: unknown) {
+      await (lease ? lease.release() : releaseMarker())
+      throw err
+    }
+  }
+
+  /** Whether this is still the branch's one writer. */
+  async isHeld(): Promise<boolean> {
+    if (this.lost) return false
+    try {
+      // A write, because the server answers it; a `stat` can be answered from this host's cache.
+      const now = new Date()
+      await fs.utimes(this.dir, now, now)
+    } catch (err: unknown) {
+      if (!isGone(err)) throw err
+      this.lost = true
+    }
+    return !this.lost
+  }
+
+  /** Call right before changing the tree other than through {@link writeFile}. */
+  async assertHeld(): Promise<void> {
+    if (!(await this.isHeld())) throw lockLostError(this.changed)
+    this.changed = true
+  }
+
+  /**
+   * Atomically replace `filePath`, or change nothing and throw when the lock is no longer held.
+   * The new text is staged inside the lease and renamed out of it, so a takeover, which deletes the
+   * lease, makes the rename fail however late it runs.
+   */
+  async writeFile(filePath: string, content: string): Promise<void> {
+    if (this.lost) throw lockLostError(this.changed)
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    const staged = path.join(this.dir, String(this.staged++))
+    try {
+      await fs.writeFile(staged, content, 'utf-8')
+      await fs.rename(staged, filePath)
+    } catch (err: unknown) {
+      if (isGone(err) && !(await this.isHeld())) throw lockLostError(this.changed)
+      await fs.rm(staged, { force: true }).catch(() => {})
+      throw err
+    }
+    this.changed = true
+  }
+
+  /** Release the lock. Afterwards {@link isLost} says whether it was held to the end. */
+  async release(): Promise<void> {
+    try {
+      await fs.rmdir(this.dir)
+    } catch (err: unknown) {
+      if (isGone(err)) this.lost = true
+      else await fs.rm(this.dir, { recursive: true, force: true })
+    }
+    await this.releaseMarker({ takenOver: this.lost })
+  }
+
+  get isLost(): boolean {
+    return this.lost
+  }
+
+  /** What a hold that ran to its end throws when it {@link isLost}. */
+  get lossError(): ContentWriteLockBusyError {
+    return lockLostError(true)
+  }
+}
+
+/** The path no longer exists; NFS says ESTALE for a directory removed while this host had it. */
+const isGone = (err: unknown): boolean =>
+  isNodeError(err) && (err.code === 'ENOENT' || err.code === 'ESTALE')
+
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms)
@@ -100,26 +241,23 @@ const sleep = (ms: number): Promise<void> =>
 /** Below provisioning's, so a crashed worker blocks saves for at most 30s (docs/concurrency.md). */
 const CONTENT_WRITE_LOCK_STALE_MS = 30_000
 
+/** Releases the lock when called. */
+export interface ContentWriteLockRelease {
+  (): Promise<void>
+  /** Whether it is still held. Ask before each step that must not run beside another writer. */
+  isHeld(): Promise<boolean>
+}
+
 /**
  * Acquire the branch's content-write lock WITHOUT waiting, for the worker's rebase loop, which
  * skips the branch and retries next cycle. Throws with `code === 'ELOCKED'` on a live holder.
  */
-
 export async function tryAcquireContentWriteLock(
   branchRoot: string,
   onCompromised?: OnLockCompromised,
-): Promise<() => Promise<void>> {
-  await assertUnlinkedState(
-    path.resolve(branchRoot),
-    path.join(lockTargetDir(branchRoot), CONTENT_WRITE_LOCK_NAME),
-  )
-  return tryAcquireProvisioningLock(
-    lockTargetDir(branchRoot),
-    CONTENT_WRITE_LOCK_NAME,
-    onCompromised,
-    CONTENT_WRITE_LOCK_STALE_MS,
-    false,
-  )
+): Promise<ContentWriteLockRelease> {
+  const lease = await ContentWriteLease.acquire(branchRoot, onCompromised)
+  return Object.assign(() => lease.release(), { isHeld: () => lease.isHeld() })
 }
 
 /**
@@ -135,11 +273,11 @@ async function acquireContentWriteLock(
   branchRoot: string,
   waitMs: number = DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS,
   onCompromised?: OnLockCompromised,
-): Promise<() => Promise<void>> {
+): Promise<ContentWriteLease> {
   const startedAt = Date.now()
   for (let attempt = 0; ; attempt++) {
     try {
-      return await tryAcquireContentWriteLock(branchRoot, onCompromised)
+      return await ContentWriteLease.acquire(branchRoot, onCompromised)
     } catch (err: unknown) {
       if (!isNodeError(err) || err.code !== 'ELOCKED') throw err
       const remaining = waitMs - (Date.now() - startedAt)
@@ -152,55 +290,44 @@ async function acquireContentWriteLock(
   }
 }
 
-/** The branch roots whose content-write lock the current async call chain holds. */
-const heldRoots = new AsyncLocalStorage<ReadonlySet<string>>()
+/** The lease of each branch root whose content-write lock the current async call chain holds. */
+const heldLeases = new AsyncLocalStorage<ReadonlyMap<string, ContentWriteLease>>()
 
 /**
- * Throw unless the calling async chain runs inside {@link withContentWriteLock} for `branchRoot`:
- * the check for code that writes under a lock its caller took.
+ * The calling async chain's {@link ContentWriteLease} on `branchRoot`, for code that writes under a lock its
+ * caller took. Throws outside {@link withContentWriteLock}.
  */
-export function assertContentWriteLockHeld(branchRoot: string): void {
-  if (heldRoots.getStore()?.has(path.resolve(branchRoot))) return
+export function heldContentWriteLease(branchRoot: string): ContentWriteLease {
+  const lease = heldLeases.getStore()?.get(path.resolve(branchRoot))
+  if (lease) return lease
   throw new Error(`The content-write lock for ${branchRoot} is not held by this call`)
 }
 
-/** Run `fn` holding the branch's content-write lock, releasing in a `finally` so a throw cannot
- * strand it. */
+/**
+ * Run `fn` holding the branch's content-write lock, releasing in a `finally` so a throw cannot
+ * strand it. `fn` changes the tree only through its lease, or right after `lease.assertHeld()`.
+ *
+ * @throws ContentWriteLockBusyError on contention, or when the lock was lost during the hold: the
+ *   work may then not have been exclusive, so it is never reported as a success.
+ */
 export async function withContentWriteLock<T>(
   branchRoot: string,
-  fn: () => Promise<T>,
+  fn: (lease: ContentWriteLease) => Promise<T>,
   waitMs: number = DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS,
 ): Promise<T> {
-  // A compromise means this write may not have been exclusive -- the worker's rebase, or another
-  // writer, could have been running against the same tree. Reporting success would silently
-  // accept a possibly-raced write, so surface the same retriable "branch busy" error (409) that
-  // contention maps to and let the caller re-save against the settled tree.
-  let compromised = false
-  const release = await acquireContentWriteLock(branchRoot, waitMs, (err) => {
-    compromised = true
+  const lease = await acquireContentWriteLock(branchRoot, waitMs, (err) =>
     canopyLogWarn(
       `[canopy] Content-write lock compromised mid-hold for ${branchRoot}:`,
       getErrorMessage(err),
-    )
-  })
+    ),
+  )
   let result: T
   try {
-    const held = new Set(heldRoots.getStore())
-    held.add(path.resolve(branchRoot))
-    result = await heldRoots.run(held, fn)
+    const held = new Map(heldLeases.getStore()).set(path.resolve(branchRoot), lease)
+    result = await heldLeases.run(held, () => fn(lease))
   } finally {
-    await release()
+    await lease.release()
   }
-  if (compromised) {
-    // Deliberately NOT the default "was not saved" message: `fn()` completed, so the write is on
-    // disk and only the proof of exclusivity is lost. "Reload, then decide" rather than "retry",
-    // which would resend a now-stale expectedVersion and bounce off the caller's own landed write
-    // as a phantom editor collision. The API marks this case `WRITE_OUTCOME_UNKNOWN` so the
-    // editor can hold further saves of the entry until it is re-read.
-    throw new ContentWriteLockBusyError(
-      "We couldn't confirm your change was saved because the branch was syncing at the same time. Reload to check before saving again (your unsaved edits will be lost).",
-      'unknown',
-    )
-  }
+  if (lease.isLost) throw lease.lossError
   return result
 }

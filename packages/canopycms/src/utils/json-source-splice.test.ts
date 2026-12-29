@@ -2,20 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { serializeJson } from './json-source-splice'
 
-// A switch over jsonc-parser's `applyEdits`: while it is on, every edit set is dropped, so the
+// A switch over jsonc-parser's `parseTree`: while it is on, every offset is one off, so the
 // spliced text no longer reads back as the data and the safety net is what is under test.
-const faults = vi.hoisted(() => ({ dropEdits: false }))
+const faults = vi.hoisted(() => ({ shiftOffsets: false }))
 vi.mock('jsonc-parser', async (importOriginal) => {
   const actual = await importOriginal<typeof import('jsonc-parser')>()
   return {
     ...actual,
-    applyEdits: (text: string, edits: Parameters<typeof actual.applyEdits>[1]) =>
-      faults.dropEdits ? text : actual.applyEdits(text, edits),
+    parseTree: (text: string) => actual.parseTree(faults.shiftOffsets ? ` ${text}` : text),
   }
 })
 
 afterEach(() => {
-  faults.dropEdits = false
+  faults.shiftOffsets = false
 })
 
 const plain = (data: unknown) => `${JSON.stringify(data, null, 2)}\n`
@@ -224,7 +223,7 @@ describe('serializeJson', () => {
 
   it('writes JSON.stringify output when the spliced text does not read back as the data', () => {
     const data = { ...PRETTIER_DATA, title: 'Goodbye' }
-    faults.dropEdits = true
+    faults.shiftOffsets = true
     const saved = serializeJson(data, PRETTIER)
     expect(saved).toBe(plain(data))
     expect(saved).toContain('"tags": [\n')

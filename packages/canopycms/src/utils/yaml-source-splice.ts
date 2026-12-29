@@ -31,7 +31,6 @@ import { isDeepStrictEqual } from 'node:util'
 
 import {
   Document,
-  parseDocument,
   isAlias,
   isCollection,
   isMap,
@@ -44,6 +43,8 @@ import {
   YAMLSeq,
   type Pair,
 } from 'yaml'
+
+import { parseYamlDocument } from './yaml-parse'
 
 /** Successor markers: the end of a collection, and an item with no source counterpart. */
 const END = Symbol('end')
@@ -197,6 +198,7 @@ class SourceSplicer {
     const added = map.items.slice(retainedOrder.length)
     if (added.some((pair) => original.has(pair))) return undefined
 
+    const position = new Map<unknown, number>(map.items.map((pair, i) => [pair, i]))
     const layout = [...geometry]
     for (let i = 0; i < snap.length; i++) {
       const { item, value: before } = snap[i]
@@ -223,7 +225,7 @@ class SourceSplicer {
           ? this.collectionEdits(now)
           : undefined
       if (inner !== undefined) {
-        const next = map.items[map.items.indexOf(item) + 1] ?? END
+        const next = map.items[(position.get(item) ?? -1) + 1] ?? END
         if ((i + 1 < snap.length ? snap[i + 1].item : END) !== next) {
           edits.push(...uncovered(this.outdentedCommentEdits(g, col), inner))
         }
@@ -582,16 +584,23 @@ export function spliceSource(
  */
 function printsAs(candidate: string, reconciled: Document, printed: string): boolean {
   if (candidate === printed) return true
-  const reparsed = parseDocument(candidate)
+  const reparsed = parseYamlDocument(candidate)
   if (reparsed.errors.length > 0) return false
   if (!isDeepStrictEqual(reparsed.toJS(), reconciled.toJS())) return false
-  return layoutFree(reparsed.toString()) === layoutFree(parseDocument(printed).toString())
+  return layoutFree(reparsed.toString()) === layoutFree(parseYamlDocument(printed).toString())
 }
 
 function layoutFree(text: string): string {
   return text
     .split('\n')
-    .map((line) => line.replace(/[ \t\r]+$/, ''))
+    .map(withoutTrailingSpace)
     .filter((line) => line !== '')
     .join('\n')
+}
+
+/** Not a regex: `/[ \t\r]+$/` is quadratic in a run of spaces inside the line. */
+function withoutTrailingSpace(line: string): string {
+  let end = line.length
+  while (end > 0 && ' \t\r'.includes(line[end - 1])) end--
+  return line.slice(0, end)
 }

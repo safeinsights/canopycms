@@ -1,7 +1,6 @@
 import path from 'node:path'
 
 import type { SimpleGit } from 'simple-git'
-import { parse as yamlParse } from 'yaml'
 
 import type { ContentFormat, FieldConfig } from '../config'
 import type { FlatSchemaItem } from '../config/types'
@@ -32,6 +31,7 @@ import { escapeForLog } from '../utils/escape-text'
 import { isPlainRecord } from '../validation/field-traversal'
 import { serializeJson } from '../utils/json-source-splice'
 import { parseTypedFilename } from '../utils/typed-filename'
+import { parseYaml } from '../utils/yaml-parse'
 import { runGit } from './git-process'
 import { workerLogWarn } from './log'
 import { sharedRepoProcessOptions } from './shared-repo-git'
@@ -374,7 +374,7 @@ interface ParsedSide {
 function holdsRecord(text: string, format: ContentFormat): boolean {
   if (format === 'json') return isPlainRecord(JSON.parse(text))
   if (format !== 'yaml') return true
-  const value: unknown = yamlParse(text)
+  const value: unknown = parseYaml(text)
   return value === null || value === undefined || isPlainRecord(value)
 }
 

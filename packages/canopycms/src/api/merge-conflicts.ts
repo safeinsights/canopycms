@@ -782,8 +782,9 @@ const resolveHandler = async (
   const slug = placed && (placed.logicalPath.slice(placed.logicalPath.lastIndexOf('/') + 1) as Slug)
   try {
     if (body.choice === 'keep' || !placed || !slug) {
-      await withContentWriteLock(branchRoot, async () => {
+      await withContentWriteLock(branchRoot, async (lease) => {
         await verify()
+        await lease.assertHeld()
         await clear()
       })
     } else if (body.choice === 'delete' || (body.choice === 'use-latest' && !entry.sides.base)) {

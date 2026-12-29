@@ -26,12 +26,11 @@ import {
   isNode,
   isScalar,
   isSeq,
-  parseDocument,
+  Pair,
   Scalar,
   stringify as yamlStringify,
   visit,
   type Document,
-  type Pair,
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml'
@@ -41,10 +40,13 @@ import { ITEM_KEY, isItemKey } from '../item-keys'
 import { withCalendarDays } from './calendar-day'
 import type { FieldConfig } from '../config'
 import { createDebugLogger } from './debug'
+import { asRecord } from './format'
 import { getErrorMessage } from './error'
+import { parseFrontmatter } from './frontmatter'
 import { serializeJson } from './json-source-splice'
 import { preserveMarkdownSource } from './markdown-body-splice'
 import type { MarkdownBodyFormat } from './markdown-parse'
+import { parseYamlDocument } from './yaml-parse'
 import { snapshotDocument, spliceSource, withSourceLineEndings } from './yaml-source-splice'
 
 const log = createDebugLogger({ prefix: 'ContentSerialize' })
@@ -147,6 +149,37 @@ function identityKey(value: unknown): string | undefined {
   try {
     return JSON.stringify(value) ?? 'undefined'
   } catch {
+    return undefined
+  }
+}
+
+/**
+ * The first index holding a key that nothing has claimed, over one or more of these sharing
+ * `claimed`. Each index is passed over once, so matching two lists is linear in their length.
+ */
+class FirstUnclaimed {
+  private readonly buckets = new Map<string, { indices: number[]; next: number }>()
+
+  constructor(
+    keys: readonly (string | undefined)[],
+    private readonly claimed: Set<number>,
+  ) {
+    keys.forEach((key, index) => {
+      if (key === undefined) return
+      const bucket = this.buckets.get(key)
+      if (bucket) bucket.indices.push(index)
+      else this.buckets.set(key, { indices: [index], next: 0 })
+    })
+  }
+
+  claim(key: string | undefined): number | undefined {
+    const bucket = key === undefined ? undefined : this.buckets.get(key)
+    while (bucket && bucket.next < bucket.indices.length) {
+      const index = bucket.indices[bucket.next++]
+      if (this.claimed.has(index)) continue
+      this.claimed.add(index)
+      return index
+    }
     return undefined
   }
 }
@@ -371,7 +404,8 @@ function reconcileMap(
 
   for (const key of Object.keys(value)) {
     if (seen.has(key) || !wanted.has(key)) continue
-    map.set(createNode(ctx, key, true), createNode(ctx, value[key]))
+    // Not `map.set`, which looks through every pair first.
+    map.items.push(new Pair(createNode(ctx, key, true), createNode(ctx, value[key])))
   }
 }
 
@@ -405,48 +439,28 @@ function reconcileSeq(
 ): void {
   const oldItems = seq.items
 
-  // Old indices by identity, in order, so equal items are consumed first-come-first-served.
-  const byIdentity = new Map<string, number[]>()
-  oldItems.forEach((node, index) => {
-    const key = nodeIdentityKey(node)
-    if (key === undefined) return
-    const bucket = byIdentity.get(key)
-    if (bucket) bucket.push(index)
-    else byIdentity.set(key, [index])
-  })
-
   const consumed = new Set<number>()
-  const claim = (key: string | undefined): number | undefined => {
-    const bucket = key === undefined ? undefined : byIdentity.get(key)
-    while (bucket && bucket.length > 0) {
-      const index = bucket.shift()
-      if (index !== undefined && !consumed.has(index)) {
-        consumed.add(index)
-        return index
-      }
-    }
-    return undefined
-  }
+  const byIdentity = new FirstUnclaimed(oldItems.map(nodeIdentityKey), consumed)
   // The save that first writes item keys (`item-keys.ts`) adds them to items the file holds
   // without, so an item is also the same as an un-keyed one equal to it but for its keys. That
   // node is reconciled rather than kept whole, which is what writes the keys in.
   const reconciles = new Set<number>()
   const matches: Array<number | undefined> = value.map((item, index) => {
-    const exact = claim(identityKey(item))
+    const exact = byIdentity.claim(identityKey(item))
     if (exact !== undefined) return exact
-    const unkeyed = claim(unkeyedIdentityKey(item))
+    const unkeyed = byIdentity.claim(unkeyedIdentityKey(item))
     if (unkeyed !== undefined) reconciles.add(index)
     return unkeyed
   })
   // An edited keyed item is the node holding its key, wherever it moved, so its comments go with
   // it. Claimed after every unedited item, so none of those loses its node to it.
-  const oldKeys = oldItems.map((node) => itemKeyOf(nodePlainValue(node)))
+  const byKey = new FirstUnclaimed(
+    oldItems.map((node) => itemKeyOf(nodePlainValue(node))),
+    consumed,
+  )
   value.forEach((item, index) => {
-    const key = matches[index] === undefined ? itemKeyOf(item) : undefined
-    if (key === undefined) return
-    const at = oldKeys.findIndex((k, j) => k === key && !consumed.has(j))
-    if (at === -1) return
-    consumed.add(at)
+    const at = matches[index] === undefined ? byKey.claim(itemKeyOf(item)) : undefined
+    if (at === undefined) return
     matches[index] = at
     reconciles.add(index)
   })
@@ -486,7 +500,7 @@ function reconcileYamlSource(
     quote,
   }: Pick<ReconcileContext, 'quote'> & { rootAtColumnZero?: boolean } = {},
 ): string | undefined {
-  const doc: Document = parseDocument(raw)
+  const doc: Document = parseYamlDocument(raw)
   if (doc.errors.length > 0) return undefined
   const snapshot = snapshotDocument(doc)
   const ctx: ReconcileContext = { doc, replaced: new WeakMap(), restyled: [], quote }
@@ -513,7 +527,7 @@ function reconcileYamlSource(
 }
 
 function readsBackAs(text: string, doc: Document): boolean {
-  const reparsed = parseDocument(text)
+  const reparsed = parseYamlDocument(text)
   return reparsed.errors.length === 0 && isDeepStrictEqual(reparsed.toJS(), doc.toJS())
 }
 
@@ -531,38 +545,26 @@ export function serializeYaml(data: Record<string, unknown>, existingRaw?: strin
 }
 
 /**
- * Split a file into its raw frontmatter string, or undefined when there is nothing usable. Two
- * gray-matter hazards:
- *
- * 1. **The options argument is load-bearing.** `matter(str)` with no options reads and writes a
- *    process-global content-keyed cache whose HIT returns an object that has lost `.matter`, so
- *    the second save of the same file silently sees no frontmatter and drops every comment.
- *    Passing an options object skips the cache on both sides (the `if (!options)` guard in
- *    gray-matter's index.js), which also keeps this write path from polluting that cache for
- *    everyone else.
- * 2. **It throws on malformed frontmatter.** js-yaml raises rather than returning an error list,
- *    so a file whose bytes do not parse must not be allowed to fail the save.
- *
- * Only the raw STRING is read, never `.data`, so nothing from gray-matter's own object graph can
- * alias into what gets written.
+ * A file's raw frontmatter string, or undefined when there is nothing usable: malformed
+ * frontmatter throws from its parser, and must not fail the save. Only the string is read, so
+ * nothing of the parsed value can alias into what gets written.
  */
 function extractRawFrontmatter(raw: string): string | undefined {
-  let parsed: ReturnType<typeof matter>
+  let frontmatter: string
   try {
-    parsed = matter(raw, {})
+    frontmatter = parseFrontmatter(raw).matter
   } catch {
     return undefined
   }
-  const frontmatter = (parsed as { matter?: unknown }).matter
-  if (typeof frontmatter !== 'string' || frontmatter.trim() === '') return undefined
-  // gray-matter ends the frontmatter at `\n---`, so a CRLF file's keeps the closing line's `\r`.
+  if (frontmatter.trim() === '') return undefined
+  // The frontmatter ends at `\n---`, so a CRLF file's keeps the closing line's `\r`.
   return frontmatter.replace(/\r$/, '')
 }
 
 /** The body of a file as gray-matter splits it, or undefined when it cannot split it. */
 function extractBody(raw: string): string | undefined {
   try {
-    return matter(raw, {}).content
+    return parseFrontmatter(raw).content
   } catch {
     return undefined
   }
@@ -621,7 +623,7 @@ function asJson(value: unknown): unknown {
 /** Frontmatter data as the read path hands it over the API, or undefined when it cannot split. */
 function frontmatterAsRead(raw: string, fields: readonly FieldConfig[]): unknown {
   try {
-    return asJson(withCalendarDays(fields, matter(raw, {}).data))
+    return asJson(withCalendarDays(fields, asRecord(parseFrontmatter(raw).data)))
   } catch {
     return undefined
   }
@@ -650,28 +652,18 @@ function withUnchangedAsOnDisk(value: unknown, read: unknown, disk: unknown): un
     // An item sent as read anywhere in the list, so an insert or a reorder keeps the rest as read.
     // On the save that first writes item keys, it is found by what it was read as without them,
     // and keeps the keys while its unchanged values take their disk form.
-    const readKeys = read.map(identityKey)
     const claimed = new Set<number>()
-    const claim = (key: string | undefined): number => {
-      const at = readKeys.findIndex((k, j) => k !== undefined && k === key && !claimed.has(j))
-      if (at >= 0) claimed.add(at)
-      return at
-    }
+    const byIdentity = new FirstUnclaimed(read.map(identityKey), claimed)
     const readItemKeys = read.map(itemKeyOf)
-    const exact = value.map((child) => claim(identityKey(child)))
+    const byItemKey = new FirstUnclaimed(readItemKeys, claimed)
+    const exact = value.map((child) => byIdentity.claim(identityKey(child)))
     return value.map((child, i) => {
-      if (exact[i] >= 0) return disk[exact[i]]
+      const same = exact[i]
+      if (same !== undefined) return disk[same]
       // An edited keyed item compares against the item holding its key, wherever it was read.
       const key = itemKeyOf(child)
-      const byKey =
-        key === undefined ? -1 : readItemKeys.findIndex((k, j) => k === key && !claimed.has(j))
-      if (byKey >= 0) {
-        claimed.add(byKey)
-        return withUnchangedAsOnDisk(child, read[byKey], disk[byKey])
-      }
-      const unkeyed = unkeyedIdentityKey(child)
-      const asRead = unkeyed === undefined ? -1 : claim(unkeyed)
-      if (asRead >= 0) return withUnchangedAsOnDisk(child, read[asRead], disk[asRead])
+      const asRead = byItemKey.claim(key) ?? byIdentity.claim(unkeyedIdentityKey(child))
+      if (asRead !== undefined) return withUnchangedAsOnDisk(child, read[asRead], disk[asRead])
       // By position only when nothing says these are different items.
       const other = i < read.length ? readItemKeys[i] : undefined
       const differs = key !== undefined && other !== undefined && other !== key
@@ -692,7 +684,7 @@ function readsAsAnotherValue(text: string, asKey: boolean): boolean {
   // `matter.stringify` trims the frontmatter it writes, so an edge character `trim` drops is lost.
   if (text !== text.trim()) return true
   try {
-    const { data } = matter(`---\n${asKey ? `${text}: v` : `v: ${text}`}\n---\n`, {})
+    const { data } = parseFrontmatter(`---\n${asKey ? `${text}: v` : `v: ${text}`}\n---\n`)
     if (!isPlainRecord(data)) return true
     const keys = Object.keys(data)
     if (asKey) return keys.length !== 1 || keys[0] !== text
@@ -728,7 +720,7 @@ export function serializeFrontmatter(
   const existingFrontmatter = extractRawFrontmatter(existingRaw)
   if (existingFrontmatter === undefined) return matter.stringify(file, data)
 
-  const onDisk = parseDocument(existingFrontmatter)
+  const onDisk = parseYamlDocument(existingFrontmatter)
   const toReconcile =
     onDisk.errors.length === 0
       ? withUnchangedAsOnDisk(data, frontmatterAsRead(existingRaw, fields), onDisk.toJS())

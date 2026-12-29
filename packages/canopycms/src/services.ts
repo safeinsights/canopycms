@@ -446,8 +446,9 @@ async function _createCanopyServicesInternal(
     // [SYNC-C1] Unlocked, a commit made while a rebase is stopped on a conflict
     // lands on its detached head with the rebase's half-resolved index, and the
     // rebase's `--abort` discards it.
-    await withContentWriteLock(options.context.branchRoot, async () => {
+    await withContentWriteLock(options.context.branchRoot, async (lease) => {
       await refuseDuringRebase(options.context.branchRoot)
+      await lease.assertHeld()
       await git.add(options.files)
       await git.commit(options.message)
     })
@@ -533,11 +534,12 @@ async function _createCanopyServicesInternal(
     const named = await namedEditors(options.context, options.lookupEditor)
     // [SYNC-C1] Locked for the same reason as submitBranch: a commit landing while a rebase is
     // stopped on a conflict is discarded by its abort.
-    const committed = await withContentWriteLock(options.context.branchRoot, async () => {
+    const committed = await withContentWriteLock(options.context.branchRoot, async (lease) => {
       await refuseDuringRebase(options.context.branchRoot)
       // A submit since the caller's read: a branch in review takes no commit until it is withdrawn.
       const branchStatus = (await readBranchMetadataFile(options.context.branchRoot))?.branch.status
       if (branchStatus !== undefined && branchStatus !== 'editing') return false
+      await lease.assertHeld()
       await git.checkoutBranch(options.context.branch.name)
       const status = await git.status()
       const uncommitted = (await readRecordedEditors(options.context))?.uncommittedEditors ?? []
@@ -646,10 +648,11 @@ async function _createCanopyServicesInternal(
     )
     let recorded: RecordedEditors = {}
     let stamped: StampedEntry[] = []
-    const submitted = await withContentWriteLock(options.context.branchRoot, async () => {
+    const submitted = await withContentWriteLock(options.context.branchRoot, async (lease) => {
       await refuseDuringRebase(options.context.branchRoot)
       // In the lock, as the worker records a merge's conflicts in it before the merge lands.
       await assertNoOpenConflicts(options.context.branchRoot)
+      await lease.assertHeld()
       await git.checkoutBranch(options.context.branch.name)
       // Before the status read, so the stamp joins this commit even when an earlier attempt
       // already committed the entry and only its push failed.
@@ -668,6 +671,7 @@ async function _createCanopyServicesInternal(
       // canopycms's own state under .canopy-meta/ is never content, so it neither
       // makes a commit worth creating nor gets staged into one.
       const preCommitSha = await git.headSha()
+      await lease.assertHeld()
       const committed = await commitSavedChanges(git, status, {
         message: options.message ?? `Submit ${options.context.branch.name}`,
         credited: options.submitter,
@@ -700,6 +704,7 @@ async function _createCanopyServicesInternal(
       }
       if (committed) await markCommitted(options.context, uncommitted)
       if (committed || (await git.hasUnpushedCommits(options.context.branch.name))) {
+        await lease.assertHeld()
         await git.push(options.context.branch.name)
       }
       return changedPaths ?? status.files.map((f) => f.path).filter((p) => !isCanopyInternalPath(p))

@@ -16,7 +16,10 @@ import {
   BASE_UPDATE_EARLY_RETRY_MS,
   isBaseUpdatePending,
 } from '../base-update'
-import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
+import {
+  tryAcquireContentWriteLock,
+  type ContentWriteLockRelease,
+} from '../utils/content-write-lock'
 import {
   holdProvisionedWorkspace,
   releaseProvisionedWorkspace,
@@ -336,7 +339,7 @@ async function runRebaseRounds(
   branchGit: SimpleGit,
   branchDir: string,
   fetchedBaseTip: string,
-  isLockCompromised: () => boolean,
+  isLockCompromised: () => Promise<boolean>,
 ): Promise<RebaseRoundsResult> {
   let nextAction: 'start' | 'skip' = 'start'
   let completed = false
@@ -350,7 +353,7 @@ async function runRebaseRounds(
     // `--skip` is as destructive as the initial rebase. Handled
     // after the loop so it cannot be mistaken for the `!completed`
     // rebase-FAILURE path below.
-    if (isLockCompromised()) break
+    if (await isLockCompromised()) break
     try {
       if (nextAction === 'start') {
         // The pinned base tip fetched above; a fetch by path updates no
@@ -1312,10 +1315,10 @@ async function withContentLockInReview(
   branchDir: string,
   branchPath: string,
   isProvisioningLockCompromised: () => boolean,
-  work: (lockLost: () => boolean) => Promise<BranchRebaseOutcome>,
+  work: (lockLost: () => Promise<boolean>) => Promise<BranchRebaseOutcome>,
 ): Promise<BranchRebaseOutcome> {
   let contentLockCompromised = false
-  let releaseContentLock: () => Promise<void>
+  let releaseContentLock: ContentWriteLockRelease
   try {
     releaseContentLock = await tryAcquireContentWriteLock(branchPath, (lockErr) => {
       contentLockCompromised = true
@@ -1329,7 +1332,12 @@ async function withContentLockInReview(
     throw lockErr
   }
   try {
-    return await work(() => contentLockCompromised || isProvisioningLockCompromised())
+    return await work(
+      async () =>
+        contentLockCompromised ||
+        isProvisioningLockCompromised() ||
+        !(await releaseContentLock.isHeld()),
+    )
   } finally {
     await releaseContentLock().catch((releaseErr: unknown) => {
       workerLogWarn(
@@ -1456,7 +1464,7 @@ async function rebaseOneBranch(
     // `stale`/2 = 15s) is a timer on this event loop, and every git step below
     // is an awaited subprocess rather than a synchronous block, so the refresh
     // keeps firing for the whole hold.
-    let releaseContentLock: (() => Promise<void>) | undefined
+    let releaseContentLock: ContentWriteLockRelease
     // [SYNC-C1] If the lock is lost mid-hold, a writer may now be live
     // against this same tree. Every git step below is destructive, so
     // record it and bail before the next one rather than replaying over
@@ -1464,7 +1472,10 @@ async function rebaseOneBranch(
     let contentLockCompromised = false
     // Either lock lost means another writer may be live against this tree;
     // both get the same bail-before-the-next-destructive-step treatment.
-    const lockCompromised = () => contentLockCompromised || isProvisioningLockCompromised()
+    const lockCompromised = async () =>
+      contentLockCompromised ||
+      isProvisioningLockCompromised() ||
+      !(await releaseContentLock.isHeld())
     try {
       releaseContentLock = await tryAcquireContentWriteLock(branchPath, (lockErr) => {
         contentLockCompromised = true
@@ -1788,7 +1799,7 @@ async function rebaseOneBranch(
           return recordBlocked(ctx, branchDir, branchPath, branchRef, outcome.reason)
         }
         if (outcome.kind !== 'merged') {
-          if (!lockCompromised()) return { kind: 'none' }
+          if (!(await lockCompromised())) return { kind: 'none' }
           workerLogWarn(
             `  Skipping ${branchDir}: a lock it held was lost mid-merge (retrying next cycle)`,
           )
@@ -1866,7 +1877,7 @@ async function rebaseOneBranch(
       // history while a concurrent save is uncommitted working-tree state, and
       // that writer is already told to retry via ContentWriteLockBusyError. So
       // when the rebase completed, log the lost exclusivity loudly and finish.
-      if (lockCompromised() && !completed) {
+      if (!completed && (await lockCompromised())) {
         workerLogWarn(
           `  Skipping ${branchDir}: a lock it held was compromised mid-rebase (retrying next cycle)`,
         )
@@ -1874,7 +1885,7 @@ async function rebaseOneBranch(
         await abortRebase(branchGit, branchPath).catch(() => {})
         return { kind: 'skippedLocked' }
       }
-      if (lockCompromised()) {
+      if (await lockCompromised()) {
         workerLogWarn(
           `  A lock held for ${branchDir} was compromised, but its rebase had already completed -- finishing the sync (history is rewritten; skipping now would strand the history-rewrite marker and wedge the branch)`,
         )
@@ -1979,7 +1990,7 @@ async function rebaseOneBranch(
       // [SYNC-C1] Released on EVERY exit -- the early returns above, a throw
       // into the outer catch, and the happy path alike. A stranded lock would
       // wedge every write to this branch until it went stale.
-      await releaseContentLock?.().catch((releaseErr: unknown) => {
+      await releaseContentLock().catch((releaseErr: unknown) => {
         workerLogWarn(
           `  Failed to release content-write lock for ${branchDir}: ${getErrorMessage(releaseErr)}`,
         )

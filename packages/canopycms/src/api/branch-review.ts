@@ -167,8 +167,9 @@ const requestChangesHandler = async (
   let found: string | undefined
   let updated: Awaited<ReturnType<typeof meta.saveIf>>
   try {
-    updated = await withContentWriteLock(branchContext.branchRoot, async () => {
+    updated = await withContentWriteLock(branchContext.branchRoot, async (lease) => {
       const commit = await assertReviewedHead(ctx, branchContext, headSha)
+      await lease.assertHeld()
       return meta.saveIf(
         {
           branch: {
@@ -292,9 +293,10 @@ const approveBranchHandler = async (
   let notQueued = false
   let updated: Awaited<ReturnType<typeof meta.saveIf>>
   try {
-    updated = await withContentWriteLock(branchContext.branchRoot, async () => {
+    updated = await withContentWriteLock(branchContext.branchRoot, async (lease) => {
       const commit = await assertReviewedHead(ctx, branchContext, headSha)
       await assertNoOpenConflicts(branchContext.branchRoot)
+      await lease.assertHeld()
       return meta.saveIf(
         {
           branch: {
