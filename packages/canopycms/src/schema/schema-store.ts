@@ -1050,6 +1050,31 @@ export class SchemaOps {
     await this.invalidateSchemaCache()
   }
 
+  /**
+   * Applies `change` to the collection's `order` as it stands under the schema lock, so a change
+   * to one id keeps what other editors did to the rest. Anything that edits an order goes through
+   * here; {@link updateOrder} is for a caller whose list is itself the edit. `change` answers
+   * undefined to leave the order alone, and is not called for a collection that has none.
+   */
+  async changeOrder(
+    collectionPath: LogicalPath,
+    change: (order: readonly string[]) => string[] | undefined,
+  ): Promise<void> {
+    const normalizedPath = this.normalizeCollectionPath(collectionPath)
+    const changed = await this.withSchemaLock(async () => {
+      const meta =
+        normalizedPath === this.contentRootName
+          ? await this.readRootCollectionMeta()
+          : await this.readCollectionMeta(normalizedPath)
+      const next = meta?.order && change(meta.order)
+      if (!next) return false
+      await this.updateOrderInner(normalizedPath, next)
+      return true
+    })
+    // Outside the lock -- see invalidateSchemaCache.
+    if (changed) await this.invalidateSchemaCache()
+  }
+
   private async updateOrderInner(collectionPath: LogicalPath, order: string[]): Promise<void> {
     if (collectionPath === this.contentRootName) {
       let meta = await this.readRootCollectionMeta()

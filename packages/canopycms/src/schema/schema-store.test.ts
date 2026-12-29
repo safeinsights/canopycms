@@ -1253,6 +1253,59 @@ describe('SchemaOps', () => {
     })
   })
 
+  describe('changeOrder', () => {
+    const posts = unsafeAsLogicalPath('posts')
+    const root = unsafeAsLogicalPath('content')
+    const seedPosts = async (order: string[]) => {
+      await store.createCollection({
+        name: 'posts',
+        entries: [{ name: 'post', format: 'json', schema: 'postSchema' }],
+      })
+      await store.updateOrder(posts, order)
+    }
+    const postsOrder = async () => (await store.readCollectionMeta(posts))!.order
+
+    it('keeps every change made at once by separate stores', async () => {
+      const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+      await seedPosts(ids)
+      await Promise.all(
+        ['a', 'c', 'e'].map((gone) =>
+          new SchemaOps(contentRoot, entrySchemaRegistry).changeOrder(posts, (order) =>
+            order.filter((id) => id !== gone),
+          ),
+        ),
+      )
+      expect(await postsOrder()).toEqual(['b', 'd', 'f'])
+    })
+
+    it('changes the root collection’s order, by its prefixed path too', async () => {
+      await store.updateOrder(root, ['a', 'b'])
+      await store.changeOrder(root, (order) => [...order].reverse())
+      expect((await store.readRootCollectionMeta())!.order).toEqual(['b', 'a'])
+      await seedPosts(['a'])
+      await store.changeOrder(unsafeAsLogicalPath('content/posts'), (order) => [...order, 'b'])
+      expect(await postsOrder()).toEqual(['a', 'b'])
+    })
+
+    it('leaves a collection alone when nothing changes or it has no order', async () => {
+      await seedPosts(['a'])
+      const invalidate = vi.spyOn(
+        store as unknown as { invalidateSchemaCache: () => Promise<void> },
+        'invalidateSchemaCache',
+      )
+      const change = vi.fn(() => undefined)
+      await store.changeOrder(posts, change)
+      expect(change).toHaveBeenCalledWith(['a'])
+      expect(await postsOrder()).toEqual(['a'])
+      const never = vi.fn(() => ['b'])
+      await store.changeOrder(root, never)
+      await store.changeOrder(unsafeAsLogicalPath('gone'), never)
+      expect(never).not.toHaveBeenCalled()
+      expect(await store.readRootCollectionMeta()).toBeNull()
+      expect(invalidate).not.toHaveBeenCalled()
+    })
+  })
+
   describe('readRootCollectionMeta', () => {
     it('should read root collection meta', async () => {
       await fs.writeFile(

@@ -114,6 +114,7 @@ describe('SchemaOps under the content-write lock [SYNC-C1]', () => {
     ['updateEntryType', (ops) => ops.updateEntryType(POSTS, 'post', { label: 'Post!' })],
     ['removeEntryType', (ops) => ops.removeEntryType(POSTS, 'post')],
     ['updateOrder', (ops) => ops.updateOrder(POSTS, ['abc123def456'])],
+    ['changeOrder', (ops) => ops.changeOrder(POSTS, (order) => [...order, 'abc123def456'])],
   ]
 
   it.each(mutations)(

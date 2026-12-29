@@ -13,6 +13,7 @@ import {
   type CollectionSchemaItem,
 } from '../content-listing'
 import {
+  RESTORE_ID_TAKEN_MESSAGE,
   BranchSyncingError,
   ContentConflictError,
   ContentStore,
@@ -535,6 +536,12 @@ const restoreEntryHandler = async (
   } catch {
     return { ok: false, status: 422, error: UNREADABLE_TO_RESTORE_ERROR }
   }
+  // Already back where it was: an earlier restore can have lost its lock once the file landed,
+  // which answers before the order is put right, so this one puts it right.
+  if ((await store.getIdForEntry(collectionPath, slug)) === body.id) {
+    await restoreOrder(ctx, branchContext, collectionPath, body.id, entry.baseOrder)
+    return { ok: false, status: 409, error: RESTORE_ID_TAKEN_MESSAGE }
+  }
   // As a create checks it (SCH-H3, api/content.ts), best-effort: count-then-write isn't atomic.
   const { maxItems } = entryType
   if (
@@ -608,12 +615,7 @@ const restoreOrder = async (
   id: string,
   baseOrder: readonly string[] | undefined,
 ): Promise<string | undefined> => {
-  const collection = branchContext.flatSchema.find(
-    (item): item is CollectionSchemaItem =>
-      item.type === 'collection' && item.logicalPath === collectionPath,
-  )
-  const order = collection?.order
-  if (!order || !baseOrder?.includes(id) || order.includes(id)) return undefined
+  if (!baseOrder?.includes(id)) return undefined
   const schemaStore = new SchemaOps(
     path.join(branchContext.branchRoot, ctx.services.config.contentRoot || 'content'),
     ctx.services.entrySchemaRegistry,
@@ -621,7 +623,9 @@ const restoreOrder = async (
     branchContext.branchRoot,
   )
   try {
-    await schemaStore.updateOrder(collectionPath, orderWith(order, id, baseOrder))
+    await schemaStore.changeOrder(collectionPath, (order) =>
+      order.includes(id) ? undefined : orderWith(order, id, baseOrder),
+    )
     return undefined
   } catch (err) {
     // An `'unknown'` outcome means the update ran to completion.
