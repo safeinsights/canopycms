@@ -30,6 +30,14 @@ const addsManyIssues = (check: z.core.$ZodCheck<never>): boolean => {
   return def.check === 'custom' && typeof def.fn !== 'function'
 }
 
+/** Whether every value holds one item, so a transform of it has no list to report on. */
+const isScalar = (schema: z.core.$ZodType): boolean => {
+  const def = defOf(schema)
+  return def.type === 'union'
+    ? def.options.every(isScalar)
+    : ['string', 'number', 'boolean', 'enum', 'literal'].includes(def.type)
+}
+
 /** The most issues one value of `schema` can produce, or Infinity when the value's size decides. */
 const worstCaseIssues = (schema: z.core.$ZodType): number => {
   const def = defOf(schema)
@@ -51,7 +59,9 @@ const worstCaseIssues = (schema: z.core.$ZodType): number => {
     case 'catch':
       return worstCaseIssues(def.innerType)
     case 'pipe':
-      return worstCaseIssues(def.in) + worstCaseIssues(def.out)
+      return defOf(def.out).type === 'transform' && !isScalar(def.in)
+        ? Infinity
+        : worstCaseIssues(def.in) + worstCaseIssues(def.out)
     case 'string':
     case 'number':
     case 'boolean':
@@ -155,6 +165,12 @@ describe('request bodies', () => {
       z.object({ id: z.string(), ids: stringListSchema }).check((ctx) => {
         for (const id of ctx.value.ids) ctx.issues.push({ code: 'custom', input: id })
       }),
+    ],
+    [
+      'an issue per item in a transform of a valid body',
+      z
+        .object({ id: z.string(), ids: stringListSchema })
+        .transform(issuePer((v: { ids: string[] }) => v.ids)),
     ],
     ['an issue per item in a transform', z.unknown().transform(issuePer((v) => Object.keys(v)))],
   ])('would refuse %s', (_label, schema) => {

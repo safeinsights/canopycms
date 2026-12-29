@@ -219,6 +219,22 @@ describe('a workspace whose repository git cannot open', () => {
   })
 })
 
+describe('the remedy named for a .git that git cannot open', () => {
+  it('clones again once the whole workspace is moved aside', async () => {
+    const options = workspaceOptions(await makeRemote(), 'feature-x')
+    await GitManager.initializeWorkspace(options)
+    await fs.writeFile(path.join(options.workspacePath, '.git', 'HEAD'), '')
+
+    await expect(GitManager.initializeWorkspace(options)).rejects.toThrow(
+      `move ${options.workspacePath} aside whole`,
+    )
+
+    await fs.rename(options.workspacePath, `${options.workspacePath}-aside`)
+    await GitManager.initializeWorkspace(options)
+    expect(await GitManager.repoExistsAt(options.workspacePath)).toBe(true)
+  })
+})
+
 describe('GitManager.repoExistsAt', () => {
   it.each([
     ['a missing directory', async () => {}],
