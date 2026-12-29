@@ -26,13 +26,7 @@ import { invalidateBranchContentCaches } from './content-index-generation'
 import type { OperatingMode } from './operating-mode'
 import type { WorkerStartupFailure } from './task-queue/worker-status'
 import { createDebugLogger } from './utils/debug'
-import {
-  getErrorMessage,
-  isNodeError,
-  isNotFoundError,
-  isPermissionError,
-  redactCredentials,
-} from './utils/error'
+import { getErrorMessage, isNodeError, isNotFoundError, redactCredentials } from './utils/error'
 import {
   isMissingRemoteRefFailure,
   isNetworkRemoteUrl,
@@ -194,6 +188,23 @@ const WORKSPACE_CONFIG_KEYS = [
   'checkout.workers',
   'checkout.thresholdForParallelism',
 ]
+
+/** Whether the git directory `gitDir` holds any object. Throws when part of it cannot be read. */
+async function holdsGitObjects(gitDir: string): Promise<boolean> {
+  const list = (dir: string): Promise<string[]> =>
+    fs.readdir(dir).catch((err: unknown) => {
+      if (isNodeError(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return []
+      throw err
+    })
+  const objects = path.join(gitDir, 'objects')
+  for (const name of await list(objects)) {
+    // Loose objects are in two-hex-digit directories; `info` and an empty `pack` hold none.
+    if (/^([0-9a-f]{2}|pack)$/.test(name) && (await list(path.join(objects, name))).length > 0) {
+      return true
+    }
+  }
+  return false
+}
 
 async function dirState(dir: string): Promise<'absent' | 'empty' | 'occupied'> {
   try {
@@ -1251,10 +1262,10 @@ export class GitManager {
    * must know whether a settings workspace ALREADY exists before touching it —
    * re-initializing one under a different name wipes permissions.json/groups.json.
    *
-   * False only when there is nothing to lose, since `initializeWorkspace` deletes `.git` on false,
-   * with any commit only it holds: git says there is no repository (its answer for a `.git` missing
-   * its HEAD or objects too), and not because it may not read one. A git that could not start, was
-   * killed, or refuses the repository (ownership, an unreadable config) throws.
+   * `initializeWorkspace` deletes `.git` on false, with any commit only it holds, so false means git
+   * says there is no repository AND `.git` holds no objects. Git says it of a repository it may not
+   * read, or one whose HEAD is torn, too; those throw, as does a git that could not start, was
+   * killed, or refuses the repository (ownership, an unreadable config).
    */
   static async repoExistsAt(workspacePath: string): Promise<boolean> {
     try {
@@ -1271,13 +1282,13 @@ export class GitManager {
       await checkGit.raw(['rev-parse', '--git-dir'])
       return true
     } catch (err) {
-      if (!/not a git repository|invalid gitfile format/.test(getErrorMessage(err))) throw err
-      for (const entry of ['HEAD', 'objects']) {
-        await fs
-          .access(path.join(workspacePath, '.git', entry), fs.constants.R_OK)
-          .catch((accessErr: unknown) => {
-            if (isPermissionError(accessErr)) throw accessErr
-          })
+      const said = getErrorMessage(err)
+      if (!/not a git repository|invalid gitfile format/.test(said)) throw err
+      if (await holdsGitObjects(path.join(workspacePath, '.git'))) {
+        throw new Error(
+          `CanopyCMS: git cannot open ${workspacePath}/.git, which holds objects, so it was left ` +
+            `as it is. Repair it, or move it aside to have it cloned again: ${said.trim()}`,
+        )
       }
       return false
     }

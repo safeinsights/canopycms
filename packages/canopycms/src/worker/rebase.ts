@@ -316,7 +316,9 @@ async function rebaseFinished(
   baseTip: string,
 ): Promise<boolean> {
   if (await isRebaseInProgress(branchPath)) return false
-  if ((await readCloneRef(branchPath)) !== branchRef) return false
+  // `-q` makes a detached HEAD an empty answer.
+  const on = (await git.raw(['symbolic-ref', '-q', 'HEAD'])).trim()
+  if (on !== `refs/heads/${branchRef}`) return false
   const head = (await git.revparse(['HEAD'])).trim()
   return head !== preRebaseHead && (await contains(git, head, baseTip))
 }

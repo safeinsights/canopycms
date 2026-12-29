@@ -175,22 +175,45 @@ describe('a workspace whose repository git cannot open', () => {
         vi.stubEnv('PATH', path.join(tmpDir, 'nothing-here'))
       },
     ],
+    ...(
+      [
+        ['HEAD', 0o000],
+        ['objects', 0o000],
+        ['objects', 0o644],
+        ['refs', 0o000],
+        ['refs', 0o644],
+      ] as const
+    ).map(([entry, mode]): [string, (gitDir: string) => Promise<void>] => [
+      `${entry} has mode ${mode.toString(8)}`,
+      (gitDir) => fs.chmod(path.join(gitDir, entry), mode),
+    ]),
+    ['HEAD is empty', (gitDir: string) => fs.writeFile(path.join(gitDir, 'HEAD'), '')],
+    ['HEAD is missing', (gitDir: string) => fs.rm(path.join(gitDir, 'HEAD'))],
     [
-      'it may not read HEAD',
+      'HEAD is a symbolic link to itself',
       async (gitDir: string) => {
-        await fs.chmod(path.join(gitDir, 'HEAD'), 0o000)
+        await fs.rm(path.join(gitDir, 'HEAD'))
+        await fs.symlink('HEAD', path.join(gitDir, 'HEAD'))
       },
     ],
   ])('keeps its .git when %s', async (_label, breakIt) => {
     const options = workspaceOptions(await makeRemote(), 'feature-x')
     await GitManager.initializeWorkspace(options)
     const gitDir = path.join(options.workspacePath, '.git')
-    const objects = await fs.readdir(path.join(gitDir, 'objects'))
+    const everything = async () => (await fs.readdir(gitDir, { recursive: true })).sort()
 
     await breakIt(gitDir)
+    const modes = ['objects', 'refs'].map((entry) => path.join(gitDir, entry))
+    const before = await Promise.all(modes.map(async (dir) => (await fs.stat(dir)).mode))
 
     await expect(GitManager.initializeWorkspace(options)).rejects.toThrow()
-    expect(await fs.readdir(path.join(gitDir, 'objects'))).toEqual(objects)
+
+    // Still there with the modes it was given; then readable again, to compare the contents.
+    expect(await Promise.all(modes.map(async (dir) => (await fs.stat(dir)).mode))).toEqual(before)
+    await Promise.all(modes.map((dir) => fs.chmod(dir, 0o755)))
+    const left = await everything()
+    expect(left).toContain('config')
+    expect(left.some((name) => /^objects\/([0-9a-f]{2}|pack)\/./.test(name))).toBe(true)
   })
 })
 
