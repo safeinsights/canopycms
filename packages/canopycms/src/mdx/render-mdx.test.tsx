@@ -383,13 +383,14 @@ describe('renderMdx: literal props', () => {
   })
 
   it("accepts a tag the site's allowlist lists for a prop", () => {
-    const allow = { components: { Callout: { props: { as: ['form'], kind: ['link'] } } } }
-    expect(render('<Callout as="form" kind="link" />', { components, allow }).issues).toEqual([])
-    expect(render('<Callout as="form" kind="link" />').issues).toHaveLength(2)
+    const allow = { components: { Callout: { props: { as: ['form'], kind: ['style'] } } } }
+    const { issues } = renderMdx('<Callout as="form" kind="style" />', { components, allow })
+    expect(issues).toEqual([])
+    expect(renderMdx('<Callout as="form" kind="style" />', site).issues).toHaveLength(2)
     expect(
-      render('<Callout opts={{ kind: "link" }} />', {
+      render('<Callout opts={{ kind: "style" }} />', {
         components,
-        allow: { components: { Callout: { props: { kind: ['link'], opts: true } } } },
+        allow: { components: { Callout: { props: { kind: ['style'], opts: true } } } },
       }).issues,
     ).toHaveLength(1)
   })
@@ -558,6 +559,18 @@ describe('renderMdx: plugins', () => {
     await expectInert(result.html)
   })
 
+  it('may name a component of the site for what they could not make themselves', () => {
+    const css = '#m{fill:red}'
+    const toComponent = () => (tree: HtmlNode) => {
+      const style = { ...element('Drawing', {}), children: [{ type: 'text', value: css }] }
+      tree.children = [{ ...element('svg', { id: 'm' }), children: [style] }]
+    }
+    const Drawing = ({ children }: { children?: ReactNode }) => <style>{children}</style>
+    const result = render('x', { components: { Drawing }, rehypePlugins: [toComponent] })
+    expect(result.issues).toEqual([])
+    expect(result.html).toBe(`<svg id="m"><style>${css}</style></svg>`)
+  })
+
   it('may add their own elements, attributes and functions', () => {
     const onClick = () => undefined
     const result = render('x', {
@@ -590,6 +603,15 @@ describe('renderMdx: plugins', () => {
       remarkPlugins: [adding({ type: 'html', value: '<img src=x onerror=pwned()>' })],
     })
     expect(result.issues).toHaveLength(1)
+  })
+
+  it("leave a heading or link that is a tag's name alone where the site maps it", () => {
+    const properties = { id: 'style', dataTheme: 'base', className: ['link'], dataTitle: 'Script' }
+    const result = render('x', {
+      components: { h2: 'h2', a: 'a' },
+      rehypePlugins: [adding(element('h2', properties)), adding(element('a', { href: 'style' }))],
+    })
+    expect(result.issues).toEqual([])
   })
 
   it('that set an id from a heading such as __init__ keep it', () => {
@@ -834,12 +856,33 @@ describe('renderMdx: every rule holds on every route to an element', () => {
       (id): [string, Properties] => [`the id ${id}`, { ID: id }],
     ),
     ['the top window', { target: '_TOP' }],
-    ['the parent window, padded', { formTarget: '\t_parent' }],
+    ['the parent window, padded', { target: '\t_parent' }],
     ['an opener', { rel: 'nofollow opener' }],
     ...['x-init', 'x-on:click', 'hx-on:click', 'data-hx-on:click', 'v-html', 'ng-init'].map(
       (name): [string, Properties] => [name, { [name]: 'pwned()' }],
     ),
-    ['a hyphenated name of no attribute', { 'foo-bar': 'pwned()' }],
+    ...['_', 'wire:click', 'x:init', 'data-bind', 'data-on-click', 'up:x'].map(
+      (name): [string, Properties] => [`${name} as a directive`, { [name]: 'pwned()' }],
+    ),
+    ['a script by a prop that is usually text', { size: 'script' }],
+    ['a script by a title', { title: ' Script ' }],
+    ['a script by a data attribute', { 'data-tag': 'script' }],
+    ['a script by an item of a list', { tags: ['h1', 'script'] }],
+    ['a base with an address off the site', { size: 'base', href: 'https://x.test/' }],
+    ['an embed with an address', { kind: 'EMBED', src: '/x' }],
+    ['a form with an address', { kind: 'form', action: '/x' }],
+    ['a form elsewhere on the page', { form: 'login' }],
+    ['a form sent elsewhere', { formAction: '/x' }],
+    ['a stylesheet by rel', { rel: 'StyleSheet' }],
+    ['a refresh', { httpEquiv: 'refresh' }],
+    ...['B:0', 'S:1', '_N_E', 'webpackJsonp', 'gtag'].map((id): [string, Properties] => [
+      `the id ${id}`,
+      { id },
+    ]),
+    ['a window by name, beside a link', { href: '/x', target: 'editor' }],
+    ['an animation of a target', { attributeName: 'target' }],
+    ['a data: page', { href: 'data:text/html,x' }],
+    ['a blob: page', { href: 'blob:https://x.test/1' }],
     ['a handler no list names', { onwebkitmouseforcedown: 'pwned()' }],
     ['a fixed style', { style: { position: 'fixed' } }],
     ['a sticky style', { style: 'POSITION: sticky !important' }],
@@ -894,24 +937,55 @@ describe('renderMdx: every rule holds on every route to an element', () => {
     'a frame by a prop of any name',
     'a component told to render a script by another prop',
     'a component told so in another case',
+    'a script by a prop that is usually text',
+    'a script by a title',
+    'a script by a data attribute',
+    'a script by an item of a list',
+    'a base with an address off the site',
+    'a base tag with an address off the site',
+    'an embed with an address',
+    'a frame with an address',
+    'a form with an address',
+    'a form elsewhere on the page',
+    'a window by name, beside a link',
+    'a named window on a component that links',
+    'the page itself by a tag prop',
     'a tag name that is none',
     'a list as a tag name',
   ]
   const inObjects = [
     'the is prop',
-    'a hyphenated name of no attribute',
+    'a data: page',
+    'a blob: page',
+    'a prop named as an object method',
+    'up:x as a directive',
     'a tag name that is none',
     'a list as a tag name',
     'an object as children',
   ]
+  const otherStyle = 'a style in another spelling'
+  const styleKey = 'a handler in a style object'
+  // Under these names a component for a tag reads an ordinary word.
+  const anyWord = anyTag.filter((rule) => !/any name|another prop/.test(rule))
   const inertOn: Record<string, string[]> = {
-    "a plugin's tag": [...anyProp, ...anyTag],
-    'an element in a nested tree': [...anyProp, ...anyTag],
-    "a plugin's tag that the site maps": ['a vbscript: URL in any prop', ...anyTag.slice(-2)],
+    'a tag written out': [...anyTag, otherStyle, styleKey],
+    "a plugin's tag": [...anyProp, ...anyTag, otherStyle, styleKey],
+    'an element in a nested tree': [...anyProp, ...anyTag, otherStyle, styleKey],
+    "a plugin's tag that the site maps": [
+      'a vbscript: URL in any prop',
+      'a component told so in another case',
+      ...anyWord,
+      otherStyle,
+    ],
     'an element a plugin returns as the whole tree': [
       'a vbscript: URL in any prop',
-      ...anyTag.slice(-2),
+      'a component told so in another case',
+      ...anyWord,
+      otherStyle,
     ],
+    "a plugin's element named after a component": [otherStyle],
+    "a plugin's element with a name of the site's": [otherStyle],
+    'a component a plugin returns as the whole tree': [otherStyle],
     'an object prop': inObjects,
     'an object in a list in a prop': inObjects,
   }

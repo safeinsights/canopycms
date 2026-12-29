@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { EntrySchema, MdxAllowlist } from '../../config'
 import { validateEntryFormValue } from '../entry-validator'
 import { findMarkdownSafetyIssues, findUnsafeMarkdown, splitByStored } from '../markdown-safety'
-import { resolveMdxAllowlist } from '../mdx-allowlist'
-import { ACCEPTED_MDX, REFUSED_MDX } from './mdx-corpus'
+import { allowlistIdentity, resolveMdxAllowlist } from '../mdx-allowlist'
+import { ACCEPTED_MDX, ORDINARY_BUT_REFUSED_MDX, ORDINARY_MDX, REFUSED_MDX } from './mdx-corpus'
 
 const mdx = (source: string) => findUnsafeMarkdown(source, 'mdx')
 const md = (source: string) => findUnsafeMarkdown(source, 'md')
@@ -56,6 +56,41 @@ describe('findUnsafeMarkdown: MDX that runs code is refused', () => {
 describe('findUnsafeMarkdown: MDX that runs no code is accepted', () => {
   it.each(ACCEPTED_MDX)('accepts %s', (_label, source) => {
     expect(mdx(source)).toEqual([])
+  })
+})
+
+describe('findUnsafeMarkdown: words and names that only look refused', () => {
+  it.each(ORDINARY_MDX)('accepts %s', (source) => {
+    expect(mdx(source)).toEqual([])
+  })
+
+  it.each(ORDINARY_BUT_REFUSED_MDX)('refuses %s all the same', (source) => {
+    expect(mdx(source).length).toBeGreaterThan(0)
+  })
+
+  it('refuses a body whose references would repeat a long address', () => {
+    const [issue] = mdx(`${'[a] '.repeat(600)}\n\n[a]: /${'x'.repeat(2000)}`)
+    expect(issue?.message).toMatch(/too large/)
+  })
+
+  it('tells allowlists apart by the values they list', () => {
+    const identity = (values: string[]) =>
+      allowlistIdentity(resolveMdxAllowlist({ propValues: { Card: { as: values } } }, undefined))
+    expect(identity(['h2'])).toBe(identity(['h2']))
+    expect(identity(['h2'])).not.toBe(identity(['form']))
+  })
+
+  it('takes the values a site lists for a prop, and narrows nothing else', () => {
+    const allow = resolveMdxAllowlist(
+      { propValues: { Heading: { as: ['h2', 'form'], tab: ['style'] } } },
+      undefined,
+    )
+    const issues = (source: string) => findUnsafeMarkdown(source, 'mdx', allow).length
+    expect(issues('<Heading as="form" tab="style" tone="x" />')).toBe(0)
+    expect(issues('<Other variant="note" />')).toBe(0)
+    expect(issues('<Heading as="h3" />')).toBe(1)
+    expect(issues('<Heading opts={{ tab: "style" }} />')).toBe(1)
+    expect(issues('<Other tab="style" />')).toBe(1)
   })
 })
 

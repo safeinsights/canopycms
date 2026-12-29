@@ -850,6 +850,7 @@ parse-versus-create-versus-cast conventions.
 - `mdx-element-rules.ts` — `elementProblems`, what no element may carry, authored or plugin-made
 - `mdx-node-policy.ts` — `nodeIssues`, MDX syntax and allowlist checks save and `mdx/` share
 - `mdx-values.ts` — `programLiteral` and URL schemes, read without running code
+- `mdx-limits.ts` — size and depth limits save and `mdx/` share
 - `deletion-checker.ts` — `findReferencingEntries`, the entries a delete would orphan
 - `block-structural-keys.ts` — which keys of a block item are structure rather than content
 
@@ -859,7 +860,7 @@ parse-versus-create-versus-cast conventions.
 
 - `render-mdx.tsx` — `renderMdx`, `renderMdxAsync`, `requireMdx`
 - `apply-policy.ts` — `refuseInMarkdown` before site plugins, `prepareHtml` after
-- `tree.ts` — `TreeNode`, placeholder nodes, size and depth limits
+- `tree.ts` — `TreeNode`, placeholder nodes
 
 ## Merge Module
 

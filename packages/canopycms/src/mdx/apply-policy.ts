@@ -20,7 +20,8 @@ import {
 import type { MdxIssue } from '../validation/mdx-node-policy'
 import { estreeOf, isRecord, literalText, programLiteral } from '../validation/mdx-values'
 import type { LiteralValue } from '../validation/mdx-values'
-import { BLOCKED_NAME, assertReferencesFit, blockedIssues, blockedNode, isBlank } from './tree'
+import { assertReferencesFit } from '../validation/mdx-limits'
+import { BLOCKED_NAME, blockedIssues, blockedNode, isBlank } from './tree'
 import type { TreeNode } from './tree'
 
 /** Replaces each markdown node the policy refuses by a placeholder, and lists the issues. */

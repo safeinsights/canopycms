@@ -124,6 +124,12 @@ export interface MdxComponentAllow {
 export interface MdxAllowlist {
   /** Allowed components by name. Omitted: any plainly named component. `{}`: none. */
   components?: Record<string, MdxComponentAllow>
+  /**
+   * The values a component's prop takes, by component and prop: `{ Heading: { size: ['h2', 'h3'] } }`.
+   * List them for a component that picks its element from a prop. Nothing else is narrowed: the
+   * component's other props, and other components, stay as they are.
+   */
+  propValues?: Record<string, Record<string, Array<string | number | boolean>>>
   /** Allowed HTML tags, from the base policy's safe set. Omitted: that whole set. `[]`: none. */
   htmlTags?: string[]
   /** `false` refuses every `{…}`, comments and plain values included. Default `true`. */

@@ -47,6 +47,7 @@ import {
   resolveMdxAllowlist,
 } from './mdx-allowlist'
 import type { MarkdownPolicy, ResolvedMdxAllowlist } from './mdx-allowlist'
+import { assertReasonable, assertReferencesFit } from './mdx-limits'
 import { collectDefinitions, nodeIssues } from './mdx-node-policy'
 import type { MdNode, MdxIssue } from './mdx-node-policy'
 
@@ -106,10 +107,11 @@ export function findUnsafeMarkdown(
     }
     let found: MarkdownSafetyIssue[]
     try {
+      assertReasonable(tree)
+      assertReferencesFit(tree)
       found = checkNode(tree, collectDefinitions(tree), allow)
     } catch (err: unknown) {
-      // Nesting deep enough to exhaust the stack.
-      return [{ message: `This body is too deeply nested to check: ${getErrorMessage(err)}` }]
+      return [{ message: `This body cannot be checked: ${getErrorMessage(err)}` }]
     }
     parses.push(found)
   }

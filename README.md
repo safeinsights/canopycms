@@ -565,9 +565,22 @@ That fix is not free: the wrapper and its markdown subtree ship to the browser a
 MDX compiles `{expressions}`, `import`/`export` and tags into JavaScript, which runs wherever a body renders: in the editor's preview as the viewer, in a server render, and on CI, which may build a content branch before anyone reviews it. So an `mdx` field or body, or a `markdown` one with `renderAs: 'mdx'`, refuses at save:
 
 - `{…}` expressions other than comments and plain values (`{/* note */}`, `{300}`, `{[1, 2]}`; not regex or bigint), and `import`/`export`;
-- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe one; on tags and components alike, event handlers (`onClick`, `onclick`), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), `x-`, `hx-`, `v-` and `ng-` directives, SVG animation of links, handlers or styles, `target` other than `_blank`/`_self` (components may take plain words), `rel="opener"`, `style` positions besides `static` and `relative`, and ids starting `__`;
-- on components, a prop value naming a tag such as `script`, `iframe`, `form` or `link`, except in text props like `title`, or when `mdxAllow` lists it: list every value the prop takes (`variant: ['primary', 'link']`);
+- HTML tags outside a safe set (`<script>`, `<iframe>`, `<svg>`…), and on a tag any attribute outside a safe one;
+- on tags and components alike, event handlers given as text (`onclick="…"`), raw HTML props (`srcdoc`, `dangerouslySetInnerHTML`), directives (`x-`, `hx-`, `v-`, `ng-`, `wire:`), SVG animation of links, handlers or styles, `target` other than `_blank`/`_self`, a `rel` not meant for a link, `position: fixed` or `sticky`, and ids frameworks reserve;
+- on components, a value or key that is `script`, `style` or `iframe`, and one such as `form` or `embed` beside the attribute that makes it load or send (`action`, `src`);
 - URL schemes other than http(s), mailto, tel, `entry:` and raster `data:` images.
+
+**Where this stops.** CanopyCMS decides which HTML elements and attributes a body may hold, and what values a component's props may carry. It cannot know what your component does with a prop. If one picks its element from a prop, or spreads props onto an element, list that prop's values. `propValues` does that and narrows nothing else:
+
+```typescript
+mdxAllow: {
+  propValues: {
+    Heading: {
+      as: ['h2', 'h3']
+    }
+  }
+} // <Heading as="h2">, never as="…"
+```
 
 Plainly named components (`<Callout type="tip">`) are your code and pass. Other markdown gets the URL check. A save adding such code is refused, naming the line. Code the entry already held is kept, with a warning, only in a field saved unchanged; removing it is always accepted, and a production build lists every entry holding some. To run the same check in a content test or script, call `findMarkdownSafetyIssues(schema, format, data, mdxAllow)` from `canopycms/server`, with the body in `data` under its field name.
 
@@ -577,7 +590,7 @@ Plainly named components (`<Callout type="tip">`) are your code and pass. Other 
 
 `executable: true` turns the check off for one field, giving its editors the equivalent of repository write access. With no `isBody` field, the body is checked unless a field named `body` sets `executable`. The policy assumes `md` renders as markdown without raw HTML (`rehype-raw`), and `mdx` as MDX.
 
-`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes, tag names above aside: where it lists `components` or `props`, others are refused. A field's keys replace the site's:
+`mdxAllow`, on a field or site-wide in the config, narrows what MDX passes: where it lists `components` or `props`, others are refused. A field's keys replace the site's:
 
 ```typescript
 mdxAllow: {
@@ -628,7 +641,8 @@ export const PublishedBody = ({ body }: { body: string }) => (
 - A wrong-typed prop can still make your component throw; `withCanopyPreview` contains that.
 - `failed` means the body could not be parsed or converted; keep the last good render.
 - `placeholder` replaces the default `<span role="note">`.
-- Plugins are your code, but their elements face the same rules, so `<style>`, `<iframe>`, script URLs, handlers written as text and raw HTML are refused (`position: absolute` passes); those named after your components must also pass `mdxAllow`.
+- Plugins are your code, but their elements face the same rules, so `<style>`, `<iframe>`, script URLs, handlers written as text and raw HTML are refused; have the plugin name one of your components for those. Elements named after your components must also pass `mdxAllow`.
+- An author's styles can still lay an element over the rest of the page. To keep a body in its box, render it in `<div style={{ contain: 'paint', isolation: 'isolate' }}>`, which also clips shadows.
 - About 120 KB gzipped: load it only where MDX renders.
 
 ### Field Groups

@@ -56,31 +56,34 @@ const mdxPropAllowSchema = z.union([
   z.array(z.union([z.string(), z.number(), z.boolean()])).min(1),
 ])
 
+const componentNameSchema = z.string().refine(isComponentName, {
+  message: 'must be a component name: capitalised, with no dot, and not MDXContent or MDXLayout',
+})
+
+const propNameSchema = z
+  .string()
+  .min(1)
+  .refine((name) => !isRefusedComponentProp(name), {
+    message: 'event handlers, srcdoc and dangerouslySetInnerHTML are always refused',
+  })
+
 /** Strict, so a misspelt key is an error rather than a silently wider policy. */
 export const mdxAllowlistSchema: z.ZodType<MdxAllowlist> = z
   .object({
     components: z
       .record(
-        z.string().refine(isComponentName, {
-          message:
-            'must be a component name: capitalised, with no dot, and not MDXContent or MDXLayout',
-        }),
+        componentNameSchema,
         z
           .object({
-            props: z
-              .record(
-                z
-                  .string()
-                  .min(1)
-                  .refine((name) => !isRefusedComponentProp(name), {
-                    message:
-                      'event handlers, srcdoc and dangerouslySetInnerHTML are always refused',
-                  }),
-                mdxPropAllowSchema,
-              )
-              .optional(),
+            props: z.record(propNameSchema, mdxPropAllowSchema).optional(),
           })
           .strict(),
+      )
+      .optional(),
+    propValues: z
+      .record(
+        componentNameSchema,
+        z.record(propNameSchema, z.array(z.union([z.string(), z.number(), z.boolean()])).min(1)),
       )
       .optional(),
     htmlTags: z

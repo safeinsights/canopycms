@@ -1,7 +1,7 @@
 /**
- * `canopycms/mdx`: renders MDX without running it, for server and client components alike, so no
- * `'use client'` here. That is why it is not part of `canopycms/preview`, whose functions a server
- * component cannot call; and the MDX parser is large.
+ * `canopycms/mdx`: renders MDX without running it. No `'use client'` here, so a server component can
+ * call it, as it cannot call `canopycms/preview`. It cannot know what a component does with a prop:
+ * list the values of one that picks an element, or is spread onto one, in `mdxAllow.propValues`.
  */
 
 export { renderMdx, renderMdxAsync, requireMdx } from './render-mdx'

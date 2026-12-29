@@ -14,7 +14,6 @@ import {
   isUrlAttribute,
   literalText,
   programLiteral,
-  srcsetUrls,
   unsafeUrlScheme,
 } from './mdx-values'
 
@@ -107,16 +106,13 @@ export function issue(node: MdNode, message: string): MdxIssue {
   return { message: `${onOneLine(message)}${at(node)}`, line: node.position?.start.line }
 }
 
-function urlRefusal(url: string, where: string): string | undefined {
-  const scheme = unsafeUrlScheme(url)
-  return scheme === undefined
-    ? undefined
-    : `The URL scheme "${scheme}:" is not allowed in ${where}; use http(s), mailto, tel, an entry link or a path on the site`
-}
-
 function urlIssue(node: MdNode, url: string, where: string): MdxIssue | undefined {
-  const refused = urlRefusal(url, where)
-  return refused === undefined ? undefined : issue(node, refused)
+  const scheme = unsafeUrlScheme(url)
+  if (scheme === undefined) return undefined
+  return issue(
+    node,
+    `The URL scheme "${scheme}:" is not allowed in ${where}; use http(s), mailto, tel, an entry link or a path on the site`,
+  )
 }
 
 /**
@@ -163,6 +159,7 @@ function attributeRefusal(
   tag: string,
   attribute: { name: string; value: unknown },
   props: ReadonlyMap<string, MdxPropAllow> | undefined,
+  listed: ReadonlyMap<string, MdxPropAllow> | undefined,
   allow: ResolvedMdxAllowlist,
 ): string | undefined {
   const { name, value } = attribute
@@ -180,12 +177,7 @@ function attributeRefusal(
       return `${name} on ${tag} must be a plain value, such as "text" or {300}`
     }
   }
-  if (typeof value === 'string' && isUrlAttribute(name)) {
-    const urls = name.toLowerCase() === 'srcset' ? srcsetUrls(value) : [value]
-    const refused = urls.map((url) => urlRefusal(url, `${name} on ${tag}`)).find(Boolean)
-    if (refused !== undefined) return refused
-  }
-  const values = props?.get(name)
+  const values = props?.get(name) ?? listed?.get(name)
   const stringOnly = stringAllowance(values)
   if (stringOnly !== undefined) {
     if (typeof value !== 'string') {
@@ -234,8 +226,8 @@ function isBlankContent(node: MdNode): boolean {
 export const listedValues =
   (name: string, allow: ResolvedMdxAllowlist) =>
   (prop: string, value: string): boolean => {
-    const values = allow.components?.get(name)?.get(prop)
-    return Array.isArray(values) && values.includes(value)
+    const lists = [allow.components?.get(name)?.get(prop), allow.propValues.get(name)?.get(prop)]
+    return lists.some((values) => Array.isArray(values) && values.includes(value))
   }
 
 function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] {
@@ -266,7 +258,13 @@ function checkJsxElement(node: MdNode, allow: ResolvedMdxAllowlist): MdxIssue[] 
     const problem =
       !component && !SAFE_HTML_ATTRIBUTES.has(lower) && !lower.startsWith('aria-')
         ? `${attributeName} on ${tag} is not allowed`
-        : attributeRefusal(tag, { name: attributeName, value }, props, allow)
+        : attributeRefusal(
+            tag,
+            { name: attributeName, value },
+            props,
+            allow.propValues.get(name),
+            allow,
+          )
     if (problem !== undefined) problems.push(problem)
     else if (value === null || value === undefined) read.push([attributeName, true])
     else {

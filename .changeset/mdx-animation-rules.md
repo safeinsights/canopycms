@@ -4,24 +4,28 @@
 
 <!-- migration
 area: MDX
-action: List tag-named prop values
-row: MDX judges authored and plugin elements by one rule set
+action: List values that pick tags
+row: One MDX rule set for authored and plugin elements
 extends: mdx-safe-render
 -->
 
 **What changed.** The save check and `canopycms/mdx` judge every element by one set of rules, whether
 an author wrote it or a plugin made it. They now also refuse:
 
-- SVG animation of link and handler attributes;
-- a prop value that names a tag such as `script`, `iframe`, `form` or `link`, whatever the prop,
-  except in text props such as `title`;
-- `target` other than `_blank` and `_self`, `rel="opener"`, and styles positioned over the page;
-- ids starting `__` or named like a bundler's globals;
-- script directives such as `x-init` and `hx-on:click`, and any `on…` prop but a few plain words;
+- a component's value, list item or key that is `script`, `style` or `iframe`, and one such as `form`,
+  `embed` or `base` beside the attribute that makes it load or send;
+- SVG animation of links, handlers, styles and targets;
+- `target` other than `_blank` and `_self`, `rel` types not meant for a link, `position: fixed` and
+  `sticky`, and `data:` addresses except images a plugin draws;
+- ids and names that frameworks, React or scripts look up;
+- directives such as `x-init` and `wire:click`, `on…` props given as text but for a few plain words, and
+  `form…` props;
 - `<style>` and `<iframe>` elements made by a plugin.
 
-A field already holding one saves while unchanged.
+`mdxAllow.propValues` lists the values one prop takes without narrowing anything else. A field already
+holding something now refused saves while unchanged.
 
-**To adopt.** If a component takes a prop whose value is such a word, list every value that prop takes
-in `mdxAllow` (`variant: ['primary', 'link']`), and the component's other props with it. If a plugin
-makes a frame, have it name one of your components instead.
+**To adopt.** If a component picks its element from a prop, or spreads its props onto one, list that
+prop's values: `propValues: { Heading: { as: ['h2', 'h3'] } }`. See
+[MDX content cannot run code](../README.md#mdx-content-cannot-run-code). If a plugin makes a frame or a
+`<style>`, have it name one of your components instead.

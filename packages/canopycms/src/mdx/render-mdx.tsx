@@ -14,9 +14,10 @@ import { getErrorMessage } from '../utils/error'
 import { SAFE_HTML_TAGS, resolveMdxAllowlist } from '../validation/mdx-allowlist'
 import type { ResolvedMdxAllowlist } from '../validation/mdx-allowlist'
 import type { MdxIssue } from '../validation/mdx-node-policy'
+import { assertReasonable } from '../validation/mdx-limits'
 import { isRecord } from '../validation/mdx-values'
 import { PLAIN_TAG, prepareHtml, refuseInMarkdown } from './apply-policy'
-import { BLOCKED_NAME, MDX_NODE_TYPES, assertReasonable, unravelParagraphs } from './tree'
+import { BLOCKED_NAME, MDX_NODE_TYPES, unravelParagraphs } from './tree'
 import type { TreeNode } from './tree'
 
 export interface MdxPlaceholderProps {
