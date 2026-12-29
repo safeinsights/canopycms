@@ -6,6 +6,7 @@ import { readSchemaRegistryRecord, type SchemaRegistryRecord } from '../schema-r
 import { WORKER_STATUS_FILE } from '../task-queue/worker-status'
 import type { BaseSchemaHold } from '../types'
 import { getErrorMessage } from '../utils/error'
+import { isGitKilled } from '../utils/git-client'
 import { MAX_REPORTED_PATHS } from './canopy-state'
 import { workerLogError, workerLogWarn } from './log'
 
@@ -221,10 +222,16 @@ export async function decideBaseAdvance(input: {
       }
     }
     if (missing.size > 0) {
-      for (const [file, entry] of await listCollectionMeta(git, currentSha, pathspec)) {
-        for (const name of await metaReferences(git, currentSha, file, entry, blobCache)) {
-          missing.delete(name)
+      try {
+        for (const [file, entry] of await listCollectionMeta(git, currentSha, pathspec)) {
+          for (const name of await metaReferences(git, currentSha, file, entry, blobCache)) {
+            missing.delete(name)
+          }
         }
+      } catch (err) {
+        // The names are known to be missing; only whether base already had them is not. Hold, and
+        // the next cycle asks again.
+        if (!isGitKilled(err)) throw err
       }
     }
   } catch (err) {

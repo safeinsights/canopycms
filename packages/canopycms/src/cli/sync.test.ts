@@ -5,7 +5,7 @@ import os from 'node:os'
 import { simpleGit } from 'simple-git'
 import { sync } from './sync'
 import { mockConsole } from '../test-utils/console-spy'
-import { pathWithGitKilledOnce } from '../test-utils/git-helpers'
+import { pathWithGitFailingOnce } from '../test-utils/git-helpers'
 import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
 import { buildInitialBranchMetadata } from '../branch-metadata'
 
@@ -649,30 +649,38 @@ describe('canopycms sync', () => {
   })
 
   describe('both (merge)', () => {
-    it("keeps the editor's changes when the git that looks for the sync base is killed", async () => {
-      const workspace = await setupTestWorkspace()
-      projectDir = workspace.projectDir
-      await sync({ projectDir, direction: 'push', branch: 'test-branch', force: true })
-      const index = path.join(workspace.branchPath, 'content', 'index.md')
-      await fs.writeFile(index, 'editor')
-      await fs.writeFile(path.join(projectDir, 'content', 'about.md'), 'developer')
+    it.each([
+      ['killed', /killed by a signal/],
+      ['silent', /Could not read the refs/],
+    ] as const)(
+      "keeps the editor's changes when the look for the sync base fails: %s",
+      async (how, error) => {
+        const workspace = await setupTestWorkspace()
+        projectDir = workspace.projectDir
+        await sync({ projectDir, direction: 'push', branch: 'test-branch', force: true })
+        const index = path.join(workspace.branchPath, 'content', 'index.md')
+        await fs.writeFile(index, 'editor')
+        await fs.writeFile(path.join(projectDir, 'content', 'about.md'), 'developer')
 
-      const shimDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canopy-sync-shim-'))
-      vi.stubEnv('PATH', await pathWithGitKilledOnce(shimDir, 'canopycms-sync-base'))
-      try {
-        await expect(
-          sync({ projectDir, direction: 'both', branch: 'test-branch', force: true }),
-        ).rejects.toThrow(/killed by a signal/)
-      } finally {
-        vi.unstubAllEnvs()
-        await fs.rm(shimDir, { recursive: true, force: true })
-      }
-      expect(await fs.readFile(index, 'utf8')).toBe('editor')
+        const shimDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canopy-sync-shim-'))
+        vi.stubEnv('PATH', await pathWithGitFailingOnce(shimDir, 'canopycms-sync-base', how))
+        try {
+          await expect(
+            sync({ projectDir, direction: 'both', branch: 'test-branch', force: true }),
+          ).rejects.toThrow(error)
+        } finally {
+          vi.unstubAllEnvs()
+          await fs.rm(shimDir, { recursive: true, force: true })
+        }
+        expect(await fs.readFile(index, 'utf8')).toBe('editor')
 
-      await sync({ projectDir, direction: 'both', branch: 'test-branch', force: true })
-      expect(await fs.readFile(index, 'utf8')).toBe('editor')
-      expect(await fs.readFile(path.join(projectDir, 'content', 'index.md'), 'utf8')).toBe('editor')
-    })
+        await sync({ projectDir, direction: 'both', branch: 'test-branch', force: true })
+        expect(await fs.readFile(index, 'utf8')).toBe('editor')
+        expect(await fs.readFile(path.join(projectDir, 'content', 'index.md'), 'utf8')).toBe(
+          'editor',
+        )
+      },
+    )
 
     it('merges working-tree and editor changes when they edit different files', async () => {
       const workspace = await setupTestWorkspace()

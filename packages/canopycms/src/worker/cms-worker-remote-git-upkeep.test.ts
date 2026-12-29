@@ -48,7 +48,8 @@ async function counts(gitDir: string): Promise<{ loose: number; packs: number }>
 async function workingClone(remote: string, name: string): Promise<SimpleGit> {
   const dir = path.join(tmpDir, name)
   await simpleGit().clone(remote, dir, ['--branch', 'main'])
-  const git = simpleGit({ baseDir: dir })
+  // simple-git drops an inherited GIT_* it is not told to keep; one test traces a push.
+  const git = simpleGit({ baseDir: dir, allowEnvironment: ['GIT_TRACE'] })
   await git.addConfig('user.name', 'Test Bot')
   await git.addConfig('user.email', 'test@canopycms.test')
   return git

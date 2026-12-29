@@ -702,7 +702,7 @@ Mocking `'../api'` will not intercept it. See `useReferenceResolution.test.ts`, 
 
 Rebase behavior — conflict resolution, upstream tracking, dirty-tree detection — is too nuanced to mock reliably, and real repos in temp directories are fast, so the worker's rebase logic is tested against actual git. `initTestRepo()` (`src/test-utils/git-helpers.ts`) sets `canopycms.managed=true` plus a test identity so the repo works with `GitManager.ensureAuthor()`.
 
-simple-git refuses `--git-dir` and `--work-tree` arguments, so open a bare repository with `openBareRepo(path)`. To test a killed git, `pathWithGitKilledOnce(dir, match)` returns a `PATH` whose git dies once on a matching command.
+simple-git refuses `--git-dir` and `--work-tree` arguments, so open a bare repository with `openBareRepo(path)`. To test a killed git, `pathWithGitFailingOnce(dir, match)` returns a `PATH` whose git dies once on a matching command.
 
 **Local remote pattern** (from `cms-worker-rebase.test.ts`): build a local "remote" repo, then clone it into a branch workspace layout.
 

@@ -632,11 +632,21 @@ async function mergeIntoWorkspace(
     p.log.info('Committed editor changes before merge')
   }
 
-  // First time, no tag exists and the current HEAD is the base. Asked of `tag --list`, which answers
-  // "no tag" with success: from HEAD, the merge below would drop the editor's committed changes, so
-  // a git that failed must not read as no tag.
-  const baseTag = (await wsGit.raw(['tag', '--list', SYNC_BASE_TAG])).trim()
-  const baseRef = baseTag === '' ? 'HEAD' : SYNC_BASE_TAG
+  // First time, no tag exists and the current HEAD is the base. From HEAD, the merge below drops the
+  // editor's committed changes, so a git that failed must not read as no tag: the branch, which
+  // always exists here, is listed too, and an answer without it is no answer.
+  const refs = (
+    await wsGit.raw([
+      'for-each-ref',
+      '--format=%(refname)',
+      `refs/tags/${SYNC_BASE_TAG}`,
+      'refs/heads',
+    ])
+  ).split('\n')
+  if (!refs.some((ref) => ref.startsWith('refs/heads/'))) {
+    throw new SyncError('Could not read the refs of the branch workspace. Run the sync again.')
+  }
+  const baseRef = refs.includes(`refs/tags/${SYNC_BASE_TAG}`) ? SYNC_BASE_TAG : 'HEAD'
 
   const currentBranch = (await wsGit.revparse(['--abbrev-ref', 'HEAD'])).trim()
 

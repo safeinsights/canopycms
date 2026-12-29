@@ -33,13 +33,7 @@ import {
   resolveBaseBranch,
   stageAllExceptCanopyState,
 } from './utils/git'
-import {
-  createGit,
-  createGitIn,
-  gitChildEnv,
-  gitNetworkChildEnv,
-  isGitKilled,
-} from './utils/git-client'
+import { createGit, createGitIn, gitChildEnv, gitNetworkChildEnv } from './utils/git-client'
 import { BaseBranchUnresolvedError } from './utils/base-branch'
 import { canopyLogWarn } from './utils/logger'
 import type { ProvisionLog } from './utils/provision-log'
@@ -1250,8 +1244,14 @@ export class GitManager {
    * `SettingsWorkspaceManager`'s rename guard (settings-workspace.ts), which
    * must know whether a settings workspace ALREADY exists before touching it —
    * re-initializing one under a different name wipes permissions.json/groups.json.
+   *
+   * False only on git's own "not a git repository", which is also its answer for a `.git` missing
+   * its HEAD or objects: `initializeWorkspace` deletes `.git` on false, with any commit only it
+   * holds. A git that could not start, was killed, or refuses the repository (ownership, an
+   * unreadable config) has not said there is none, so that throws.
    */
   static async repoExistsAt(workspacePath: string): Promise<boolean> {
+    if (await fs.stat(workspacePath).then(() => false, isNotFoundError)) return false
     try {
       const checkGit = createGit({
         baseDir: workspacePath,
@@ -1260,9 +1260,8 @@ export class GitManager {
       await checkGit.raw(['rev-parse', '--git-dir'])
       return true
     } catch (err) {
-      // `initializeWorkspace` deletes `.git` on false.
-      if (isGitKilled(err)) throw err
-      return false
+      if (/not a git repository/.test(getErrorMessage(err))) return false
+      throw err
     }
   }
 

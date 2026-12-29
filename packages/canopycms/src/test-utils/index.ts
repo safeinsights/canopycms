@@ -1,7 +1,7 @@
 export * from './api-test-helpers'
 export { mockConsole, consoleMatchers } from './console-spy'
 export type { MockConsole } from './console-spy'
-export { initTestRepo, openBareRepo, pathWithGitKilledOnce } from './git-helpers'
+export { initTestRepo, openBareRepo, pathWithGitFailingOnce } from './git-helpers'
 export { octokitErrorFor, noCommitsBetweenError } from './github-errors'
 export {
   GATEWAY_TRANSPORT,

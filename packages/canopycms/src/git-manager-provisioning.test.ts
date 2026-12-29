@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simpleGit } from 'simple-git'
 
 import { GitManager, type InitializeWorkspaceOptions } from './git-manager'
-import { initTestRepo, openBareRepo, pathWithGitKilledOnce } from './test-utils'
+import { initTestRepo, openBareRepo, pathWithGitFailingOnce } from './test-utils'
 
 let tmpDir: string
 let savedTrace: string | undefined
@@ -157,6 +157,37 @@ describe('GitManager.initializeWorkspace provisioning', () => {
   })
 })
 
+describe('a workspace whose repository git cannot open', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    [
+      'its config is unreadable',
+      async (gitDir: string) => {
+        await fs.appendFile(path.join(gitDir, 'config'), '[core\n')
+      },
+    ],
+    [
+      'git is not on PATH',
+      async () => {
+        vi.stubEnv('PATH', path.join(tmpDir, 'nothing-here'))
+      },
+    ],
+  ])('keeps its .git when %s', async (_label, breakIt) => {
+    const options = workspaceOptions(await makeRemote(), 'feature-x')
+    await GitManager.initializeWorkspace(options)
+    const gitDir = path.join(options.workspacePath, '.git')
+    const objects = await fs.readdir(path.join(gitDir, 'objects'))
+
+    await breakIt(gitDir)
+
+    await expect(GitManager.initializeWorkspace(options)).rejects.toThrow()
+    expect(await fs.readdir(path.join(gitDir, 'objects'))).toEqual(objects)
+  })
+})
+
 describe('a workspace whose repository probe is killed', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -169,7 +200,7 @@ describe('a workspace whose repository probe is killed', () => {
     await wsGit.raw(['commit', '-q', '--allow-empty', '-m', 'unpushed'])
     const head = (await wsGit.revparse(['HEAD'])).trim()
 
-    vi.stubEnv('PATH', await pathWithGitKilledOnce(tmpDir, 'rev-parse --git-dir'))
+    vi.stubEnv('PATH', await pathWithGitFailingOnce(tmpDir, 'rev-parse --git-dir'))
     await expect(GitManager.initializeWorkspace(options)).rejects.toThrow(/killed by a signal/)
     expect((await wsGit.revparse(['HEAD'])).trim()).toBe(head)
 

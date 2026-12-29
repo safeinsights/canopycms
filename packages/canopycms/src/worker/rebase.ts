@@ -301,6 +301,22 @@ interface RebaseRoundsResult {
 }
 
 /**
+ * Whether the rebase of `preRebaseHead` onto `baseTip` finished, though the git running it failed:
+ * killed after it moved the branch and removed its state. The history is rewritten then, so it must
+ * be published as a completed rebase; reporting a failure strands it (see `rebaseOneBranch`).
+ */
+async function rebaseFinished(
+  git: SimpleGit,
+  branchPath: string,
+  preRebaseHead: string,
+  baseTip: string,
+): Promise<boolean> {
+  if (await isRebaseInProgress(branchPath)) return false
+  const head = (await git.revparse(['HEAD'])).trim()
+  return head !== preRebaseHead && (await contains(git, head, baseTip))
+}
+
+/**
  * Drive `git rebase` to a finished state, stopping at the first conflict, and
  * report what happened. A conflict is never resolved here: settling one by rule
  * in a round's replay reverts base's change, and the merge the caller falls back
@@ -333,6 +349,8 @@ async function runRebaseRounds(
   ctx: Pick<RebaseContext, 'afterConflictDetectedForTesting'>,
   branchGit: SimpleGit,
   branchDir: string,
+  branchPath: string,
+  preRebaseHead: string,
   fetchedBaseTip: string,
   isLockCompromised: () => boolean,
 ): Promise<RebaseRoundsResult> {
@@ -375,6 +393,11 @@ async function runRebaseRounds(
       ) {
         // A replayed commit base already holds: skip it.
         nextAction = 'skip'
+      } else if (await rebaseFinished(branchGit, branchPath, preRebaseHead, fetchedBaseTip)) {
+        workerLogWarn(
+          `  ${branchDir}: git died as its rebase finished, so it counts as done: ${msg || 'Unknown error'}`,
+        )
+        completed = true
       } else {
         // Unexpected error — abort and leave the branch behind.
         // conflictStatus/conflictFiles are deliberately not updated: the
@@ -1829,6 +1852,8 @@ async function rebaseOneBranch(
         ctx,
         branchGit,
         branchDir,
+        branchPath,
+        preRebaseHead,
         fetchedBaseTip,
         lockCompromised,
       )
