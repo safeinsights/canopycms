@@ -274,6 +274,79 @@ describe('withCanopy', () => {
     })
   })
 
+  describe('build (dual-build output and assetPrefix)', () => {
+    const host: NextConfig = { reactStrictMode: true }
+    const editorAssetPrefix = '/edit-assets'
+
+    beforeEach(() => {
+      // A found libvips directory, so a standalone build warns about nothing.
+      tracing.result = {
+        includes: ['node_modules/@img/sharp-libvips-x/lib/**/*'],
+        problem: undefined,
+      }
+    })
+
+    it("'static' is an export with the static page variants and no asset prefix", () => {
+      const result = withCanopy(host, { build: 'static', editorAssetPrefix })
+      expect(result.output).toBe('export')
+      expect(result.pageExtensions).toContain('static.tsx')
+      expect(result.pageExtensions).not.toContain('server.tsx')
+      expect(result).not.toHaveProperty('assetPrefix')
+      expect(result.generateBuildId).toBeTypeOf('function')
+      expect(sharpTracingIncludesMock).not.toHaveBeenCalled()
+    })
+
+    it("'static' is an export even when the config names another output", () => {
+      expect(withCanopy({ output: 'standalone' }, { build: 'static' }).output).toBe('export')
+    })
+
+    it("'cms' is a standalone server with the editor's pages and asset prefix", () => {
+      const result = withCanopy(host, { build: 'cms', editorAssetPrefix })
+      expect(result.output).toBe('standalone')
+      expect(result.assetPrefix).toBe('/edit-assets')
+      expect(result.pageExtensions).toContain('server.tsx')
+      expect(result.pageExtensions).not.toContain('static.tsx')
+      expect(result.reactStrictMode).toBe(true)
+    })
+
+    it("'cms' keeps an output key the config sets, and its assetPrefix without an editorAssetPrefix", () => {
+      const result = withCanopy({ output: undefined, assetPrefix: '/own' }, { build: 'cms' })
+      expect(result.output).toBeUndefined()
+      expect(result.assetPrefix).toBe('/own')
+    })
+
+    it.each([undefined, ''])('%j changes neither output nor assetPrefix', (build) => {
+      const result = withCanopy(host, { build, editorAssetPrefix })
+      expect(result).not.toHaveProperty('output')
+      expect(result).not.toHaveProperty('assetPrefix')
+      expect(result.pageExtensions).toContain('server.tsx')
+    })
+
+    it('throws on a value it does not know, rather than building the editor into the site', () => {
+      expect(() => withCanopy(host, { build: 'statik' })).toThrow(/got "statik"/)
+    })
+
+    it('throws on build with staticBuild, and on editorAssetPrefix without build', () => {
+      expect(() => withCanopy(host, { build: 'cms', staticBuild: true })).toThrow(/not both/)
+      expect(() => withCanopy(host, { editorAssetPrefix })).toThrow(/needs the build option/)
+    })
+
+    it.each([
+      'edit-assets',
+      '/',
+      '/edit-assets/',
+      '//cdn.example.com',
+      '',
+      'https://cdn.example.com',
+    ])('throws on editorAssetPrefix %j in every build', (prefix) => {
+      for (const build of ['static', 'cms', undefined]) {
+        expect(() => withCanopy(host, { build, editorAssetPrefix: prefix })).toThrow(
+          /below the root/,
+        )
+      }
+    })
+  })
+
   describe('generateBuildId (static-export reproducibility)', () => {
     const ORIGINAL_BUILD_ID = process.env.CANOPY_BUILD_ID
 

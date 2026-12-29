@@ -24,13 +24,18 @@ Changes flow downward: when the example app changes, templates and README should
 
 ### Templates (in `packages/canopycms/src/cli/template-files/`)
 
-- `canopycms.config.ts.template` — uses `{{MODE}}` placeholder
-- `canopy.ts.template` — uses `{{CONFIG_IMPORT}}` placeholder for dynamic import path
+- `canopycms.config.ts.template` — uses `{{MODE}}` and `{{DEPLOYED_AS}}`
+- `canopy.ts.template` — uses `{{AUTH_IMPORTS}}`, `{{AUTH_PLUGIN_SETUP}}` and `{{CONFIG_IMPORT}}`
 - `schemas.ts.template` — no placeholders
-- `route.ts.template` — uses `{{CANOPY_IMPORT}}` placeholder for dynamic import path
-- `edit-page.tsx.template` — uses `{{CONFIG_IMPORT}}` placeholder for dynamic import path
-- `Dockerfile.cms.template` — no placeholders
-- `deploy-cms.yml.template` — no placeholders
+- `route.ts.template` — uses `{{CANOPY_IMPORT}}`
+- `edit-page.tsx.template` (Clerk + dev) and `edit-page-dev.tsx.template` (dev only) — use `{{CONFIG_IMPORT}}`
+- `ai-config.ts.template`, `middleware.ts.template` — no placeholders
+- `ai-route.ts.template` — uses `{{CONFIG_IMPORT}}`
+- `next.config.ts.template`, `next.config-static.ts.template` (dual-build) — no placeholders
+- `Dockerfile.cms.template` — uses `{{DOCKER_COPY}}`, `{{DOCKER_INSTALL}}` and `{{DOCKER_BUILD}}`
+- `deploy-cms.yml.template` — uses `{{DEFAULT_BRANCH}}`, `{{LOCKFILE}}`, `{{CI_INSTALL}}`, `{{ADD_DEV}}` and `{{STACK_NAME}}`
+- `cdk-app.ts.template` — uses `{{STACK_NAME}}`, `{{GITHUB_OWNER}}` and `{{GITHUB_REPO}}`
+- `cms-stack.ts.template`, `cdk.json.template`, `cdk-tsconfig.json.template`, `dockerignore.template` — no placeholders
 
 ### Example App Equivalents
 

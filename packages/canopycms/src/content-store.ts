@@ -15,14 +15,11 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Dirent } from 'node:fs'
 
-import matter from 'gray-matter'
-import { parse as yamlParse } from 'yaml'
-import { atomicWriteFile } from './utils/atomic-write'
 import { serializeEntry, serializeFrontmatter, serializeYaml } from './utils/content-serialize'
 import { serializeJson } from './utils/json-source-splice'
 import { withLock } from './utils/async-mutex'
 import {
-  assertContentWriteLockHeld,
+  heldContentWriteLease,
   ContentWriteLockBusyError,
   DEFAULT_CONTENT_WRITE_LOCK_WAIT_MS,
   withContentWriteLock,
@@ -63,8 +60,12 @@ import { isPlainRecord } from './validation/field-traversal'
 import { bumpContentIndexGeneration, readContentIndexGeneration } from './content-index-generation'
 import { generateId } from './id'
 import { isNodeError } from './utils/error'
-import { filePathExists, readFileWithMtimeIfExists } from './utils/fs'
+import { ContentStoreError } from './content-store-error'
+import { FileMissingError, isUnlinkedWithin, readContainedFile } from './utils/contained-file'
+import { filePathExists } from './utils/fs'
 import { asRecord, getFormatExtension } from './utils/format'
+import { parseFrontmatter } from './utils/frontmatter'
+import { parseYaml } from './utils/yaml-parse'
 import {
   entryLogicalPath,
   normalizeFilesystemPath,
@@ -131,15 +132,7 @@ export type WriteInput =
   | { format: 'json'; data: Record<string, unknown>; expectedVersion?: number | null }
   | { format: 'yaml'; data: Record<string, unknown>; expectedVersion?: number | null }
 
-export type ContentStoreErrorCode = 'NOT_FOUND' | 'NO_SCHEMA_ITEM' | 'FORBIDDEN' | 'VALIDATION'
-
-export class ContentStoreError extends Error {
-  code: ContentStoreErrorCode
-  constructor(message: string, code: ContentStoreErrorCode) {
-    super(message)
-    this.code = code
-  }
-}
+export { ContentStoreError, type ContentStoreErrorCode } from './content-store-error'
 
 /** Why a restore refuses: another entry took the slug after this one was deleted. */
 export const RESTORE_SLUG_TAKEN_MESSAGE =
@@ -315,7 +308,7 @@ function fillEmptyTopLevelField(
 ): string | undefined {
   if (format === 'json' || format === 'yaml') {
     const parse = (text: string) =>
-      format === 'json' ? entryRecord(JSON.parse(text), false) : entryRecord(yamlParse(text), true)
+      format === 'json' ? entryRecord(JSON.parse(text), false) : entryRecord(parseYaml(text), true)
     const data = parse(raw)
     if (!isEmptyFieldValue(data[field])) return undefined
     const next = { ...data, [field]: value }
@@ -323,9 +316,9 @@ function fillEmptyTopLevelField(
     if (parse(content)[field] !== value) throw new Error(`"${field}" does not read back as written`)
     return content
   }
-  const frontmatter = (text: string) => entryRecord(matter(text, {}).data, true)
+  const frontmatter = (text: string) => entryRecord(parseFrontmatter(text).data, true)
   const fill = (from: string, fieldValue: string): string => {
-    const parsed = matter(from, {})
+    const parsed = parseFrontmatter(from)
     const data = { ...entryRecord(parsed.data, true), [field]: fieldValue }
     return serializeFrontmatter(parsed.content, data, from, format)
   }
@@ -437,6 +430,9 @@ export interface ReadOptions {
    */
   allowUnavailableEntryType?: boolean
 }
+
+/** A write under its locks: done, or needing its text made again from the file's new bytes. */
+type LockedWrite = ContentDocument | { reserialiseOnto?: string }
 
 export class ContentStore {
   private readonly root: string
@@ -897,6 +893,12 @@ export class ContentStore {
         collectionRoot = path.resolve(this.root, schemaItem.logicalPath)
       }
 
+      // Security: no link among the collection's directories. Every read or write addressed by
+      // collection and slug resolves here; listings and the submit-time field fill check themselves.
+      if (!(await isUnlinkedWithin(this.root, collectionRoot))) {
+        throw new ContentStoreError(`Collection not found: ${schemaItem.logicalPath}`, 'NOT_FOUND')
+      }
+
       // Security: Prevent path traversal at collection level
       if (!collectionRoot.startsWith(rootWithSep)) {
         throw new ContentStoreError('Path traversal detected', 'VALIDATION')
@@ -910,7 +912,8 @@ export class ContentStore {
       if (!id) {
         const entries = await fs.readdir(collectionRoot, { withFileTypes: true }).catch(() => [])
         const existingFile = entries.find((entry) => {
-          if (entry.isDirectory()) return false
+          // A link is no entry, as in a listing.
+          if (!entry.isFile()) return false
           const fileEntryType = extractEntryTypeFromFilename(entry.name)
           const existingSlug = extractSlugFromFilename(entry.name, fileEntryType || undefined)
           return existingSlug === safeSlug
@@ -965,6 +968,14 @@ export class ContentStore {
     throw new ContentStoreError('Invalid schema item type', 'VALIDATION')
   }
 
+  /** The file a write is about to replace, with the mtime its version is checked against. */
+  private async readTarget(
+    absolutePath: string,
+  ): Promise<{ content: string; mtimeMs: number } | undefined> {
+    const file = await readContainedFile(this.root, absolutePath)
+    return file && { content: file.bytes.toString('utf8'), mtimeMs: file.mtimeMs }
+  }
+
   /** Resolve path segments to a collection schema item plus the trailing slug. */
   resolvePath(pathSegments: string[]): {
     schemaItem: FlatSchemaItem
@@ -1017,12 +1028,12 @@ export class ContentStore {
     if (existed && !options.allowUnavailableEntryType) {
       this.assertEntryTypeAvailable(schemaItem, resolvedEntryTypeName)
     }
-    // stat BEFORE readFile: a conservative version token can only produce false-positive
-    // conflicts. A write landing between stat and readFile gives the client newer content with
-    // an older token, so their next save 409s (safe); stat-after or a parallel stat+read risks
-    // the opposite, old content with a new token -- a silent overwrite of a concurrent write.
-    const stat = await fs.stat(absolutePath)
-    const raw = await fs.readFile(absolutePath, 'utf8')
+    // The version token and the bytes come from one open, the token first: a write landing in
+    // between can only give newer content an older token, so the next save 409s (safe), never old
+    // content a new token -- a silent overwrite of a concurrent write.
+    const file = await readContainedFile(this.root, absolutePath)
+    if (!file) throw new FileMissingError('Entry file not found')
+    const raw = file.bytes.toString('utf8')
 
     let doc: ContentDocument
     let format: ContentFormat
@@ -1057,7 +1068,7 @@ export class ContentStore {
         absolutePath,
       }
     } else if (format === 'yaml') {
-      const data = asRecord(yamlParse(raw))
+      const data = asRecord(parseYaml(raw))
       doc = {
         collection: schemaItem.logicalPath,
         collectionName: schemaItem.name,
@@ -1067,18 +1078,12 @@ export class ContentStore {
         absolutePath,
       }
     } else {
-      // eslint-disable-next-line no-restricted-syntax -- see the copy below
-      const parsed = matter(raw)
+      const parsed = parseFrontmatter(raw)
       doc = {
         collection: schemaItem.logicalPath,
         collectionName: schemaItem.name,
         format: format,
-        // Copy, never the object gray-matter hands back: its cache is process-global and
-        // keyed by file content, so every caller parsing the same bytes gets the SAME `data`
-        // instance (the hazard content-listing.ts documents at length). With
-        // `resolveReferences: false` the caller would otherwise be handed that shared
-        // instance, and one mutation would poison every later parse of those bytes.
-        data: { ...((parsed.data as Record<string, unknown>) ?? {}) },
+        data: asRecord(parsed.data),
         body: parsed.content,
         bodyFieldName: findBodyFieldName(fields),
         relativePath,
@@ -1103,7 +1108,7 @@ export class ContentStore {
       )
     }
 
-    doc.version = stat.mtimeMs
+    doc.version = file.mtimeMs
     return doc
   }
 
@@ -1166,6 +1171,23 @@ export class ContentStore {
     this.assertEntryTypeAvailable(schemaItem, prePass.entryTypeName)
     let lockKey = this.entryLockKey(schemaItem, slug, prePass)
 
+    // Serialising is the expensive, synchronous part of a save, and nothing refreshes the lock
+    // while it runs, so it happens out here. Its result is a function of the bytes it was
+    // re-applied onto and nothing else on disk, so under the locks it is used only when the file
+    // still holds exactly those bytes; otherwise the locks are let go and it is done again.
+    // Skipped for a version the file no longer has: the check under the locks will refuse it.
+    const before = await this.readTarget(prePass.absolutePath)
+    let prepared: { onto: string | undefined; content: string } | undefined
+    if (
+      input.expectedVersion === undefined ||
+      (before?.mtimeMs ?? null) === input.expectedVersion
+    ) {
+      prepared = {
+        onto: before?.content,
+        content: serializeEntry(input, before?.content, fields),
+      }
+    }
+
     // Reclassification loop: the world can change between the pre-pass and lock acquisition (a
     // concurrent renameEntry() freeing this slug flips existing->new; a concurrent create
     // landing flips new->existing). Writing under the WRONG kind of key bypasses serialization
@@ -1174,12 +1196,13 @@ export class ContentStore {
     // after the in-lock re-resolution, re-derive the key and, on mismatch, release and
     // re-acquire under the current one. Bounded: each flip requires another mutator to have
     // completed in the gap, so the cap only guards pathological scheduling.
-    // [SYNC-C1] Cross-host exclusion against the worker's rebase loop wraps the WHOLE loop:
-    // one acquisition per call, and no window between attempts where a rebase could start.
-    return this.withContentWriteExclusion(async () => {
+    // [SYNC-C1] Cross-host exclusion against the worker's rebase loop wraps that whole loop, with
+    // no window between its attempts where a rebase could start. Everything decided under it is
+    // decided again after a re-serialisation.
+    const writeUnderLock = async (): Promise<LockedWrite> => {
       const RETRY_KEY = Symbol('retry-with-new-lock-key')
       for (let attempt = 0; attempt < 10; attempt++) {
-        const outcome = await withLock(lockKey, async (): Promise<ContentDocument | symbol> => {
+        const outcome = await withLock(lockKey, async (): Promise<LockedWrite | symbol> => {
           // Re-resolve inside the lock: ground truth after acquisition, since a concurrent
           // renameEntry() may have moved this entry since the pre-pass.
           const inLock = await this.buildPaths(schemaItem, slug, {
@@ -1240,9 +1263,9 @@ export class ContentStore {
           // the payload onto, so the bytes kept are the bytes OCC validated. One open rather
           // than a path `stat` plus a later read because opening revalidates against the NFS
           // server, where a `stat` can answer from this host's cache for a file another host has
-          // since replaced or deleted (utils/fs.ts, docs/concurrency.md). Inside withLock(lockKey) and
+          // since replaced or deleted (utils/contained-file.ts, docs/concurrency.md). Inside withLock(lockKey) and
           // withContentWriteExclusion ([SYNC-C1]), so no writer or rebase moves it after this.
-          const current = await readFileWithMtimeIfExists(absolutePath)
+          const current = await this.readTarget(absolutePath)
 
           // OCC: undefined means no opinion (skip entirely, a blind write). A number means
           // "must match this mtime", and a missing file fails it too: the entry was deleted or
@@ -1260,6 +1283,9 @@ export class ContentStore {
           if (typeof input.expectedVersion === 'number') {
             if (!current) throw new EntryGoneError()
             if (current.mtimeMs !== input.expectedVersion) throw new ContentConflictError()
+          }
+          if (!prepared || prepared.onto !== current?.content) {
+            return { reserialiseOnto: current?.content }
           }
 
           // [URL] Contested-URL guard, create only: an ordinary save cannot contest a URL it
@@ -1350,15 +1376,11 @@ export class ContentStore {
             }
           }
 
-          // Comment preservation: re-serialise onto the file's OWN parsed document rather
-          // than a fresh one, so nodes the payload did not change -- and their attached
-          // comments -- survive the write. JSON has no comments; it reads the file to keep
+          // Comment preservation: `prepared` is the payload re-serialised onto the file's OWN
+          // parsed document rather than a fresh one, so nodes the payload did not change -- and
+          // their attached comments -- survive the write. JSON has no comments; it keeps
           // untouched lines' formatting. See utils/content-serialize.ts and
           // utils/json-source-splice.ts.
-          //
-          // This makes the write a genuine read-modify-write of the content file. The bytes are
-          // `current`'s, read in the same open the OCC check took its version from, inside
-          // both locks; do not replace them with a read outside the critical section.
           //
           // INVARIANT, and the one case that does NOT preserve comments: `current` is the path
           // being WRITTEN. A relocating write -- the ID resolves to a different relativePath,
@@ -1367,11 +1389,7 @@ export class ContentStore {
           // today: the editor renames through renameEntry(), which link()s the bytes across
           // intact, and no caller passes `existingId`. If a relocating write becomes
           // reachable, read the ID's current path instead of `absolutePath`.
-          const existingRaw = current?.content
-
-          const content = serializeEntry(input, existingRaw, fields)
-
-          await atomicWriteFile(absolutePath, content)
+          await heldContentWriteLease(this.root).writeFile(absolutePath, prepared.content)
 
           // Update the ID index after a successful write. Look up and mutate the LIVE index
           // in one synchronous window (no awaits in between): a concurrent rebuild may have
@@ -1401,6 +1419,7 @@ export class ContentStore {
             }
           }
           if (staleOldAbsPath) {
+            await heldContentWriteLease(this.root).assertHeld()
             await fs.unlink(staleOldAbsPath).catch((err: unknown) => {
               if (!isNodeError(err) || err.code !== 'ENOENT') throw err
             })
@@ -1436,7 +1455,14 @@ export class ContentStore {
       // Ten foreign mutations in our acquisition gaps in a row: contention, so let the caller
       // reload and retry.
       throw new ContentConflictError()
-    })
+    }
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const outcome = await this.withContentWriteExclusion(writeUnderLock)
+      if ('format' in outcome) return outcome
+      const onto = outcome.reserialiseOnto
+      prepared = { onto, content: serializeEntry(input, onto, fields) }
+    }
+    throw new ContentConflictError()
   }
 
   /**
@@ -1456,17 +1482,17 @@ export class ContentStore {
     field: string,
     value: string,
   ): Promise<{ previousVersion: number; version: number } | undefined> {
-    assertContentWriteLockHeld(this.root)
+    const lease = heldContentWriteLease(this.root)
     const checked = validateAndNormalizePath(this.root, path.join(this.root, physicalPath))
     if (!checked.valid || !checked.normalizedPath) {
       throw new ContentStoreError(checked.error ?? 'Path traversal detected', 'VALIDATION')
     }
     const absolutePath = path.join(this.root, checked.normalizedPath)
-    const current = await readFileWithMtimeIfExists(absolutePath)
+    const current = await this.readTarget(absolutePath)
     if (!current) throw new EntryGoneError()
     const content = fillEmptyTopLevelField(current.content, format, field, value)
     if (content === undefined) return undefined
-    await atomicWriteFile(absolutePath, content)
+    await lease.writeFile(absolutePath, content)
     await this.recordOwnMutation(this._idIndex)
     return { previousVersion: current.mtimeMs, version: (await fs.stat(absolutePath)).mtimeMs }
   }
@@ -1636,6 +1662,7 @@ export class ContentStore {
           }
 
           await options.beforeDelete?.()
+          await heldContentWriteLease(this.root).assertHeld()
           await fs.unlink(absolutePath)
 
           // Remove from the LIVE index — lookup and mutation in one synchronous
@@ -1728,7 +1755,7 @@ export class ContentStore {
         await this.assertUrlPathAvailable(dir, target.slug)
 
         await fs.mkdir(dir, { recursive: true })
-        await atomicWriteFile(target.absolutePath, entry.raw)
+        await heldContentWriteLease(this.root).writeFile(target.absolutePath, entry.raw)
         // The live index, looked up and changed with no await between: a rebuild since the check
         // above may have swapped in one that already scanned the restored file.
         const index = this._idIndex
@@ -1773,7 +1800,7 @@ export class ContentStore {
           throw new ContentConflictError()
         }
         await options.beforeWrite?.()
-        await atomicWriteFile(inLock.absolutePath, entry.raw)
+        await heldContentWriteLease(this.root).writeFile(inLock.absolutePath, entry.raw)
         await this.recordOwnMutation(this._idIndex)
         await options.afterWrite?.()
       }),
@@ -1933,6 +1960,7 @@ export class ContentStore {
             // failure is detectable and recoverable. write()/delete()/renameEntry() all lock
             // on content ID, so only a process acting on the filesystem outside this store can
             // observe that window.
+            await heldContentWriteLease(this.root).assertHeld()
             try {
               await fs.link(currentPath, newPath)
             } catch (err) {
@@ -2191,12 +2219,6 @@ export class ContentStore {
    * caller's `extract` would silently rewrite it for every sibling, and both `list: true`
    * elements of `[id, id]` would be the same instance. The copy is what keeps the cache a pure
    * performance optimization instead of a semantic change.
-   *
-   * The uncached path is NOT the clean baseline it looks like: for md/mdx, gray-matter serves
-   * `data` from a process-global content-keyed cache, so `resolveSingleReferenceOnce`'s
-   * top-level spread severs exactly one level and NESTED frontmatter objects alias across
-   * occurrences, calls and requests. Pre-existing `read()` behavior, deliberately out of scope
-   * here; see safeinsights/canopycms#708.
    *
    * Measured (2000 occurrences of one target, local disk, the friendliest case for NOT
    * caching): cloning a snippet-sized target is ~63x cheaper than re-reading and parsing it, a

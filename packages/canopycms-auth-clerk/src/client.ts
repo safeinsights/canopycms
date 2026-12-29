@@ -3,17 +3,24 @@
 import { useClerk } from '@clerk/nextjs'
 import { UserButton } from '@clerk/nextjs'
 import type { CanopyClientConfig } from 'canopycms/client'
+import { ClerkSessionObserver } from './ClerkSessionObserver'
 import { ClerkSignIn } from './ClerkSignIn'
 import { useSkipClerkSetActiveAction } from './skip-set-active-action'
 
 export { ClerkSignIn, type ClerkSignInProps } from './ClerkSignIn'
 export { useSkipClerkSetActiveAction } from './skip-set-active-action'
 
+export interface ClerkAuthConfigOptions {
+  /** Where `onLogoutClick` goes. Defaults to the current editor page. */
+  afterSignOutUrl?: string
+}
+
 /**
- * Hook that provides Clerk-specific auth handlers and components for CanopyCMS editor.
+ * Clerk's auth handlers and components for the editor, with or without
+ * `clerkMiddleware`. Customize sign-in: `SignInComponent: (p) => <ClerkSignIn {...p} … />`.
  *
- * Includes the sign-in screen (`ClerkSignIn`), with or without `clerkMiddleware`. Customize it
- * at module scope: `SignInComponent: (p) => <ClerkSignIn {...p} signInProps={...} />`.
+ * The account button, Clerk's `<UserButton>`, signs out to your `<ClerkProvider>`'s
+ * `afterSignOutUrl`: set it to the editor's URL. `onLogoutClick` runs only with no `AccountComponent`.
  *
  * @example
  * ```tsx
@@ -27,7 +34,9 @@ export { useSkipClerkSetActiveAction } from './skip-set-active-action'
  * }
  * ```
  */
-export function useClerkAuthConfig(): Pick<CanopyClientConfig, 'editor'> {
+export function useClerkAuthConfig(
+  options: ClerkAuthConfigOptions = {},
+): Pick<CanopyClientConfig, 'editor'> {
   const { signOut } = useClerk()
   useSkipClerkSetActiveAction()
 
@@ -35,9 +44,12 @@ export function useClerkAuthConfig(): Pick<CanopyClientConfig, 'editor'> {
     editor: {
       AccountComponent: UserButton,
       SignInComponent: ClerkSignIn,
+      SessionObserver: ClerkSessionObserver,
       onLogoutClick: async () => {
         try {
-          await signOut()
+          await signOut({
+            redirectUrl: options.afterSignOutUrl ?? window.location.href.split('#')[0],
+          })
         } catch (error) {
           console.error('Failed to sign out:', error)
         }

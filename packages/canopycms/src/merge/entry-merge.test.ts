@@ -698,6 +698,19 @@ describe('long text and the body', () => {
     ])
   })
 
+  it('row 25: an mdx body too costly to parse is one whole-body conflict, not a guess', () => {
+    const long = 'word '.repeat(6_000)
+    const o = lines('<Note>', 'one', 'two', 'three', '</Note>', '', long)
+    const a = lines('<Tip>', 'one', 'two', 'three', '</Tip>', '', long)
+    const b = lines('<Note>', 'one', '</Note>', 'two', '<Note>', 'three', '</Note>', '', long)
+    const result = run({ data: {}, body: o }, { data: {}, body: a }, { data: {}, body: b }, 'mdx')
+    expect(result.body).toBe(b)
+    expect(result.conflicts).toMatchObject([{ key: 'body', unparseable: true }])
+    const field = merge({ snippet: o }, { snippet: a }, { snippet: b })
+    expect(field.data).toEqual({ snippet: b })
+    expect(field.conflicts).toMatchObject([{ key: 'snippet', unparseable: true }])
+  })
+
   it('row 26: a multi-line frontmatter string merges by line', () => {
     const result = merge(
       { notes: 'line 1\nline 2\nline 3\n' },

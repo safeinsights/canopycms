@@ -11,6 +11,10 @@ function fakeBuildCtx(): CanopyBuildContext {
     listEntries: async () => [],
     read: async () => ({ data: undefined, path: '' }),
     readByUrlPath: async () => null,
+    readSibling: async () => null,
+    onBranch: () => {
+      throw new Error('the unguarded onBranch was used')
+    },
   }
 }
 
@@ -18,13 +22,20 @@ function config(partial: Partial<CanopyConfig>): CanopyConfig {
   return { mode: 'dev', deployedAs: 'server', ...partial } as CanopyConfig
 }
 
-const ALL_METHODS = ['buildContentTree', 'listEntries', 'read', 'readByUrlPath'] as const
+const ALL_METHODS = [
+  'buildContentTree',
+  'listEntries',
+  'read',
+  'readByUrlPath',
+  'readSibling',
+] as const
 
 async function callAll(ctx: CanopyBuildContext) {
   await ctx.buildContentTree()
   await ctx.listEntries()
   await ctx.read({ entryPath: 'content/x' })
   await ctx.readByUrlPath('/x')
+  await ctx.readSibling('/x', 'y.json')
 }
 
 describe('guardBuildContext', () => {
@@ -44,6 +55,25 @@ describe('guardBuildContext', () => {
         // @ts-expect-error dynamic method access for the test matrix
         await guarded[method]('/x')
       }).rejects.toThrow(/build context bypasses all branch and path ACLs/)
+    }
+  })
+
+  it('guards the reads onBranch binds', async () => {
+    const guarded = guardBuildContext(
+      fakeBuildCtx(),
+      config({ mode: 'prod', deployedAs: 'server' }),
+    )
+    const reads = guarded.onBranch('feature')
+    for (const read of [
+      () => reads.buildContentTree(),
+      () => reads.listEntries(),
+      () => reads.read({ entryPath: 'content/x' }),
+      () => reads.readByUrlPath('/x'),
+      () => reads.readSibling('/x', 'y.json'),
+    ]) {
+      await expect(async () => read()).rejects.toThrow(
+        /build context bypasses all branch and path ACLs/,
+      )
     }
   })
 

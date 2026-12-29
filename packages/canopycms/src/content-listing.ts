@@ -6,9 +6,6 @@ import fs from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import path from 'node:path'
 
-import matter from 'gray-matter'
-import { parse as yamlParse } from 'yaml'
-
 import type { ContentFormat, FlatSchemaItem, EntryTypeConfig, EntrySchema } from './config'
 import { findBodyFieldName } from './utils/body-field'
 import { entryAsRead } from './utils/calendar-day'
@@ -18,6 +15,9 @@ import { resolveCollectionPath, toLogicalCollectionPath } from './content-id-ind
 import { entryLogicalPath, validateAndNormalizePath } from './paths'
 import { resolveLogicalPath } from './paths/resolve'
 import { isNotFoundError, getErrorMessage } from './utils/error'
+import { isUnlinkedWithin, openRegularFile } from './utils/contained-file'
+import { parseFrontmatter } from './utils/frontmatter'
+import { parseYaml } from './utils/yaml-parse'
 import { createDebugLogger } from './utils/debug'
 import type { LogicalPath, PhysicalPath, Slug, ContentId } from './paths/types'
 import {
@@ -64,19 +64,9 @@ export const parseEntryParts = (
   format: ContentFormat,
 ): { data: Record<string, unknown>; body?: string } => {
   if (format === 'json') return { data: asRecord(JSON.parse(raw)) }
-  if (format === 'yaml') return { data: asRecord(yamlParse(raw)) }
-  // Read-only here, and the result is copied immediately below before anything
-  // is written into it -- see that comment for the hazard being avoided.
-  // eslint-disable-next-line no-restricted-syntax
-  const parsed = matter(raw)
-  // A copy, never gray-matter's own object. gray-matter keeps a PROCESS-GLOBAL cache keyed by
-  // file content and hands every caller the same `data` object instance, so writing the body
-  // into it in place wrote it into a shared object that later, unrelated `matter()` calls then
-  // saw as frontmatter: listing a collection containing an md entry poisoned the cache, and a
-  // reference resolution to that same entry (through `ContentStore.read()`, whose md branch
-  // calls `matter()` again) returned the body as a frontmatter field -- one entry with two
-  // shapes, decided by unrelated listing scope.
-  return { data: { ...((parsed.data as Record<string, unknown>) ?? {}) }, body: parsed.content }
+  if (format === 'yaml') return { data: asRecord(parseYaml(raw)) }
+  const parsed = parseFrontmatter(raw)
+  return { data: asRecord(parsed.data), body: parsed.content }
 }
 
 /**
@@ -104,7 +94,8 @@ const readEntryData = async (
   bodyFieldName = 'body',
 ): Promise<Record<string, unknown>> => {
   try {
-    return parseEntryData(await fs.readFile(filePath, 'utf8'), format, bodyFieldName)
+    const file = await openRegularFile(filePath)
+    return file ? parseEntryData(file.bytes.toString('utf8'), format, bodyFieldName) : {}
   } catch (err: unknown) {
     if (isNotFoundError(err)) return {}
     log.warn('readEntryData', `Failed to read entry data from ${filePath}: ${getErrorMessage(err)}`)
@@ -272,7 +263,7 @@ export interface ListEntriesItem<T = Record<string, unknown>> {
   /** Field definitions for this entry's type, when resolvable. */
   schema?: EntrySchema
   /**
-   * Filesystem mtime (ISO 8601) of the entry file, from an unconditional `fs.stat` done while
+   * Filesystem mtime (ISO 8601) of the entry file, from an unconditional `fs.lstat` done while
    * listing. Caveat: a checkout-time timestamp, not an editorial one — a fresh CI clone resets
    * every file's mtime — so treat it as "changed since last build" at best, never as an
    * authoritative last-edited date for a public-facing `<lastmod>`.
@@ -294,6 +285,11 @@ export interface ListEntriesOptions<T = Record<string, unknown>> {
    * Runs after extract, so data is the transformed value.
    */
   filter?: (entry: ListEntriesItem<T>) => boolean
+  /**
+   * Keep only entries of this type, or of any of these types. Applied before an entry's file is
+   * read, so `extract` and `filter` never see another type.
+   */
+  entryType?: string | readonly string[]
   /** Starting collection path. Defaults to content root.
    * Efficiency: skips loading entries outside this scope. */
   rootPath?: string
@@ -323,6 +319,10 @@ export interface ListEntriesOptions<T = Record<string, unknown>> {
    */
   resolveReferences?: boolean
 }
+
+/** Whether `entryType` is the one `wanted` names, or one of those it lists. */
+export const matchesEntryType = (entryType: string, wanted: string | readonly string[]): boolean =>
+  typeof wanted === 'string' ? entryType === wanted : wanted.includes(entryType)
 
 /**
  * Server-only path-ACL predicate, applied to raw entries before any of their data reaches a
@@ -453,6 +453,11 @@ export async function listEntries<T = Record<string, unknown>>(
   const extract = options?.extract
   const filter = options?.filter
   const customSort = options?.sort
+  const { entryType } = options ?? {}
+  const ofType =
+    entryType === undefined
+      ? undefined
+      : (entry: { type: string }) => matchesEntryType(entry.type, entryType)
 
   const collections = flatSchema.filter(
     (item): item is CollectionSchemaItem =>
@@ -473,7 +478,12 @@ export async function listEntries<T = Record<string, unknown>>(
   const collectionResults = await Promise.all(
     collections.map(async (collection) => {
       const entries = withoutUnavailableEntries(
-        await listCollectionEntries(branchRoot, collection, (file) => skippedFiles.push(file)),
+        await listCollectionEntries(
+          branchRoot,
+          collection,
+          (file) => skippedFiles.push(file),
+          ofType,
+        ),
         collection,
       )
       const visible = shouldInclude ? entries.filter((e) => shouldInclude(e.logicalPath)) : entries
@@ -644,14 +654,14 @@ const looksLikeMalformedEntry = (
  * `log.warn` and never passed to `onSkip`. Optional and purely diagnostic: `listEntries` uses
  * it to turn the skip into a hard build-time failure instead of a silent one.
  *
- * `readsId`, when given, leaves out every entry whose ContentId it rejects before its file is
- * read, so a caller wanting a few entries does not pay for the rest.
+ * `reads`, when given, leaves out every entry whose type or ContentId it rejects before its file
+ * is read, so a caller wanting a few entries does not pay for the rest.
  */
 export const listCollectionEntries = async (
   root: string,
   collection: FlatSchemaItem,
   onSkip?: (file: SkippedListingFile) => void,
-  readsId?: (id: ContentId) => boolean,
+  reads?: (entry: { type: string; id: ContentId }) => boolean,
 ): Promise<CollectionListItem[]> => {
   if (collection.type !== 'collection' || !collection.entries) {
     return []
@@ -710,13 +720,13 @@ export const listCollectionEntries = async (
       }
 
       const { type: entryTypeName, slug, id: contentId } = parsed
-      if (readsId && !readsId(contentId)) return null
+      if (reads && !reads({ type: entryTypeName, id: contentId })) return null
       const entryType = entryTypes.find((e) => e.name === entryTypeName)
       const format: ContentFormat = entryType?.format || 'json'
       const bodyField = entryType?.schema ? findBodyFieldName(entryType.schema) : 'body'
 
       const [stats, rawData] = await Promise.all([
-        fs.stat(absolutePath),
+        fs.lstat(absolutePath),
         readEntryData(absolutePath, format, bodyField),
       ])
       const data = entryAsRead(entryType?.schema ?? [], rawData)
@@ -737,5 +747,7 @@ export const listCollectionEntries = async (
     }),
   )
 
+  // After the reads, so a directory swapped for a link while they ran lists nothing from outside.
+  if (!(await isUnlinkedWithin(root, collectionRoot))) return []
   return entries.filter((e): e is CollectionListItem => e !== null)
 }

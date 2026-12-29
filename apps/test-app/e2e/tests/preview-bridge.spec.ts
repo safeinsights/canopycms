@@ -112,12 +112,14 @@ test.describe('Preview Bridge', () => {
     })
   })
 
-  test('an entry with no page shows no preview and frames nothing', async () => {
+  test('an entry whose type has no view shows no preview and frames nothing', async ({ page }) => {
+    const asked = page.waitForResponse((response) => response.url().includes('/preview/settings'))
     await editorPage.goto()
     await editorPage.waitForReady()
     await editorPage.openContentNavigator()
     await editorPage.selectEntry('Settings')
 
+    expect((await asked).status()).toBe(200)
     await expect(editorPage.previewPane).toContainText('No preview for this entry.')
     await expect(editorPage.previewPane.locator('iframe')).toHaveCount(0)
   })

@@ -23,7 +23,6 @@ import { SYNC_PR_COMMENTS_ACTION } from '../pr-comments'
 import { enqueueTask } from '../task-queue/cms-task-queue'
 import type { BranchMetadata } from '../types'
 import { getErrorMessage } from '../utils/error'
-import { escapeForLog } from '../utils/escape-text'
 import { isCanopyInternalPath } from '../utils/git'
 import { publishesBranch, type BranchPolicyDescription } from './branch-policy'
 import {
@@ -35,11 +34,7 @@ import {
   publishPlainToLocalRemote,
   type BuiltMerge,
 } from './branch-merge'
-import {
-  MAX_REPORTED_PATHS,
-  RETIRED_SCHEMA_CACHE_PATH,
-  TRACKED_CANOPY_STATE_FIX,
-} from './canopy-state'
+import { listPaths, readIncomingCanopyState, writtenCanopyStateReason } from './canopy-state'
 import { enqueueGitHubPush, readPublishedSha, recordSeenOnGitHub } from './history-rewrite'
 import { workerLog, workerLogWarn } from './log'
 import { decidePublish } from './publish-decision'
@@ -115,11 +110,10 @@ export interface GitHubCommitsArgs {
   dirty: boolean
   gatewayPolicy: BranchPolicyDescription | undefined
   /** Whether a lock the caller holds was lost; checked before each step that moves a ref. */
-  lockLost: () => boolean
+  lockLost: () => Promise<boolean>
 }
 
 export const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/
-const MAX_LISTED_PATH_LENGTH = 200
 
 /** Why a push was refused while a rewrite stands (task-runner.ts); editors read it as a failed sync. */
 export const REWRITTEN_PUSH_REFUSAL =
@@ -414,14 +408,6 @@ async function clearRewritten(
   )
 }
 
-/** A short, one-line list of paths from a commit, safe in a log line and on branch metadata. */
-function listPaths(paths: readonly string[]): string {
-  return paths
-    .slice(0, MAX_REPORTED_PATHS)
-    .map((file) => escapeForLog(file).slice(0, MAX_LISTED_PATH_LENGTH))
-    .join(', ')
-}
-
 /**
  * What stops `to` entering this clone, or null. `.git/info/exclude` hides canopycms's own state, and
  * git overwrites an ignored file without asking, so a commit that changes it would replace the live
@@ -434,35 +420,8 @@ async function refuseIncoming(
   to: string,
 ): Promise<GitHubCommitsOutcome | null> {
   await assertNoIncomingSubmodules(git, branchPath, from, to)
-  const fields = (
-    await git.raw([
-      'diff-tree',
-      '-r',
-      '-z',
-      '--name-status',
-      '--no-renames',
-      '--end-of-options',
-      from,
-      to,
-    ])
-  ).split('\0')
-  const deleted: string[] = []
-  const changed: string[] = []
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const file = fields[i + 1]
-    // Nothing reads the retired cache, so its deletion, which an adopter's fix makes, is harmless.
-    if (!isCanopyInternalPath(file)) continue
-    if (fields[i] !== 'D') changed.push(file)
-    else if (file !== RETIRED_SCHEMA_CACHE_PATH) deleted.push(file)
-  }
-  if (changed.length > 0) {
-    return {
-      kind: 'blocked',
-      reason:
-        `Commits coming into this branch change canopycms's own state, which must not be committed ` +
-        `(${listPaths(changed)}). Nothing was brought in. To fix, ${TRACKED_CANOPY_STATE_FIX}.`,
-    }
-  }
+  const { written, deleted } = await readIncomingCanopyState(git, from, to)
+  if (written.length > 0) return { kind: 'blocked', reason: writtenCanopyStateReason(written) }
   if (deleted.length > 0) {
     return {
       kind: 'blocked',
@@ -488,7 +447,7 @@ async function fastForward(
   const { git, branchPath, branchDir, lockLost } = args
   const refused = await refuseIncoming(args, from, to)
   if (refused) return refused
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   if (await changesWhatWasReviewed(ctx, args, from, to)) await returnToReview(ctx, args)
   try {
     await moveClone(git, branchPath, to)
@@ -540,15 +499,15 @@ async function rekeyTakenIn(
   if (published !== null && !(await contains(git, sha, published))) return null
   const refused = await refuseIncoming(args, head, sha)
   if (refused) return refused
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   // Judged on content: the commit changes item keys only, which `isCleanMergeOf` sets aside.
   if (await changesWhatWasReviewed(ctx, args, head, sha)) await returnToReview(ctx, args)
   await recordMerge(ctx, args, built, { head, also: tip, fromGitHub: true })
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   await recordSeenOnGitHub(ctx, branchRef, tip)
   if (!(await publishPlainToLocalRemote(ctx, branchPath, branchRef, sha))) return { kind: 'wait' }
   await enqueueGitHubPush(ctx, branchRef, gatewayPolicy)
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   try {
     await moveClone(git, branchPath, sha)
   } catch (err) {
@@ -703,7 +662,7 @@ export async function mergeIntoBranch(
   const { sha, conflicts } = built
   const refused = await refuseIncoming(args, head, sha)
   if (refused) return refused
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   // A field merge of the base settles what git could not, which no reviewer has seen either.
   // Approving waits for the content-write lock the caller holds, so none lands after this check.
   if (await changesWhatWasReviewed(ctx, args, head, sha)) await returnToReview(ctx, args)
@@ -720,7 +679,7 @@ export async function mergeIntoBranch(
   // the conflicts cannot be read back from the merge. A merge that never lands leaves records the
   // next cycle's reconcile turns back.
   await recordMerge(ctx, args, built, { head, ...(fromGitHub && { also: other }), fromGitHub })
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   // Before `remote.git` holds it, as reconcile does: a crash past this point leaves GitHub's commit
   // in `remote.git`, and a removal then has to read as one (`rewrittenFrom`).
   if (fromGitHub) await recordSeenOnGitHub(ctx, branchRef, other)
@@ -735,7 +694,7 @@ export async function mergeIntoBranch(
   }
   // Published and not yet in the clone: the next cycle brings it in, by `bringInGitHubCommits` or
   // `catchUpWithPublished`.
-  if (lockLost()) return { kind: 'wait' }
+  if (await lockLost()) return { kind: 'wait' }
   try {
     await moveClone(git, branchPath, sha)
   } catch (err) {

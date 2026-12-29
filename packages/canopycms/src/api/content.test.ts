@@ -941,6 +941,21 @@ describe('content api', () => {
       })
     })
 
+    it('refuses an entry with more values than a save may hold, before the hook sees it', async () => {
+      const ctx = allowedCtx()
+      const hook = vi.fn().mockResolvedValue([])
+      ctx.services.config.validateEntry = hook
+      const res = await writeContent(ctx, writeReq, writeParams, {
+        format: 'json',
+        data: { items: Array.from({ length: 50_000 }, () => 'a') },
+      })
+      expect(res).toMatchObject({ ok: false, status: 422 })
+      expect(res.error).toMatch(
+        /holds more than 50,000 values.*several entries\. Your changes are kept\.$/,
+      )
+      expect(hook).not.toHaveBeenCalled()
+    })
+
     it('rejects the save with 422 before writing when the hook returns errors', async () => {
       const ctx = allowedCtx()
       ctx.services.config.validateEntry = () => [
@@ -1113,6 +1128,29 @@ describe('content api', () => {
       ])
     })
 
+    it.each([
+      ['code', codeBody, /\. Ask a developer to move it into a component, or to allow it\.$/],
+      [
+        'a part too long to read',
+        'word '.repeat(5_000),
+        /already had it: the part that starts .*\. Fix this the next time you edit it\.$/,
+      ],
+    ])('advises on the %s it kept', async (_label, stored, advice) => {
+      const ctx = allowedCtx()
+      await mockStoreOnce('article', stored)
+
+      const res = await writeContent(ctx, writeReq, writeParams, {
+        format: 'mdx',
+        expectedVersion: EXISTING_VERSION,
+        data: {},
+        body: stored,
+      })
+
+      expect(res.data?.validationWarnings).toEqual([
+        { level: 'warning', fieldPath: 'content', message: expect.stringMatching(advice) },
+      ])
+    })
+
     it('refuses any change to a body holding code the entry already held', async () => {
       const ctx = allowedCtx()
       const { writeSpy } = await mockStoreOnce('article', codeBody)
@@ -1126,7 +1164,7 @@ describe('content api', () => {
 
       expect(res.status).toBe(422)
       expect(res.fieldErrors).toEqual([
-        { fieldPath: 'content', message: expect.stringMatching(/line 3.*and 1 more/) },
+        { fieldPath: 'content', message: expect.stringMatching(/line 3.*and 1 more problem\)/) },
       ])
       expect(writeSpy).not.toHaveBeenCalled()
     })

@@ -2,8 +2,8 @@
  * Bundle-boundary guard for the browser-facing entry points.
  *
  * The editor ships to browsers through `canopycms/client` and
- * `canopycms-next/client`, host pages load the `/preview` entries of both, and
- * the bare `canopycms` entry's `assetUrl` runs in
+ * `canopycms-next/client`, host pages load the `/preview` entries of both and
+ * `canopycms/mdx`, and the bare `canopycms` entry's `assetUrl` runs in
  * adopters' client components. Anything reachable from those entries — however many
  * hops away — must stay free of node built-ins, or an adopter's production
  * `next build` fails with "Module not found: Can't resolve 'fs'". `next dev`
@@ -21,11 +21,11 @@
 
 /** The browser-facing entry points. Cruise these, and only rule on these. */
 const CLIENT_ENTRIES =
-  '^packages/canopycms(-next)?/src/(client|preview)\\.tsx?$|^packages/canopycms/src/index\\.ts$'
+  '^packages/canopycms(-next)?/src/(client|preview)\\.tsx?$|^packages/canopycms/src/(mdx/)?index\\.ts$'
 
-/** The entries a host's own pages import: the `/preview` entries and the bare `canopycms` entry. */
+/** The entries a host's own pages import: the `/preview` entries, `canopycms/mdx` and bare `canopycms`. */
 const HOST_PAGE_ENTRIES =
-  '^packages/canopycms(-next)?/src/preview\\.tsx?$|^packages/canopycms/src/index\\.ts$'
+  '^packages/canopycms(-next)?/src/preview\\.tsx?$|^packages/canopycms/src/(mdx/)?index\\.ts$'
 
 /** Our own first-party sources (i.e. not resolved npm packages). */
 const OWN_SRC = '^packages/[^/]+/src/'
@@ -58,7 +58,7 @@ export default {
       name: 'host-page-entries-no-editor-styles',
       severity: 'error',
       comment:
-        "A module reachable from a host-page entry (a `/preview` entry or the bare `canopycms` entry) resolves a stylesheet or a @mantine/ module. Host pages import these entries, so whatever they reach loads in the adopter's own pages: Mantine's unlayered CSS overrides the adopter's styles in the editor's preview, and the editor ships to public pages. Host-side preview code belongs in editor/preview-bridge.tsx, which imports no editor UI; import editor code from canopycms/client only.",
+        "A module reachable from a host-page entry (a `/preview` entry, `canopycms/mdx` or the bare `canopycms` entry) resolves a stylesheet or a @mantine/ module. Host pages import these entries, so whatever they reach loads in the adopter's own pages: Mantine's unlayered CSS overrides the adopter's styles in the editor's preview, and the editor ships to public pages. Host-side preview code belongs in editor/preview-bridge.tsx, which imports no editor UI; import editor code from canopycms/client only.",
       from: { path: HOST_PAGE_ENTRIES },
       to: { path: '\\.css$|(^|/)@mantine/', reachable: true },
     },

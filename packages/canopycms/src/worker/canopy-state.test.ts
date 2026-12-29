@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SimpleGit } from 'simple-git'
 
 import { initTestRepo } from '../test-utils'
-import { restoreRetiredSchemaCache } from './canopy-state'
+import { BranchMetadataCorruptError } from '../branch-metadata-error'
+import { isCanopyInternalPath } from '../utils/git'
+import { describeForStatus, restoreRetiredSchemaCache } from './canopy-state'
 
 /**
  * restoreRetiredSchemaCache is the one step in the sync loop that discards bytes in a clone, so
@@ -98,4 +100,29 @@ describe('restoreRetiredSchemaCache', () => {
 
     await expect(restoreRetiredSchemaCache(git, await git.status())).resolves.toBe(false)
   })
+})
+
+describe('describeForStatus', () => {
+  it("names a corrupt branch.json's cause without the workspace path", () => {
+    const err = new BranchMetadataCorruptError('/mnt/efs/content-branches/x', 'Not valid JSON')
+    expect(describeForStatus(err)).toBe('Corrupt branch metadata: Not valid JSON')
+  })
+
+  it('redacts credentials from any other failure', () => {
+    const said = describeForStatus(new Error('fetch https://bot:s3cret@example.com failed'))
+    expect(said).toMatch(/^fetch .* failed$/)
+    expect(said).not.toContain('s3cret')
+  })
+})
+
+describe('isCanopyInternalPath', () => {
+  it.each(['.canopy-meta', '.canopy-meta/branch.json', '.Canopy-Meta', '.CANOPY-META/x/y'])(
+    'holds %s',
+    (file) => expect(isCanopyInternalPath(file)).toBe(true),
+  )
+
+  it.each(['.canopy-metadata', 'content/.canopy-meta/x', 'canopy-meta', '.canopy-meta-2/x'])(
+    'does not hold %s',
+    (file) => expect(isCanopyInternalPath(file)).toBe(false),
+  )
 })

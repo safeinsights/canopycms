@@ -452,6 +452,87 @@ describe('listEntries', () => {
     expect(entries[0].slug).toBe('published')
   })
 
+  describe('entryType', () => {
+    /** One collection holding two JSON types and one MD type, plus a nested one repeating a type. */
+    async function mixedContent() {
+      const contentDir = path.join(tempDir, 'content')
+      await fs.mkdir(contentDir)
+      const { dir: blogDir } = await createCollection(contentDir, 'blog')
+      const { dir: nestedDir } = await createCollection(blogDir, 'archive')
+      await createEntry(blogDir, 'blogIndex', 'index', 'json', { title: 'Blog' })
+      await createEntry(blogDir, 'blog', 'b', 'json', { title: 'B' })
+      await createEntry(blogDir, 'note', 'blog', 'md', { title: 'Note' })
+      await createEntry(nestedDir, 'blog', 'a', 'json', { title: 'A' })
+      const blog: EntryTypeConfig = { name: 'blog', format: 'json', schema: [] }
+      const schema: RootCollectionConfig = {
+        collections: [
+          {
+            name: 'blog',
+            path: 'blog',
+            entries: [
+              { name: 'blogIndex', format: 'json', schema: [] },
+              blog,
+              { name: 'note', format: 'md', schema: [] },
+            ],
+            collections: [{ name: 'archive', path: 'blog/archive', entries: [blog] }],
+          },
+        ],
+      }
+      return { blogDir, flat: flattenSchema(schema, 'content') }
+    }
+    const titles = (entries: { data: Record<string, unknown> }[]) =>
+      entries.map((e) => e.data.title)
+
+    it('lists one type across collections, or any of several', async () => {
+      const { flat } = await mixedContent()
+      const list = async (entryType: string | string[]) =>
+        titles(await listEntries(tempDir, flat, 'content', { entryType }))
+
+      expect(await list('blog')).toEqual(['A', 'B'])
+      expect(await list(['note', 'blogIndex'])).toEqual(['Note', 'Blog'])
+      expect(await list([])).toEqual([])
+      expect(await list('Blog')).toEqual([])
+    })
+
+    it('never reads an entry of another type, nor hands one to extract or filter', async () => {
+      const { flat } = await mixedContent()
+      const readFile = vi.spyOn(fs, 'open')
+      const seen: string[] = []
+
+      await listEntries(tempDir, flat, 'content', {
+        entryType: 'blog',
+        extract: (raw, meta) => {
+          seen.push(meta.entryType)
+          return raw
+        },
+        filter: (entry) => {
+          seen.push(entry.entryType)
+          return true
+        },
+      })
+
+      const read = readFile.mock.calls
+        .map(([file]) => path.basename(String(file)))
+        .filter((name) => name !== '.collection.json')
+      readFile.mockRestore()
+      expect(seen).toEqual(['blog', 'blog', 'blog', 'blog'])
+      expect(read.map((name) => name.split('.')[0])).toEqual(['blog', 'blog'])
+    })
+
+    it('still fails a build on a malformed file it would not list', async () => {
+      const { blogDir, flat } = await mixedContent()
+      await fs.writeFile(path.join(blogDir, 'note.lost-id.md'), '# Lost')
+      vi.stubEnv('CANOPY_BUILD_MODE', 'true')
+      try {
+        await expect(listEntries(tempDir, flat, 'content', { entryType: 'blog' })).rejects.toThrow(
+          /note\.lost-id\.md/,
+        )
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+  })
+
   it('filter can use extracted data', async () => {
     const contentDir = path.join(tempDir, 'content')
     await fs.mkdir(contentDir)

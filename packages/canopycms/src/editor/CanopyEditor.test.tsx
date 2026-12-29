@@ -44,6 +44,7 @@ const baseConfig = {
     theme: { colors: { brand: '#123456' } },
     previewBase: { 'content/posts': '/blog' },
     previewPrefix: '/preview',
+    preview: { entryTypes: { post: false } },
   },
   mdxAllow: { htmlTags: [] },
 } as const
@@ -83,6 +84,7 @@ describe('CanopyEditor', () => {
     expect(props?.collections?.[0]?.children?.[0]?.path).toBe('content/posts')
     expect(props?.previewBaseByCollection).toEqual({ 'content/posts': '/blog' })
     expect(props?.previewPrefix).toBe('/preview')
+    expect(props?.preview).toEqual({ entryTypes: { post: false } })
     expect(props?.mdxAllow).toEqual({ htmlTags: [] })
     expect(props?.themeOptions).toMatchObject({ colors: { brand: '#123456' } })
   })

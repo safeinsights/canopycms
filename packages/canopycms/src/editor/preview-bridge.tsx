@@ -91,12 +91,14 @@ export const isTrustedEditorMessage = (event: MessageEvent, editorOrigin?: strin
 /**
  * Preview → editor, once the page listens for drafts: the editor answers with the current draft.
  * `siteChrome` says the page renders the site's header and footer when its URL carries
- * `chrome=1`, so the editor offers the toggle that adds it.
+ * `chrome=1`, so the editor offers the toggle that adds it. `noView` says the page has nothing to
+ * show for its entry, so the editor shows "No preview for this entry." instead of framing it.
  */
 export interface PreviewReadyMessage {
   type: typeof CANOPY_PREVIEW_READY
   path: string
   siteChrome?: boolean
+  noView?: boolean
 }
 
 export interface PreviewFocusMessage {
@@ -152,6 +154,17 @@ export interface PreviewErrorMessage {
   fieldPath?: string
 }
 
+/**
+ * Reports a draft's error to the editor, or with `null` clears one; see `useCanopyPreview`. A
+ * component that may be on the page more than once passes an object of its own as `source`, so it
+ * replaces and clears only what it reported itself.
+ */
+export type ReportPreviewError = (
+  message: string | null,
+  fieldPath?: string,
+  source?: object,
+) => void
+
 const resolvePreviewPath = (explicit?: string): string => {
   if (explicit) return explicit
   if (typeof window === 'undefined') return ''
@@ -172,6 +185,8 @@ export const useCanopyPreview = <T,>(opts: {
    * offers a toggle for them; see `PreviewReadyMessage`.
    */
   siteChrome?: boolean
+  /** This page has nothing to show for its entry; see `PreviewReadyMessage`. */
+  noView?: boolean
 }) => {
   const resolvedPath = resolvePreviewPath(opts.path)
   const editorOrigin = opts.editorOrigin
@@ -179,6 +194,7 @@ export const useCanopyPreview = <T,>(opts: {
   const { data, isLoading } = usePreviewData<T>(resolvedPath, opts.initialData, {
     editorOrigin,
     siteChrome: opts.siteChrome,
+    noView: opts.noView,
   })
   const highlightEnabled = usePreviewHighlight(bridgeOpts)
   usePreviewFocusEmitter(resolvedPath, bridgeOpts)
@@ -187,21 +203,38 @@ export const useCanopyPreview = <T,>(opts: {
 
   const fieldProps = createFieldProps<T>()
 
+  // The errors not yet cleared, by who reported them, latest last. The editor shows one at a time,
+  // the last posted, so clearing it brings back the one before.
+  const outstanding = useRef(new Map<object | string, { message: string; fieldPath?: string }>())
+
   /**
    * Report that the current draft fails to compile/render (the editor surfaces it
-   * next to the preview). Call with null once the draft renders cleanly again.
+   * next to the preview). Call with null once the draft renders cleanly again: with a field path
+   * it clears that field's error, without one every error reported without a `source`.
    * No-op outside an editor frame.
    */
-  const reportError = useCallback(
-    (message: string | null, fieldPath?: string) => {
+  const reportError = useCallback<ReportPreviewError>(
+    (message, fieldPath, source) => {
       if (typeof window === 'undefined' || window.parent === window) return
       const target = resolveMessageOrigin(editorOrigin)
       if (isOpaqueOrigin(target)) return
+      const errors = outstanding.current
+      const shown = [...errors.values()].at(-1)
+      const key = source ?? fieldPath ?? ''
+      errors.delete(key)
+      if (message !== null) {
+        errors.set(key, { message, fieldPath })
+      } else if (key === '') {
+        for (const other of [...errors.keys()]) if (typeof other === 'string') errors.delete(other)
+      }
+      const next = [...errors.values()].at(-1)
+      if (next && next === shown) return
+      const reported = next ? next.fieldPath : fieldPath
       const msg: PreviewErrorMessage = {
         type: CANOPY_PREVIEW_ERROR,
         path: resolvedPath,
-        message,
-        ...(fieldPath !== undefined ? { fieldPath } : {}),
+        message: next?.message ?? null,
+        ...(reported !== undefined ? { fieldPath: reported } : {}),
       }
       window.parent.postMessage(msg, target)
     },
@@ -218,13 +251,14 @@ export const useCanopyPreview = <T,>(opts: {
 export const usePreviewData = <T,>(
   path: string,
   initialData: T,
-  opts?: { editorOrigin?: string; siteChrome?: boolean },
+  opts?: { editorOrigin?: string; siteChrome?: boolean; noView?: boolean },
 ): { data: T; isLoading: PreviewLoadingState<T> } => {
   const [data, setData] = useState<T>(initialData)
   // Every key of the loading state is optional, so an empty object is a valid one.
   const [isLoading, setIsLoading] = useState<PreviewLoadingState<T>>({} as PreviewLoadingState<T>)
   const editorOrigin = opts?.editorOrigin
   const siteChrome = opts?.siteChrome === true
+  const noView = opts?.noView === true
 
   useEffect(() => {
     // Only listen when actually framed by an editor; a standalone page (including
@@ -252,11 +286,12 @@ export const usePreviewData = <T,>(
         type: CANOPY_PREVIEW_READY,
         path,
         ...(siteChrome ? { siteChrome } : {}),
+        ...(noView ? { noView } : {}),
       }
       window.parent.postMessage(ready, target)
     }
     return () => window.removeEventListener('message', handler)
-  }, [path, editorOrigin, siteChrome])
+  }, [path, editorOrigin, siteChrome, noView])
 
   return { data, isLoading }
 }
@@ -281,6 +316,26 @@ export const usePreviewAssetBaseGate = (assetBase: unknown): boolean => {
     setOpen(true)
   }, [open, assetBase])
   return open
+}
+
+/** How long a framed page with no view waits for the editor to replace it. */
+const NO_VIEW_SENTENCE_MS = 1000
+
+/**
+ * Whether a `noView` page shows its own sentence: at once in a tab of its own, and in a frame only
+ * if it is still there after `NO_VIEW_SENTENCE_MS`, so the sentence never flashes before the
+ * editor's own replaces it.
+ * @internal `withCanopyPreview` is its only caller.
+ */
+export const usePreviewNoViewSentence = (noView: boolean | undefined): boolean => {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!noView) return
+    const wait = window.parent === window ? 0 : NO_VIEW_SENTENCE_MS
+    const timer = setTimeout(() => setShown(true), wait)
+    return () => clearTimeout(timer)
+  }, [noView])
+  return shown
 }
 
 /**

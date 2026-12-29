@@ -782,8 +782,9 @@ const resolveHandler = async (
   const slug = placed && (placed.logicalPath.slice(placed.logicalPath.lastIndexOf('/') + 1) as Slug)
   try {
     if (body.choice === 'keep' || !placed || !slug) {
-      await withContentWriteLock(branchRoot, async () => {
+      await withContentWriteLock(branchRoot, async (lease) => {
         await verify()
+        await lease.assertHeld()
         await clear()
       })
     } else if (body.choice === 'delete' || (body.choice === 'use-latest' && !entry.sides.base)) {
@@ -916,12 +917,13 @@ const releaseHoldHandler = async (
 ): Promise<ReleaseConflictsHoldResponse> => {
   const { branchRoot } = gc.branchContext
   try {
-    const written = await withContentWriteLock(branchRoot, () =>
-      new MergeConflictStore(branchRoot).update((current) => {
+    const written = await withContentWriteLock(branchRoot, async (lease) => {
+      await lease.assertHeld()
+      return new MergeConflictStore(branchRoot).update((current) => {
         if (!current?.held) return null
         return { ...current, held: undefined }
-      }),
-    )
+      })
+    })
     if (written !== null && openConflictCount(written.entries) === 0) {
       await wakeConflictsStatus(ctx.services.config, gc.branchContext.branch.name)
     }

@@ -1,5 +1,4 @@
-import { cache, type ReactElement, type ReactNode } from 'react'
-import { notFound } from 'next/navigation'
+import type { ReactElement, ReactNode } from 'react'
 import type { CanopyConfig } from 'canopycms'
 import {
   authenticatedAssetBase,
@@ -9,6 +8,7 @@ import {
 } from 'canopycms/server'
 import type { CanopyPreviewProps } from './preview'
 import type { PreviewRouteProps } from './preview-route'
+import { cache } from './request-cache'
 
 type ReadEntry = NonNullable<Awaited<ReturnType<CanopyContext['readByUrlPath']>>>
 
@@ -42,7 +42,7 @@ export interface PreviewLoadContext {
  * A view and the server loader that feeds its `extras` prop. Make one with `previewView`.
  *
  * `load` runs on the server, once per request, after the entry is read and its view found, so an
- * entry type with no view is a 404 without running it. It may throw, or call `notFound()`: either
+ * entry type with no view never runs one. It may throw, or call `notFound()`: either
  * rejects the page rather than rendering.
  *
  * Its result reaches the browser like any RSC prop, so it must be RSC-serializable: plain data
@@ -87,12 +87,22 @@ function hasLoader(
   )
 }
 
+/** What a `layout` receives. */
+export interface PreviewLayoutProps {
+  children: ReactNode
+  chrome: boolean
+  /** The `?branch=` the editor named. */
+  branch: string | undefined
+  /** The entry the route is rendering, as read from that branch. */
+  entry: PreviewEntry
+}
+
 export interface CreatePreviewPageOptions {
   /**
    * The view for each entry type the preview route serves, keyed by entry type name, each made by
    * `withCanopyPreview` (`canopycms-next/preview`) in a `'use client'` module, or a
-   * `previewView({ view, load })` pair when the view needs more than the entry. An entry whose
-   * type has no view is a 404.
+   * `previewView({ view, load })` pair when the view needs more than the entry. For an
+   * entry whose type has no view, the editor says it has no preview.
    */
   views: Record<string, PreviewView | ErasedPreviewViewWithLoader>
   /**
@@ -106,9 +116,11 @@ export interface CreatePreviewPageOptions {
    * receives the view as `children`, and `chrome`: whether to render them. Given a layout, the
    * editor's preview toolbar offers a "Show site header and footer" toggle, which adds
    * `?chrome=1` to the preview's URL; without it, `chrome` is `false` and the layout renders the
-   * page alone.
+   * page alone. `branch` and `entry` say what is being previewed, so a header built from content
+   * can read that branch with `onBranch(branch)`. They are plain data, never the context, so a
+   * `'use client'` layout works. It renders with the page, not on each draft edit.
    */
-  layout?: (props: { children: ReactNode; chrome: boolean }) => ReactNode
+  layout?: (props: PreviewLayoutProps) => ReactNode
 }
 
 /**
@@ -125,6 +137,24 @@ let previewRequestScope: (() => PreviewRequest) | undefined
 // serves every request.
 const previewRequest = () => (previewRequestScope ??= cache((): PreviewRequest => ({})))()
 const readPreviewRequestAssetBase = (): string | undefined => previewRequest().assetBase
+
+/**
+ * The page for an entry whose type has no view. The frame's status and body are unreadable to an
+ * editor on another origin, so the page posts that there is none, from client code. Importing a
+ * client module here would ship it with every public page, so the first of the adopter's own views
+ * posts it: `withCanopyPreview` renders no view for `previewNoView`. `undefined` with no views.
+ */
+const noViewPage = ({
+  views,
+  editorOrigin,
+}: CreatePreviewPageOptions): ReactElement | undefined => {
+  const [first] = Object.values(views)
+  if (!first) return undefined
+  const View = (hasLoader(first) ? first.view : first) as (
+    props: CanopyPreviewProps<undefined> & PreviewRouteProps,
+  ) => ReactNode
+  return <View initialData={undefined} editorOrigin={editorOrigin} previewNoView />
+}
 
 /** The props Next passes a `[[...path]]` page. */
 export interface PreviewPageProps {
@@ -151,30 +181,48 @@ export function createPreviewPageFor(
   config: Partial<Pick<CanopyConfig, 'deployedAs' | 'basePath'>> = {},
 ): (props: PreviewPageProps) => Promise<ReactElement> {
   return async function CanopyPreviewPage({ params, searchParams }) {
-    if (config.deployedAs === 'static') notFound()
+    // Imported here, and by this name: plain Node cannot resolve it at load, and Turbopack gives
+    // `next/navigation.js` the client build, which breaks the build of a route handler.
+    const { notFound } = await import('next/navigation')
+    if (config.deployedAs === 'static') return notFound()
     const [{ path = [] }, query] = await Promise.all([params, searchParams])
     const branch = query.branch
-    if (Array.isArray(branch)) notFound()
+    if (Array.isArray(branch)) return notFound()
     const Layout = options.layout
-    const inLayout = (view: ReactElement): ReactElement =>
-      Layout ? <Layout chrome={query.chrome === '1'}>{view}</Layout> : view
     const canopy = await getCanopy()
     // Branch ACLs can grant an anonymous user the base branch, and this route is deployed like the
     // editor's routes (canopycms-cdk's `attachTo` `previewPrefix`), outside any site-wide gate.
-    if (canopy.user.type === 'anonymous') notFound()
+    if (canopy.user.type === 'anonymous') return notFound()
     const result = await canopy.readByUrlPath<never>(`/${path.join('/')}`, { branch })
-    if (!result) notFound()
+    if (!result) return notFound()
     const { entryType } = result.meta
     const viewEntry = Object.prototype.hasOwnProperty.call(options.views, entryType)
       ? options.views[entryType]
       : undefined
-    if (!viewEntry) notFound()
+    if (!viewEntry) return noViewPage(options) ?? notFound()
     // From here the response is a preview, so its `/assets/t/` URLs go behind the signed-in route:
     // server components (a `load`, `extras`) through the getter, the view through its prop.
     const previewAssetBase = readAssetBase(authenticatedAssetBase(config.basePath))
     previewRequest().assetBase = previewAssetBase
     setServerPreviewAssetBaseGetter(readPreviewRequestAssetBase)
     const previewSiteChrome = Layout ? true : undefined
+    const { meta } = result
+    const entry: PreviewEntry = {
+      data: result.data,
+      slug: meta.slug,
+      urlPath: meta.urlPath,
+      path: result.path,
+      entryType: meta.entryType,
+      entryId: meta.entryId,
+    }
+    const inLayout = (view: ReactElement): ReactElement =>
+      Layout ? (
+        <Layout chrome={query.chrome === '1'} branch={branch} entry={entry}>
+          {view}
+        </Layout>
+      ) : (
+        view
+      )
     if (!hasLoader(viewEntry)) {
       const View: (props: CanopyPreviewProps<never> & PreviewRouteProps) => ReactNode = viewEntry
       return inLayout(
@@ -185,15 +233,6 @@ export function createPreviewPageFor(
           previewSiteChrome={previewSiteChrome}
         />,
       )
-    }
-    const { meta } = result
-    const entry: PreviewEntry = {
-      data: result.data,
-      slug: meta.slug,
-      urlPath: meta.urlPath,
-      path: result.path,
-      entryType: meta.entryType,
-      entryId: meta.entryId,
     }
     const extras = await viewEntry.load({ entry, canopy, branch })
     // The record erases `view` to `extras?: never`, so it cannot check `load`'s result against the

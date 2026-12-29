@@ -189,10 +189,11 @@ export const CANOPY_META_DIR = '.canopy-meta'
 
 /**
  * Whether a repo-relative path from `git status` / `git ls-files` is {@link CANOPY_META_DIR}
- * or lies under it.
+ * or lies under it, in any case: a case-insensitive filesystem keeps them all in one directory.
  */
 export function isCanopyInternalPath(repoRelativePath: string): boolean {
-  return repoRelativePath === CANOPY_META_DIR || repoRelativePath.startsWith(`${CANOPY_META_DIR}/`)
+  const lowered = repoRelativePath.toLowerCase()
+  return lowered === CANOPY_META_DIR || lowered.startsWith(`${CANOPY_META_DIR}/`)
 }
 
 /**
