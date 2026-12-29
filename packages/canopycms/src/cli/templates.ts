@@ -39,7 +39,7 @@ export async function canopyContext(options: {
 
   const authImports =
     options.authProvider === 'clerk'
-      ? "import { createClerkAuthPlugin } from 'canopycms-auth-clerk'\nimport { createDevAuthPlugin } from 'canopycms-auth-dev'"
+      ? "import { editorAuthMode } from 'canopycms'\nimport { createClerkAuthPlugin } from 'canopycms-auth-clerk'\nimport { createDevAuthPlugin } from 'canopycms-auth-dev'"
       : "import { createDevAuthPlugin } from 'canopycms-auth-dev'"
 
   // SEC: never key auth on an env var alone — a missing/misspelled CANOPY_AUTH_MODE in a
@@ -61,7 +61,7 @@ export async function canopyContext(options: {
           '// the setting from `clerkOrganizationsAsGroups` in the CDK stack, which governs there;',
           '// keep the two equal.',
           'const authPlugin =',
-          "  config.server.mode === 'prod' || process.env.CANOPY_AUTH_MODE === 'clerk'",
+          "  editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'",
           '    ? createClerkAuthPlugin({ useOrganizationsAsGroups: false })',
           '    : createDevAuthPlugin()',
         ].join('\n')
@@ -90,6 +90,11 @@ export async function editPage(options: {
     options.authProvider === 'dev' ? 'edit-page-dev.tsx.template' : 'edit-page.tsx.template'
   const template = await readTemplate(templateName)
   return template.replace('{{CONFIG_IMPORT}}', options.configImport)
+}
+
+/** The Clerk provider for the editor subtree of a dual-build site. */
+export async function editLayout(): Promise<string> {
+  return readTemplate('edit-layout.tsx.template')
 }
 
 export async function aiConfig(): Promise<string> {

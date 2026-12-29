@@ -99,6 +99,7 @@ export async function init(options: InitOptions): Promise<void> {
     schemasTemplate,
     apiRoute,
     editPage,
+    editLayout,
     aiConfig,
     aiRoute,
     nextConfig,
@@ -172,6 +173,14 @@ export async function init(options: InitOptions): Promise<void> {
     await editPage({ configImport: configImportPath(appDir, 1), authProvider }),
     writeOpts,
   )
+  // Only for dual-build: a single-build site can put its ClerkProvider in the root layout.
+  if (authProvider === 'clerk' && staticBuild) {
+    await writeFile(
+      path.join(projectDir, appDir, 'edit/layout.server.tsx'),
+      await editLayout(),
+      writeOpts,
+    )
+  }
   if (ai) {
     await writeFile(path.join(projectDir, appDir, 'ai/config.ts'), await aiConfig(), writeOpts)
     // Use serverRouteExt: a dynamic route handler in the static export build breaks output:'export'
@@ -204,7 +213,9 @@ export async function init(options: InitOptions): Promise<void> {
         'Wrap your existing config by hand:',
         '',
         "  import { withCanopy } from 'canopycms-next/config'",
-        '  export default withCanopy(yourConfig)',
+        staticBuild
+          ? '  export default withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })'
+          : '  export default withCanopy(yourConfig)',
       ].join('\n'),
       'Manual step',
     )
@@ -252,7 +263,7 @@ export async function init(options: InitOptions): Promise<void> {
 
   const packages =
     authProvider === 'clerk'
-      ? 'canopycms canopycms-next canopycms-auth-clerk canopycms-auth-dev'
+      ? 'canopycms canopycms-next canopycms-auth-clerk canopycms-auth-dev @clerk/nextjs @clerk/backend'
       : 'canopycms canopycms-next canopycms-auth-dev'
 
   p.note(
@@ -262,6 +273,14 @@ export async function init(options: InitOptions): Promise<void> {
       '',
       '2. Customize ' + appDir + '/schemas.ts with your content schema',
       '',
+      ...(authProvider === 'clerk'
+        ? [
+            staticBuild
+              ? `   Clerk: set CLERK_PUBLISHABLE_KEY; ${appDir}/edit/layout.server.tsx reads it`
+              : '   Clerk: wrap your root layout in <ClerkProvider afterSignOutUrl="/edit">',
+            '',
+          ]
+        : []),
       '3. Run: npm run dev',
       '4. Visit: http://localhost:3000/edit',
       ...(staticBuild
@@ -425,7 +444,7 @@ export async function initDeployAws(options: InitDeployOptions): Promise<void> {
         [
           `Add dual build support to ${path.basename(configPath)}:`,
           '',
-          "  output: process.env.CANOPY_BUILD === 'cms' ? 'standalone' : 'export',",
+          '  export default withCanopy(yourConfig, { build: process.env.CANOPY_BUILD })',
         ].join('\n'),
         'Manual step',
       )

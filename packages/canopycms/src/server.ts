@@ -195,6 +195,16 @@ export type {
 } from './static'
 
 /**
+ * The save-time markdown safety check, for a content test or a pre-merge script: code and unsafe
+ * URLs in one entry's `markdown`/`mdx` fields and body, by field path. `fields` and `format` are the
+ * entry type's; `data` holds the body under the schema's body field name; pass the config's
+ * `mdxAllow` as `siteAllow`, or the result is not what the editor enforces.
+ */
+export { findMarkdownSafetyIssues } from './validation/markdown-safety'
+
+export type { MarkdownSafetyFinding, MarkdownSafetyIssue } from './validation/markdown-safety'
+
+/**
  * Start a chokidar-backed watcher for divergence between the dev working tree and the resolved
  * branch clone. Dev mode only.
  */

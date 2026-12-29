@@ -1,3 +1,4 @@
+import { editorAuthMode } from 'canopycms'
 import { createNextCanopy } from 'canopycms-next'
 import { stripTrailingSlashes } from 'canopycms/server'
 import { createClerkAuthPlugin } from 'canopycms-auth-clerk'
@@ -13,7 +14,7 @@ import { entrySchemaRegistry } from '../schemas'
 // CLERK_SECRET_KEY is read only where Clerk's backend API is called: the auth-cache
 // refresh (the worker in prod, lazily on the dev server in dev).
 const authPlugin =
-  config.server.mode === 'prod' || process.env.CANOPY_AUTH_MODE === 'clerk'
+  editorAuthMode(config.server.mode, process.env.CANOPY_AUTH_MODE) === 'clerk'
     ? createClerkAuthPlugin({ useOrganizationsAsGroups: true })
     : createDevAuthPlugin()
 
