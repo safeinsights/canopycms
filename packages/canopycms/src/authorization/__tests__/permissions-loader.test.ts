@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { loadPathPermissions, mutatePermissionsFile, ensurePermissionsFile } from '../permissions'
+import { resetReportedRulesForTests } from '../permissions/loader'
 import { unsafeAsPermissionPath } from '../test-utils'
 import { mockConsole } from '../../test-utils/console-spy'
 
@@ -53,6 +54,38 @@ describe('permissions loader', () => {
         path: 'content/partners/**',
         edit: { allowedGroups: ['partner-org'] },
       })
+    })
+
+    it('keeps a stored rule that a save would refuse, and reports it once', async () => {
+      const consoleSpy = mockConsole()
+      resetReportedRulesForTests()
+      const refused = ['content/{hr,legal}/**', 'content/*-*-*', `content/${'a'.repeat(65_600)}`]
+      await fs.writeFile(
+        path.join(testRoot, 'permissions.json'),
+        JSON.stringify({
+          updatedAt: new Date().toISOString(),
+          updatedBy: 'admin-user',
+          pathPermissions: [...refused, 'content/docs/**'].map((rule) => ({
+            path: rule,
+            edit: { allowedGroups: ['g'] },
+          })),
+        }),
+        'utf-8',
+      )
+
+      const first = await loadPathPermissions(testRoot, 'prod')
+      const second = await loadPathPermissions(testRoot, 'prod')
+
+      expect(first.map((rule) => rule.path)).toEqual([...refused, 'content/docs/**'])
+      expect(second).toEqual(first)
+      const warnings = consoleSpy
+        .all()
+        .warn.filter((line) => line.includes('stored permission rule'))
+      expect(warnings).toHaveLength(refused.length)
+      expect(warnings[0]).toContain('"content/{hr,legal}/**"')
+      expect(warnings[0]).toContain('PUT /permissions')
+      expect(warnings.every((line) => line.length < 600)).toBe(true)
+      consoleSpy.restore()
     })
 
     it('returns empty array when file does not exist', async () => {

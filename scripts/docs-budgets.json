@@ -78,7 +78,7 @@
     "CODEBASE_GUIDE.md": {
       "historyMarkers": 0,
       "maxSectionWords": 854,
-      "words": 4561
+      "words": 4610
     },
     "DEVELOPING.md": {
       "historyMarkers": 0,
@@ -88,7 +88,7 @@
     "README.md": {
       "historyMarkers": 0,
       "maxSectionWords": 4969,
-      "words": 17416
+      "words": 17509
     },
     "docs/concurrency.md": {
       "historyMarkers": 0,
@@ -128,7 +128,7 @@
     "packages/canopycms/src/authorization/AGENTS.md": {
       "historyMarkers": 0,
       "maxSectionWords": 51,
-      "words": 106
+      "words": 139
     },
     "packages/canopycms/src/build/AGENTS.md": {
       "historyMarkers": 0,

@@ -826,7 +826,7 @@ parse-versus-create-versus-cast conventions.
 **Location**: `packages/canopycms/src/api/validators.ts`
 
 - `branchNameSchema` → `BranchName`, git naming rules
-- `logicalPathSchema` → `LogicalPath`, no traversal, not a physical path
+- `logicalPathSchema` → `LogicalPath`, no traversal, not a physical path, 1,024 characters maximum, 255 per name
 - `contentIdSchema` → `ContentId`, 12-character Base58
 - `slugSchema` → `Slug`, lowercase and hyphens, 64 characters maximum
 - `permissionPathSchema` → `PermissionPath`, no traversal, from the authorization module
@@ -835,6 +835,8 @@ parse-versus-create-versus-cast conventions.
 `PermissionPath` is branded in `authorization/types.ts`, not in `paths/`. In production use
 `permissionPathSchema` or `parsePermissionPath`; in tests use `unsafeAsPermissionPath` from
 `authorization/test-utils.ts`.
+`permissionRuleProblem` (`authorization/validation.ts`) checks new rules on save
+(`api/permissions.ts`); `authorization/permissions/loader.ts` only logs stored rules it rejects.
 
 ## Validation Module
 
