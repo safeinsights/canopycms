@@ -12,6 +12,7 @@ import { RESERVED_GROUPS } from '../authorization'
 import { mockConsole } from '../test-utils/console-spy'
 import { SYSTEM_USER_ID } from '../system-users'
 import { listedBranchPath, plainBranchPath } from '../test-utils/branch-wire'
+import { draftStorageKey } from './hooks/useDraftManager'
 
 // Editor.tsx no longer wraps its own SWR cache (only CanopyEditor.tsx does,
 // via SWRProvider) -- these tests render <Editor> directly, so they need
@@ -94,7 +95,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  // Drafts persist under `canopycms:drafts:<branch>` and every test in this
+  // Drafts persist per user and branch and every test in this
   // file uses branch "main", so without this a draft written by one test would
   // be restored by the next one's mount.
   window.localStorage.clear()
@@ -106,11 +107,11 @@ const okJson = (data: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
+const signedInUser = { ok: true, status: 200, data: { userId: 'user-1', groups: [] } }
+
 /**
- * Read the persisted draft map for a branch, tolerating BOTH the legacy bare
- * `Record<contentId, FormValue>` shape and the current `{ v, drafts,
- * baseVersions }` envelope, so the assertion is about which entries have
- * drafts -- not about the serialization format.
+ * Read the persisted draft map for a branch, so the assertion is about which
+ * entries have drafts -- not about the serialization format.
  */
 /** Opens the content panel from the rail, unless it is open already. */
 const openContentPanel = () => {
@@ -119,13 +120,9 @@ const openContentPanel = () => {
 }
 
 const readPersistedDrafts = (branch: string): Record<string, unknown> => {
-  const raw = window.localStorage.getItem(`canopycms:drafts:${branch}`)
+  const raw = window.localStorage.getItem(draftStorageKey('user-1', branch))
   if (!raw) return {}
-  const parsed: unknown = JSON.parse(raw)
-  if (parsed && typeof parsed === 'object' && 'drafts' in parsed) {
-    return (parsed as { drafts: Record<string, unknown> }).drafts
-  }
-  return parsed as Record<string, unknown>
+  return (JSON.parse(raw) as { drafts: Record<string, unknown> }).drafts
 }
 
 describe('Editor integration', () => {
@@ -147,6 +144,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         // A real, unlocked branch -- NOT the 404 "no branch endpoint"
         // shorthand this test used before Change 1. `currentBranch` failing
@@ -333,6 +331,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         const branches = removed
           ? []
@@ -485,6 +484,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         return Promise.resolve(
           okJson({ ok: true, status: 200, data: { branches: [branch], defaultBranch: 'main' } }),
@@ -653,6 +653,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         return Promise.resolve(
           okJson({
@@ -794,6 +795,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         return Promise.resolve(
           okJson({
@@ -957,6 +959,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         return Promise.resolve(
           okJson({
@@ -1180,6 +1183,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         // A real, unlocked branch -- NOT the 404 "no branch endpoint"
         // shorthand this test used before Change 1. `currentBranch` failing
@@ -1362,13 +1366,18 @@ describe('Editor integration', () => {
     // Seed a pre-existing draft in localStorage, as if a previous session
     // left unsaved edits behind.
     window.localStorage.setItem(
-      'canopycms:drafts:main',
-      JSON.stringify({ def456ABC123: { title: 'Draft title from localStorage' } }),
+      draftStorageKey('user-1', 'main'),
+      JSON.stringify({
+        v: 2,
+        drafts: { def456ABC123: { title: 'Draft title from localStorage' } },
+        baseVersions: { def456ABC123: 100 },
+      }),
     )
 
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         // A real, unlocked branch -- NOT the 404 "no branch endpoint"
         // shorthand this test used before Change 1. `currentBranch` failing
@@ -1510,7 +1519,7 @@ describe('Editor integration', () => {
         expect(saveButton.getAttribute('aria-disabled')).toBeNull()
       })
     } finally {
-      window.localStorage.removeItem('canopycms:drafts:main')
+      window.localStorage.removeItem(draftStorageKey('user-1', 'main'))
     }
   })
 
@@ -1533,7 +1542,7 @@ describe('Editor integration', () => {
       type: 'entry',
     }
     window.localStorage.setItem(
-      'canopycms:drafts:main',
+      draftStorageKey('user-1', 'main'),
       JSON.stringify({
         v: 2,
         drafts: { def456ABC123: { title: 'Draft title from localStorage' } },
@@ -1544,6 +1553,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         // A real, unlocked branch -- NOT the 404 "no branch endpoint"
         // shorthand this test used before Change 1. `currentBranch` failing
@@ -1687,7 +1697,7 @@ describe('Editor integration', () => {
       expect(consoleSpy).toHaveErrored(/Load failed: 500/)
       expect(consoleSpy).toHaveErrored(/hasn't finished loading/)
     } finally {
-      window.localStorage.removeItem('canopycms:drafts:main')
+      window.localStorage.removeItem(draftStorageKey('user-1', 'main'))
       consoleSpy.restore()
     }
   })
@@ -1715,6 +1725,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         return branchesAnswered.then(() =>
           okJson({
@@ -1893,6 +1904,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         return Promise.resolve(okJson({ ok: false, status: 500 }, 500))
       }
@@ -2065,6 +2077,7 @@ describe('Editor integration', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         return Promise.resolve(
           okJson({
@@ -2482,6 +2495,7 @@ describe('branches-fetch failure recovery', () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
       if (url.endsWith('/api/canopycms/branches')) {
         branchCalls += 1
         // Fail the FIRST fetch only: the retry must be able to succeed, or
@@ -2571,6 +2585,7 @@ describe('branches-fetch failure recovery', () => {
       vi.fn((input: RequestInfo | URL) => {
         const url =
           typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
         if (url.endsWith('/api/canopycms/branches')) {
           return Promise.resolve(okJson({ ok: true, status: 200, data: { branches: [] } }))
         }
@@ -2640,6 +2655,7 @@ describe('preview pane', () => {
       vi.fn((input: RequestInfo | URL) => {
         const url =
           typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.endsWith('/whoami')) return Promise.resolve(okJson(signedInUser))
         if (url.endsWith('/api/canopycms/branches')) {
           return Promise.resolve(
             okJson({

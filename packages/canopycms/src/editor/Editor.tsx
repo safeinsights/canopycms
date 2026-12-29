@@ -113,7 +113,6 @@ import type { EntryConflictChoice, MergeConflictListItem } from '../api/merge-co
 import type { FieldConflict } from './conflict-cards'
 import { placeOf } from './conflict-choices'
 import type { EntryChoiceRefusal } from './components/ConflictsGroup'
-import { findBodyFieldName } from '../utils/body-field'
 import { entryConflictNotice } from './conflict-notice'
 import type {
   EntryChangesSubject,
@@ -362,6 +361,13 @@ const EditorContent: React.FC<EditorProps> = ({
   // Read as a create finishes: the drawer, while open, says so itself.
   const branchManagerOpenRef = useRef(branchManagerOpen)
   branchManagerOpenRef.current = branchManagerOpen
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   // The Share dialog opened from the top bar or a create's toast, kept after closing so it can exit.
   const [barShare, setBarShare] = useState<{
     /** The branch as it was when opened; the listing's copy stands in once it has one. */
@@ -828,6 +834,7 @@ const EditorContent: React.FC<EditorProps> = ({
     draftStorageFailed,
     applySubmitStamps,
   } = useDraftManager({
+    userId: userContext?.userId,
     branchName: branchNameState,
     selectedPath,
     currentEntry,
@@ -2029,11 +2036,7 @@ const EditorContent: React.FC<EditorProps> = ({
       const value = id && (draftsRef.current[id] ?? loadedValuesRef.current[id])
       const schema = currentEntry?.schema
       if (!value || !schema) return
-      const bodyField =
-        currentEntry.format === 'md' || currentEntry.format === 'mdx'
-          ? findBodyFieldName(schema)
-          : undefined
-      const at = canopyPathOf(value, placeOf(field), bodyField)
+      const at = canopyPathOf(value, placeOf(field))
       const target = at && findFieldTarget(formatCanopyPath(at))
       if (target) focusFieldTarget(target.element)
     })
@@ -2431,7 +2434,10 @@ const EditorContent: React.FC<EditorProps> = ({
               message: answer.error ?? 'Couldn’t restore this entry. Try again.',
             }
           }
+          // Unmounted, as when the user changes, it must raise no toast naming this entry.
+          if (!mountedRef.current) return undefined
           const entries = await refreshEntries(branch).catch(() => undefined)
+          if (!mountedRef.current) return undefined
           void branchChanges.reload()
           if (answer?.ok && answer.data?.warning) {
             notifications.show({ message: answer.data.warning, color: 'yellow' })

@@ -16,6 +16,7 @@ import { normalizeFilesystemPath } from '../paths/normalize'
 import { humanizeName, schemaLabel } from './schema-label'
 import { computeEntryUrl, isIndexSlug } from '../utils/entry-url'
 import { titleFieldPath } from '../utils/title-field'
+import { findBodyFieldName } from '../utils/body-field'
 import { isDataOnlyFormat } from '../utils/format'
 import {
   isAbsoluteUrl,
@@ -231,7 +232,14 @@ export const buildPreviewSrc = (
   return appendBranch(shaped, context.branchName)
 }
 
-export const normalizeContentPayload = (raw: unknown): FormValue => {
+/**
+ * A content read or write response as the form holds it: the entry's data, with an md/mdx body under
+ * the name of the schema's body field (`findBodyFieldName`), where the form renders it.
+ */
+export const normalizeContentPayload = (
+  raw: unknown,
+  fields: readonly FieldConfig[],
+): FormValue => {
   const candidate = raw as Record<string, unknown> | undefined
   const data =
     candidate && 'format' in candidate && 'data' in candidate
@@ -241,19 +249,15 @@ export const normalizeContentPayload = (raw: unknown): FormValue => {
     const format = data.format as ContentFormat
     const payloadData = (data.data as Record<string, unknown>) ?? {}
     if (isDataOnlyFormat(format)) return payloadData
-    return {
-      ...payloadData,
-      body:
-        typeof (data as Record<string, unknown>).body === 'string'
-          ? (data as Record<string, unknown>).body
-          : '',
-    }
+    const { body } = data as Record<string, unknown>
+    return { ...payloadData, [findBodyFieldName(fields)]: typeof body === 'string' ? body : '' }
   }
   return (data as FormValue) ?? {}
 }
 
+/** What a save sends for a form value: `normalizeContentPayload`'s inverse. */
 export const buildWritePayload = (
-  entry: { collectionPath?: string; slug?: string; format?: ContentFormat },
+  entry: { format?: ContentFormat; schema: readonly FieldConfig[] },
   value: FormValue,
 ) => {
   if (!entry.format) return value
@@ -263,7 +267,7 @@ export const buildWritePayload = (
       data: value,
     }
   }
-  const { body, ...rest } = value
+  const { [findBodyFieldName(entry.schema)]: body, ...rest } = value
   return {
     format: entry.format,
     data: rest,

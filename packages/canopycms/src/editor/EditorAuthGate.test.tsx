@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { notifications } from '@mantine/notifications'
+import { notifications, notificationsStore } from '@mantine/notifications'
 import useSWR from 'swr'
 
 import type { EditorSessionObserverProps, EditorSignInProps } from '../config'
@@ -64,7 +64,19 @@ const fetchMock = vi.fn(async (url: string) => {
   } as unknown as Response
 })
 
+/** Answers the next whoami with `reply`, once released. */
+const holdNextWhoami = (reply: Reply) => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  whoamiQueue.push({ ...reply, until: held })
+  return { release }
+}
+
+const toastTexts = () =>
+  notificationsStore.getState().notifications.map(({ title, message }) => title ?? message)
+
 beforeEach(() => {
+  notifications.clean()
   whoamiReply = signedInAs('alice')
   whoamiQueue = []
   otherReply = ok
@@ -385,6 +397,175 @@ describe('EditorAuthGate', () => {
     })
   })
 
+  describe('on returning to a mounted editor', () => {
+    async function mountWithEdit() {
+      renderGate()
+      await screen.findByTestId('probe-user')
+      fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'unsaved edit' } })
+    }
+    const draftText = () => (screen.getByLabelText('draft') as HTMLInputElement).value
+    const restoredFromBackButton = () =>
+      Object.assign(new Event('pageshow'), { persisted: true }) as Event
+
+    // Longer than the wait for a provider to renew its session.
+    const findOverlay = () => screen.findByTestId('canopy-sign-in-overlay', {}, { timeout: 3000 })
+
+    it.each([
+      ['window focus', () => fireEvent.focus(window)],
+      ['tab visibility', () => fireEvent(document, new Event('visibilitychange'))],
+      ['the Back button', () => fireEvent(window, restoredFromBackButton())],
+    ])('remounts for a user another tab signed in, on %s', async (_name, comeBack) => {
+      await mountWithEdit()
+      whoamiReply = signedInAs('bob')
+      comeBack()
+
+      await waitFor(() => expect(screen.getByTestId('probe-user').textContent).toBe('bob'))
+      expect(draftText()).toBe('')
+    })
+
+    it('keeps the editor when the user is the same or the check gets no answer', async () => {
+      await mountWithEdit()
+      for (const reply of [signedInAs('alice'), unavailable, { status: 0, networkError: true }]) {
+        const before = calls.whoami
+        whoamiReply = reply
+        fireEvent.focus(window)
+        await waitFor(() => expect(calls.whoami).toBe(before + 1))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(screen.getByTestId('probe-user').textContent).toBe('alice')
+        expect(draftText()).toBe('unsaved edit')
+      }
+    })
+
+    it.each([
+      ['its own client', false],
+      ['an injected client', true],
+    ])(
+      'overlays sign-in, keeping the edits, when another tab signed out (%s)',
+      async (_n, injected) => {
+        renderGate(
+          injected
+            ? { client: createApiClient({ fetch: fetchMock as unknown as typeof fetch }) }
+            : {},
+        )
+        await screen.findByTestId('probe-user')
+        fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'unsaved edit' } })
+        whoamiReply = unauthorized
+        fireEvent.focus(window)
+
+        await findOverlay()
+        expect(draftText()).toBe('unsaved edit')
+        expect(screen.getByTestId('rejected').textContent).toBe('false')
+      },
+    )
+
+    it('shows no sign-in for a session the provider renews on return', async () => {
+      await mountWithEdit()
+      whoamiQueue.push(unauthorized)
+      fireEvent.focus(window)
+      await waitFor(() => expect(calls.whoami).toBe(2))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(screen.queryByTestId('canopy-sign-in-overlay')).toBeNull()
+
+      await waitFor(() => expect(calls.whoami).toBe(3), { timeout: 3000 })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(screen.queryByTestId('canopy-sign-in-overlay')).toBeNull()
+      expect(draftText()).toBe('unsaved edit')
+    })
+
+    it('asks once for a burst of refusals', async () => {
+      await mountWithEdit()
+      const slow = holdNextWhoami(signedInAs('bob'))
+      otherReply = {
+        status: 412,
+        body: { ok: false, status: 412, code: 'EDITOR_USER_MISMATCH', error: 'other user' },
+      }
+      const before = calls.other
+      for (let i = 0; i < 3; i++) fireEvent.click(screen.getByText('call api'))
+      await waitFor(() => expect(calls.other).toBe(before + 3))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(calls.whoami).toBe(2)
+      slow.release()
+      await waitFor(() => expect(screen.getByTestId('probe-user').textContent).toBe('bob'))
+    })
+
+    it('takes only the latest answer, whatever order they arrive in', async () => {
+      await mountWithEdit()
+      const slow = holdNextWhoami(signedInAs('bob'))
+      fireEvent.focus(window)
+      fireEvent.focus(window)
+      await waitFor(() => expect(calls.whoami).toBe(3))
+      slow.release()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(screen.getByTestId('probe-user').textContent).toBe('alice')
+      expect(draftText()).toBe('unsaved edit')
+    })
+
+    it('ignores a sign-in answer overtaken by a later sign-in', async () => {
+      await mountWithEdit()
+      whoamiReply = unauthorized
+      fireEvent.focus(window)
+      await findOverlay()
+
+      const slow = holdNextWhoami(signedInAs('alice'))
+      fireEvent.click(screen.getByText('report signed in'))
+      whoamiReply = signedInAs('bob')
+      fireEvent.click(screen.getByText('report signed in'))
+      await waitFor(() => expect(screen.getByTestId('probe-user').textContent).toBe('bob'))
+      slow.release()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(screen.getByTestId('probe-user').textContent).toBe('bob')
+    })
+
+    it("sends the editor's requests as its user, and asks who is signed in when one is refused", async () => {
+      await mountWithEdit()
+      fireEvent.click(screen.getByText('call api'))
+      const sent = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit]
+      expect(sent[1].headers).toMatchObject({ 'x-canopy-editor-user': 'alice' })
+
+      whoamiReply = signedInAs('bob')
+      otherReply = {
+        status: 412,
+        body: { ok: false, status: 412, code: 'EDITOR_USER_MISMATCH', error: 'other user' },
+      }
+      fireEvent.click(screen.getByText('call api'))
+      await waitFor(() => expect(screen.getByTestId('probe-user').textContent).toBe('bob'))
+    })
+
+    it("clears the previous user's toasts and says why the editor changed", async () => {
+      await mountWithEdit()
+      act(() => void notifications.show({ message: 'About an entry of Alice', autoClose: false }))
+      whoamiReply = signedInAs('bob')
+      fireEvent.focus(window)
+
+      await waitFor(() => expect(toastTexts()).toEqual(['Signed in as a different user']))
+    })
+
+    it('says nothing when the user changed through its own sign-in UI', async () => {
+      await mountWithEdit()
+      whoamiReply = unauthorized
+      fireEvent.focus(window)
+      await findOverlay()
+      act(() => void notifications.show({ message: 'About an entry of Alice', autoClose: false }))
+
+      whoamiReply = signedInAs('bob')
+      fireEvent.click(screen.getByText('report signed in'))
+      await waitFor(() => expect(screen.getByTestId('probe-user').textContent).toBe('bob'))
+      expect(toastTexts()).toEqual([])
+    })
+
+    it('leaves the check to the sign-in flow while signed out', async () => {
+      await mountWithEdit()
+      whoamiReply = unauthorized
+      fireEvent.focus(window)
+      await findOverlay()
+
+      const before = calls.whoami
+      fireEvent.focus(window)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(calls.whoami).toBe(before)
+    })
+  })
+
   describe('when the editor was built for the other mode than the server runs', () => {
     it('blocks with both modes and the build variable instead of offering sign-in', async () => {
       whoamiReply = modeMismatch('dev')
@@ -436,7 +617,9 @@ describe('EditorAuthGate', () => {
 
   describe('when the provider reports who is signed in', () => {
     let report: (userId: string | null | undefined) => void
+    let reportNow: (userId: string | null | undefined) => void
     const Observer = ({ onUserChange }: EditorSessionObserverProps) => {
+      reportNow = onUserChange
       report = (userId) => act(() => onUserChange(userId))
       return null
     }
@@ -753,6 +936,76 @@ describe('EditorAuthGate', () => {
       report('carol')
       await screen.findByTestId('canopy-sign-in-screen')
       expect(screen.getByTestId('rejected').textContent).toBe('false')
+    })
+
+    it('closes for a user the server names and the provider does not, until both name them', async () => {
+      await mountAsAlice()
+      whoamiReply = signedInAs('bob')
+      fireEvent.focus(window)
+      await screen.findByText(/answered for a different user/)
+      expectNoEditor()
+
+      report('bob')
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
+      expect(toastTexts()).toEqual(['Signed in as a different user'])
+    })
+
+    it('says why the editor changed when the provider reports a switch made elsewhere', async () => {
+      await mountAsAlice()
+      whoamiReply = signedInAs('bob')
+      report('bob')
+      await screen.findByTestId('probe-user')
+      expect(toastTexts()).toEqual(['Signed in as a different user'])
+    })
+
+    it('still checks the next user when the page is focused as their report lands', async () => {
+      await mountAsAlice()
+      whoamiReply = signedInAs('bob')
+      act(() => {
+        reportNow('bob')
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect((await screen.findByTestId('probe-user')).textContent).toBe('bob')
+    })
+
+    it('keeps the toasts up while only the groups change', async () => {
+      await mountAsAlice()
+      whoamiReply = signedInAs('bob')
+      report('bob')
+      await screen.findByTestId('probe-user')
+      whoamiReply = {
+        status: 200,
+        body: { ok: true, status: 200, data: { userId: 'bob', groups: ['g'] } },
+      }
+      const asked = calls.whoami
+      fireEvent.focus(window)
+      await waitFor(() => expect(calls.whoami).toBe(asked + 1))
+      await settle()
+      expect(toastTexts()).toEqual(['Signed in as a different user'])
+    })
+
+    it('says why the editor changed though the closed one gets a late 401', async () => {
+      await mountAsAlice()
+      const late = held(unauthorized)
+      otherReply = late.reply
+      fireEvent.click(screen.getByText('call api'))
+      const answer = held(signedInAs('bob'))
+      whoamiQueue = [answer.reply]
+      report('bob')
+      await late.release()
+      expect(screen.queryByTestId('canopy-sign-in-screen')).toBeNull()
+      await answer.release()
+      await screen.findByTestId('probe-user')
+      expect(toastTexts()).toEqual(['Signed in as a different user'])
+    })
+
+    it('says nothing after a sign-out and a sign-in at its own screen', async () => {
+      await mountAsAlice()
+      report(null)
+      whoamiReply = signedInAs('bob')
+      fireEvent.click(screen.getByText('report signed in'))
+      await screen.findByTestId('probe-user')
+      expect(toastTexts()).toEqual([])
     })
 
     it("clears the last editor's toasts before the next one opens", async () => {

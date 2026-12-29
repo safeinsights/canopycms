@@ -973,6 +973,15 @@ export function useBranchManager(options: UseBranchManagerOptions): UseBranchMan
    * plain message and a reload. A 409 means the branch left review, or for Approve that its last
    * submit didn't finish (see `showLeftReview`, which shows the server's reason either way).
    */
+  // A refusal can quote the reviewer's note, which the next user's editor must not show.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   const reportReviewFailure = async (
     err: unknown,
     kind: ReviewKind,
@@ -988,6 +997,7 @@ export function useBranchManager(options: UseBranchManagerOptions): UseBranchMan
       afterUnanswered?: (fresh: BranchesData | undefined) => void
     },
   ) => {
+    if (!mountedRef.current) return
     if (err instanceof BranchMovedError) {
       // A listing that fails, or leaves the branch out, pins none for now.
       void pinThenReread(branch, await reloadBranches()).catch(console.error)

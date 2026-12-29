@@ -1,7 +1,7 @@
 # Editor UX guidelines
 
 The standard for every change to the editor (`packages/canopycms/src/editor/`).
-[Enforcement](#enforcement) lists what checks it.
+[Enforcement](#enforcement) lists its checks.
 
 ## Vocabulary
 
@@ -91,7 +91,8 @@ from `packages/canopycms/src/editor/branch-lock.ts`.
 Never open a modal from a modal, though one may open over a drawer. A popover anchored to a field never covers its input; a short field's opens below it
 (`packages/canopycms/src/editor/comments/popover-placement.ts`). Don't toast what is already visible, such as an inline "Saved". Toasts sit opposite the rail (`Notifications` in
 `packages/canopycms/src/editor/theme.tsx`); one with an action pauses while hovered or focused
-(`UndoToastMessage`). An error that needs action stays until dismissed.
+(`UndoToastMessage`). An error that needs action stays until dismissed. When the
+user changes, clear their toasts; announce a change made elsewhere, naming no one.
 
 ## Destructive actions
 
@@ -240,8 +241,7 @@ filled: other badges, icons and indicators take their colour's light variant.
   Anyone who may open a branch receives its whole list; only admins and reviewers see emails.
 - An avatar beside a name has empty `alt`. One showing only initials (`personInitials`) is
   hidden from assistive tech, with the person's name as visually hidden text.
-- Pickers leave out admins, whom their role admits. A read-only stand-in for a control says
-  who may act.
+- Pickers leave out admins, whom their role admits. A read-only stand-in says who may act.
 
 ## Shell regions
 
@@ -250,7 +250,7 @@ all or the way forward, Submit or Withdraw, split below `md`), **rail** (Content
 branch is open, Media, a divider, the layout toggle; Settings and Account below), **panel**
 (content tree: docked, in the stacked form row, or over the form), **main** (entry header, keeping
 Save above a maximized preview; preview and form) and **overlays** (drawers, modals, toasts).
-Regions are layout only. New UI joins an existing region; adding one is a design decision.
+New UI joins an existing region; adding one is a design decision.
 `trailing` may lead with the branch's sharing control. Switch branch… and a locked branch's New branch…
 open the Branches drawer. Unsaved is one dot (`UnsavedMark`), also
 on Content while its panel is closed.
@@ -264,5 +264,4 @@ on Content while its panel is closed.
   suppressions in `scripts/a11y-suppressions.json`; `pnpm lint` shows the same rules as
   warnings. After a fix, run `pnpm lint:a11y --prune-suppressions`.
 - The `ux-review` agent ([.claude/agents/ux-review.md](../.claude/agents/ux-review.md)) checks
-  a diff against this page, renders its Storybook stories and walks the flow in
-  `apps/example1`.
+  diffs against this page, stories and `apps/example1`.

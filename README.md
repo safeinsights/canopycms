@@ -174,7 +174,7 @@ Edit `{appDir}/schemas.ts` with your content types. See [Schema Registry and Ref
 
 ### 5. Protect editor routes
 
-The CMS protects itself, with or without middleware. The API authenticates every request, and signed-out users get your auth provider's sign-in screen instead of the editor. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own as `editor.SignInComponent` (it receives `EditorSignInProps`).
+The CMS protects itself, with or without middleware. The API authenticates every request, and signed-out users get your auth provider's sign-in screen instead of the editor. `useClerkAuthConfig()` supplies Clerk's sign-in and `useDevAuthConfig()` a user picker. Another provider supplies its own as `editor.SignInComponent` (`EditorSignInProps`).
 
 `init` generates the same passthrough `middleware.ts` for every auth mode, matching `/edit` and `/api/canopycms`. It carries `clerkMiddleware` (the snippet below) as a comment, to swap in if you want the edge check.
 
@@ -184,7 +184,7 @@ To customize Clerk's sign-in, override it at module scope: `SignInComponent: (p)
 
 Clerk's account button (`<UserButton>`) goes to `/` after sign-out unless your `<ClerkProvider>` sets `afterSignOutUrl="/edit"`, as the dual-build layout from `init` does. With no `editor.AccountComponent`, the editor's own Sign out button calls `onLogoutClick`, which returns to the editor; `useClerkAuthConfig({ afterSignOutUrl })` changes where.
 
-When the signed-in user changes or signs out (the account button, an ended session or, with Clerk, another tab), the editor is removed from the page at once, before any request. It reopens only for someone the server accepts. Unsaved field edits stay in the browser. `useClerkAuthConfig()` and `useDevAuthConfig()` supply this. Another provider does so with `editor.SessionObserver`, a component that renders nothing and calls its `onUserChange` prop on every change: with the user id, `null` when nobody is signed in, or `undefined` while it is loading or signing someone out. Without one, a sign-out shows only when the API next refuses a request, and sign-in then overlays the open editor.
+When the signed-in user changes or signs out (the account button, an ended session or, with Clerk, another tab), the editor is removed from the page at once, before any request. It reopens only for someone the server accepts. Unsaved field edits stay in the browser, for that user alone. `useClerkAuthConfig()` and `useDevAuthConfig()` supply this. Another provider does so with `editor.SessionObserver`, a component that renders nothing and calls its `onUserChange` prop on every change: with the user id, `null` when nobody is signed in, or `undefined` while it is loading or signing someone out. Without one, a sign-out shows only when the API next refuses a request, and sign-in then overlays the open editor.
 
 `middleware.ts` is written into the **parent of your app directory**, not always the project root, because Next.js only loads middleware from there: with `--app-dir src/app` it is `src/middleware.ts`. Move it alongside the app directory if you move that later. If you change auth providers, see the note under [Adopter Touchpoints](#adopter-touchpoints-summary).
 

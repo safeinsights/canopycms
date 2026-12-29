@@ -123,6 +123,44 @@ describe('EntryChangesDrawer undo', () => {
     expect(within(title).getByTestId('entry-change-undone').textContent).toBe('')
   })
 
+  it('undoes a body the base held under another field name', async () => {
+    const values: Array<Record<string, unknown>> = []
+    const md = (bodyFieldName: string, body: string) => ({
+      format: 'md' as const,
+      entryType: 'post',
+      data: { title: 'Hello' },
+      body,
+      bodyFieldName,
+    })
+    render(
+      <Harness
+        subject={{
+          ...subject,
+          fields: [
+            { name: 'title', type: 'string', label: 'Title' },
+            { name: 'text', type: 'markdown', label: 'Text', isBody: true },
+          ],
+        }}
+        state={{
+          data: {
+            before: md('content', 'Base prose'),
+            after: md('text', 'New prose'),
+            mergeBaseSha: 'a'.repeat(40),
+          },
+          error: undefined,
+          isValidating: false,
+          reload: vi.fn(),
+        }}
+        initial={{ title: 'Hello', text: 'New prose' }}
+        onValue={(v) => values.push(v)}
+      />,
+    )
+    const text = await card('Text')
+    expect(within(await dialog()).getAllByTestId('entry-change-card')).toHaveLength(1)
+    await userEvent.click(within(text).getByRole('button', { name: 'Undo change to Text' }))
+    expect(values.at(-1)).toEqual({ title: 'Hello', text: 'Base prose' })
+  })
+
   it('keeps undo from a change with unsaved edits, saying why', async () => {
     const onValue = vi.fn()
     render(<Harness initial={{ ...after, title: 'Typed' }} onValue={onValue} />)
