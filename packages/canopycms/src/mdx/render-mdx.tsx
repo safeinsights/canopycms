@@ -68,7 +68,7 @@ function DefaultPlaceholder({ issues }: MdxPlaceholderProps) {
 /** `remark-mdx` without its serializer: the MDX syntax for `remark-parse`. */
 function mdxSyntax(this: Processor) {
   const data = this.data()
-  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), boundedMdxjs()]
+  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), boundedMdxjs({ readEsm: false })]
   data.fromMarkdownExtensions = [...(data.fromMarkdownExtensions ?? []), mdxFromMarkdown()]
 }
 

@@ -51,7 +51,9 @@ import {
   assertReadable,
   assertReasonable,
   assertReferencesFit,
+  readingBudget,
 } from './mdx-limits'
+import type { ReadingBudget } from './mdx-limits'
 import { collectDefinitions, nodeIssues } from './mdx-node-policy'
 import type { MdNode, MdxIssue } from './mdx-node-policy'
 import { boundedMdxjs } from './mdx-syntax'
@@ -80,8 +82,16 @@ function checkNode(
   return issues
 }
 
-function parse(source: string, dialect: MarkdownDialect, withGfm: boolean): MdNode {
-  const extensions = [...(withGfm ? [gfm()] : []), ...(dialect === 'mdx' ? [boundedMdxjs()] : [])]
+function parse(
+  source: string,
+  dialect: MarkdownDialect,
+  withGfm: boolean,
+  budget: ReadingBudget,
+): MdNode {
+  const extensions = [
+    ...(withGfm ? [gfm()] : []),
+    ...(dialect === 'mdx' ? [boundedMdxjs({ budget, readEsm: false })] : []),
+  ]
   const mdastExtensions = [
     ...(withGfm ? [gfmFromMarkdown()] : []),
     ...(dialect === 'mdx' ? [mdxFromMarkdown()] : []),
@@ -97,23 +107,30 @@ export function findUnsafeMarkdown(
   source: string,
   dialect: MarkdownDialect,
   allow: ResolvedMdxAllowlist = resolveMdxAllowlist(undefined, undefined),
+  budget: ReadingBudget = readingBudget(),
 ): MarkdownSafetyIssue[] {
   // Line endings are not part of what MDX compiles, and a save may turn CRLF into LF.
   const field = source.replace(/\r\n?/g, '\n')
   // The same text runs differently as markdown and as MDX, and a field may hold only what its own
   // allowlist accepts, so both are part of the key.
   const key = `${dialect}\0${allowlistIdentity(allow)}\0${field}`
+  // Keyed: a stored field over a limit must not keep the rest of its entry from saving.
+  const unread = (err: TooMuchToReadError): MarkdownSafetyIssue[] => [
+    { message: `This body cannot be checked: ${err.message}`, key },
+  ]
+  try {
+    assertReadable(field, budget)
+  } catch (err: unknown) {
+    if (err instanceof TooMuchToReadError) return unread(err)
+    throw err
+  }
   const parses: MarkdownSafetyIssue[][] = []
   for (const withGfm of [false, true]) {
     let tree: MdNode
     try {
-      assertReadable(field)
-      tree = parse(field, dialect, withGfm)
+      tree = parse(field, dialect, withGfm, budget)
     } catch (err: unknown) {
-      // Keyed: a stored body over the limit must not keep the rest of its entry from saving.
-      if (err instanceof TooMuchToReadError) {
-        return [{ message: `This body cannot be checked: ${err.message}`, key }]
-      }
+      if (err instanceof TooMuchToReadError) return unread(err)
       return [
         { message: `This MDX does not parse, so it cannot be checked: ${getErrorMessage(err)}` },
       ]
@@ -153,12 +170,13 @@ function findInValue(
   fieldPath: string,
   value: unknown,
   { dialect, allow }: MarkdownPolicy,
+  budget: ReadingBudget,
 ): MarkdownSafetyFinding[] {
   const values = Array.isArray(value) ? value : [value]
   const findings: MarkdownSafetyFinding[] = []
   values.forEach((item, index) => {
     if (typeof item !== 'string' || item === '') return
-    const issues = findUnsafeMarkdown(item, dialect, allow)
+    const issues = findUnsafeMarkdown(item, dialect, allow, budget)
     if (issues.length === 0) return
     findings.push({
       fieldPath: Array.isArray(value) ? `${fieldPath}[${index}]` : fieldPath,
@@ -183,19 +201,21 @@ export function findMarkdownSafetyIssues(
   const hasBody = format === 'md' || format === 'mdx'
   const bodyName = hasBody ? findBodyFieldName(fields) : undefined
   const findings: MarkdownSafetyFinding[] = []
+  const budget = readingBudget()
 
   if (hasBody && bodyName !== undefined) {
     const found = flattenGroupFields(fields).find((field) => field.name === bodyName)
     const bodyField = found !== undefined && isMarkdownField(found) ? found : undefined
     const policy = markdownPolicyOf(bodyField, siteAllow, format)
-    if (policy !== undefined) findings.push(...findInValue(bodyName, data[bodyName], policy))
+    if (policy !== undefined)
+      findings.push(...findInValue(bodyName, data[bodyName], policy, budget))
   }
 
   findings.push(
     ...traverseFields<MarkdownSafetyFinding>(fields, data, ({ field, value, path }) => {
       if (path === bodyName || !isMarkdownField(field)) return []
       const policy = markdownPolicyOf(field, siteAllow)
-      return policy === undefined ? [] : findInValue(path, value, policy)
+      return policy === undefined ? [] : findInValue(path, value, policy, budget)
     }),
   )
   return findings

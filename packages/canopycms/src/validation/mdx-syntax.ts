@@ -1,17 +1,17 @@
 /**
- * The MDX syntax as the save check and `mdx/` read it: within a bound, since acorn starts an
- * unfinished `{…}` again from its beginning at every `}` inside it, and with `import`/`export` left
- * unread, since the policy refuses both whatever they hold.
+ * The MDX syntax, read within a bound: acorn starts an unfinished `{…}` again from its beginning at
+ * every `}` inside it, and an unfinished `import` or `export` at every blank line.
  */
 
 import { Parser } from 'acorn'
 import acornJsx from 'acorn-jsx'
 import { mdxjs } from 'micromark-extension-mdxjs'
 
-import { TooMuchToReadError } from './mdx-limits'
+import { TooMuchToReadError, readingBudget } from './mdx-limits'
+import type { ReadingBudget } from './mdx-limits'
 
-/** Characters of `{…}` one parse may read, counting each time one is read again. */
-const MAX_CODE_READ = 10_000_000
+/** Lines of one piece of code: the MDX syntax looks among them for the place of each thing in it. */
+const MAX_CODE_LINES = 2_000
 
 const JsxParser = Parser.extend(acornJsx())
 
@@ -22,18 +22,35 @@ class StopReadingError extends TooMuchToReadError {
   }
 }
 
-/** The syntax for one parse: what it has read is counted from the call. */
-export function boundedMdxjs(): ReturnType<typeof mdxjs> {
-  let read = 0
+interface BoundedSyntaxOptions {
+  budget?: ReadingBudget
+  /**
+   * False leaves `import` and `export` unread, for a caller that refuses both whatever they hold.
+   * Such a block then ends at its first blank line.
+   */
+  readEsm: boolean
+}
+
+/** `mdxjs()`, which throws a `TooMuchToReadError` once `budget` is spent. */
+export function boundedMdxjs({
+  budget = readingBudget(),
+  readEsm,
+}: BoundedSyntaxOptions): ReturnType<typeof mdxjs> {
+  const spend = (code: string) => {
+    budget.code -= code.length
+    if (budget.code < 0 || code.split('\n').length > MAX_CODE_LINES) {
+      throw new StopReadingError('its {…} values are too long. Shorten them, or split them up')
+    }
+  }
   return mdxjs({
     acorn: {
-      // An empty program ends the block at its first blank line, as a whole one would.
-      parse: (_code, options) => Parser.parse('', options),
+      parse(code, options) {
+        if (!readEsm) return Parser.parse('', options)
+        spend(code)
+        return JsxParser.parse(code, options)
+      },
       parseExpressionAt(code, at, options) {
-        read += code.length
-        if (read > MAX_CODE_READ) {
-          throw new StopReadingError('its {…} values are too long. Shorten them, or split them up')
-        }
+        spend(code)
         return JsxParser.parseExpressionAt(code, at, options)
       },
     },
