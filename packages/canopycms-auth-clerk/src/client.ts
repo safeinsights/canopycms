@@ -19,8 +19,8 @@ export interface ClerkAuthConfigOptions {
  * Clerk's auth handlers and components for the editor, with or without
  * `clerkMiddleware`. Customize sign-in: `SignInComponent: (p) => <ClerkSignIn {...p} … />`.
  *
- * The account button, Clerk's `<UserButton>`, follows only your `<ClerkProvider>`'s
- * `afterSignOutUrl`: set it to the editor's URL. `onLogoutClick` needs no `AccountComponent`.
+ * The account button, Clerk's `<UserButton>`, signs out to your `<ClerkProvider>`'s
+ * `afterSignOutUrl`: set it to the editor's URL. `onLogoutClick` runs only with no `AccountComponent`.
  *
  * @example
  * ```tsx

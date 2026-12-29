@@ -15,7 +15,7 @@
  *   different user the editor and its cache remount, because the SWRProvider is keyed by user id.
  * - The provider's `SessionObserver` can close the editor before any request: it unmounts when the
  *   provider starts changing the session or reports another user, or none, so nobody reads the last
- *   person's screen. While the provider reports nobody, only its own sign-in report can reopen it.
+ *   person's screen. While the provider reports nobody, only a new user or its sign-in report reopens it.
  *   A `whoami` answer asked for before the change is dropped. Field edits stay in localStorage.
  * - A re-check that fails for a non-auth reason keeps the sign-in UI up with the error and Retry,
  *   so a provider that has already reported sign-in is never left waiting on nothing.
@@ -160,7 +160,7 @@ export function EditorAuthGate({
   const asking = useRef(0)
   /** The provider's last word, once it has given one; `undefined` is a change under way. */
   const provider = useRef<{ userId: string | null | undefined } | null>(null)
-  /** A provider's sign-in report whose answer is still due; a session change must not lose it. */
+  /** A provider's sign-in report whose answer is still due; a change of user must not lose it. */
   const signInReported = useRef(false)
 
   const check = useCallback(

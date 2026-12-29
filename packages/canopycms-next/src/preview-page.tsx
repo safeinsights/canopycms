@@ -152,7 +152,7 @@ export function createPreviewPageFor(
 ): (props: PreviewPageProps) => Promise<ReactElement> {
   return async function CanopyPreviewPage({ params, searchParams }) {
     // Imported here, and by this name: plain Node cannot resolve it at load, and Turbopack gives
-    // `next/navigation.js` the client build, which fails to compile in a route handler.
+    // `next/navigation.js` the client build, which breaks the build of a route handler.
     const { notFound } = await import('next/navigation')
     if (config.deployedAs === 'static') return notFound()
     const [{ path = [] }, query] = await Promise.all([params, searchParams])

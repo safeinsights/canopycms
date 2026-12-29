@@ -768,8 +768,9 @@ console.log(JSON.stringify(results))
 //     the current graph has TLA, and this is what keeps that true.
 //
 // Uses the same 'test'/'skip' classification as the ESM probe: every documented
-// skip reason (a CSS import Node's loader rejects, a client-only UI) is a property of the module, not of how it was
-// reached, so it applies identically to require().
+// skip reason (a CSS import Node's loader rejects, a client-only UI) is a
+// property of the module, not of how it was reached, so it applies identically
+// to require().
 //
 // Why the workspace itself cannot see this, and why the guard has to be here:
 // Vitest resolves through Vite, which uses the `import` condition, so a full
