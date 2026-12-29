@@ -79,6 +79,10 @@ const storedEntryOf = (doc: unknown): StoredEntry => ({
   body: isPlainRecord(doc) && typeof doc.body === 'string' ? doc.body : '',
 })
 
+/** Whether two texts are one body; a write ends the file with a newline its answer lacks. */
+const isSameBody = (a: unknown, b: string): boolean =>
+  typeof a === 'string' && a.trimEnd() === b.trimEnd()
+
 /**
  * What a save of `value` sends. A value made while the body field had another name, such as an old
  * draft, holds the body under a key neither schema nor file has: it is sent as the body, or refused
@@ -87,23 +91,28 @@ const storedEntryOf = (doc: unknown): StoredEntry => ({
 const writePayloadOf = (entry: EditorEntry, value: FormValue, stored: StoredEntry | undefined) => {
   if (!entry.format || isDataOnlyFormat(entry.format)) return buildWritePayload(entry, value)
   const bodyField = findBodyFieldName(entry.schema)
+  const storedBody = stored?.body ?? ''
   const declared = new Set(flattenGroupFields(entry.schema).map((field) => field.name))
   const misnamed = Object.keys(value).find(
     (key) =>
       key !== bodyField &&
       !declared.has(key) &&
       !stored?.dataKeys.has(key) &&
-      (key === 'body' || (!!stored?.body && value[key] === stored.body)),
+      (key === 'body' || (storedBody !== '' && isSameBody(value[key], storedBody))),
   )
-  const { [misnamed ?? '']: misnamedBody, ...rest } = value
-  const shown = bodyField in value
-  if (misnamed === undefined ? !shown : shown && misnamedBody !== '') {
-    throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, [
-      { fieldPath: bodyField, message: BODY_NOT_LOADED_MESSAGE },
-    ])
+  if (bodyField in value) {
+    if (misnamed === undefined) return buildWritePayload(entry, value)
+    const { [misnamed]: misnamedBody, ...rest } = value
+    if (misnamedBody === '') return buildWritePayload(entry, rest)
+    // The field showed the body, so the other key is data, such as one "Undo change" put back.
+    if (isSameBody(value[bodyField], storedBody)) return buildWritePayload(entry, value)
+  } else if (misnamed !== undefined) {
+    const { [misnamed]: misnamedBody, ...rest } = value
+    return buildWritePayload(entry, { ...rest, [bodyField]: misnamedBody })
   }
-  if (misnamed === undefined) return buildWritePayload(entry, value)
-  return buildWritePayload(entry, shown ? rest : { ...rest, [bodyField]: misnamedBody })
+  throw new SaveApiError(422, BODY_NOT_LOADED_MESSAGE, [
+    { fieldPath: bodyField, message: BODY_NOT_LOADED_MESSAGE },
+  ])
 }
 
 /**

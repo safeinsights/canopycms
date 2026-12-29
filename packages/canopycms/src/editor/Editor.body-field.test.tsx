@@ -54,7 +54,7 @@ vi.mock('./fields/MarkdownField', async (importOriginal) => {
 const entryApiPath = '/api/canopycms/main/content/content/posts/hello'
 const schema: EntrySchema = [
   { name: 'title', type: 'string', label: 'Title' },
-  { name: 'content', type: 'markdown', label: 'Body', isBody: true },
+  { name: 'content', type: 'markdown', label: 'Body', isBody: true, required: true },
 ]
 const entry: EditorEntry = {
   path: unsafeAsLogicalPath('content/posts/hello'),
@@ -246,13 +246,22 @@ describe('Editor: a body field not named body', () => {
   })
 
   it('sends the body of a draft made while the field had another name', async () => {
-    restoreDraft({ title: 'Drafted', prose: 'Loaded body' })
+    restoreDraft({ title: 'Drafted', prose: 'Loaded body\n' })
     renderEditor()
     await screen.findByDisplayValue('Drafted')
     await save()
     await waitFor(() => expect(saves).toHaveLength(1))
-    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Loaded body' })
+    expect(saves[0]).toMatchObject({ data: { title: 'Drafted' }, body: 'Loaded body\n' })
     expect(saves[0].data).not.toHaveProperty('prose')
+  })
+
+  it('keeps a frontmatter key put back beside the body the field shows', async () => {
+    restoreDraft({ title: 'Drafted', content: 'Loaded body', body: 'Stray' })
+    renderEditor()
+    await screen.findByDisplayValue('Drafted')
+    await save()
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ data: { body: 'Stray' }, body: 'Loaded body' })
   })
 
   it('saves what was typed where there was no body to show', async () => {
