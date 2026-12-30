@@ -1260,6 +1260,24 @@ stop `canopy-worker` (it drains first); a Lambda request ends within its timeout
 the lock, and start the worker again:
 `sudo /opt/canopy-worker/canopy-inspect rm /mnt/efs/remote.git/packed-refs.lock`.
 
+**"Files to check" on a branch in System health.** The worker died while updating the branch, and
+its next sync put the branch back. The badge names a git ref holding every file as it was found,
+and lists those matching no version git had: usually entries saved in between, sometimes one git
+was cut off in. Nobody tells their editors. Run each command as
+`sudo /opt/canopy-worker/canopy-inspect git -C /mnt/efs/content-branches/<dir> ...`:
+
+1. `show <ref>:<path>` reads a file; `diff <ref>^1 <ref> -- <path>` shows what it changed.
+2. **Make the change again in the editor.** For a file only the base has, first wait until the
+   branch has taken the base in.
+3. Only for an entry too large to retype: with its editors out of the branch and no sync of it
+   unfinished, stop `canopy-worker`. If `diff -- <path>` and `diff <ref>^1 HEAD -- <path>` both print
+   nothing, run `restore --source=<ref> --worktree -- <path>`, which overwrites newer work
+   unasked. Start the worker.
+4. A deleted entry is back: delete it again. A renamed one is back beside its new file, under one
+   ID: run System health's repair if it keeps the new name, else delete the old entry.
+5. `update-ref -d <ref>` removes the copy and the badge. Until then an archived branch is not
+   deleted by age. A copy with nothing changed or deleted goes after 30 days.
+
 ### Inspecting EFS: `canopy-inspect`
 
 The Lambda can write git config, hooks and symlinks anywhere on EFS, and git run in a repository

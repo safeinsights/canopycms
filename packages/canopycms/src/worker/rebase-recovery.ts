@@ -30,7 +30,10 @@ import { sharedRepoGit } from './shared-repo-git'
  * most kills leave, moves the branch back over later commits, and discards saves unseen.
  */
 
-/** How old a lock file of git's must be before no running git can own it. */
+/**
+ * How old a lock file of git's must be before no running git can own it.
+ * @internal Exported for tests.
+ */
 export const LEFTOVER_GIT_LOCK_MS = 10 * 60_000
 /** Git holds a lock that a running git may own; the wait for it to age is no failure. */
 export class FreshGitLockError extends Error {}

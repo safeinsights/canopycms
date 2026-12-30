@@ -257,6 +257,7 @@ direction, and every invariant.
 - `canopy-state.ts` — how sync treats adopter-tracked `.canopy-meta/` state: `listTrackedCanopyState`, `trackedCanopyStateChanges`, `splitByUpstreamTracking`, `untrackInIndex`, `restoreRetiredSchemaCache`
 - `provisioned-workspace.ts` — `holdProvisionedWorkspace`: the zero-retry provisioning-lock hold around base refresh and each rebase
 - `rebase.ts` — the rebase loop, `runRebaseCycle` (requested branches first), `answerBaseUpdate`, `pollMergeState`; `requestBranchSync` wakes `scheduleLoop`
+- `rebase-recovery.ts` — `recoverWorkingTree`, `findRewrite`: a clone a killed worker left mid-rebase
 - `github-commits.ts`, `branch-merge.ts`: GitHub-side commits
 - `field-merge.ts` — `resolveFieldMerge`
 - `github-gateway.ts` — GitHub access; `branch-policy.ts`, `gateway-egress.ts`, `github-gateway-http.ts` its policy, scrubbing, socket
@@ -726,6 +727,7 @@ All site-side hooks accept an optional `{ editorOrigin }`. The trust model is in
 - `branch-sparse.ts` — `sparseConeFor`: the content-root sparse cone for content-branch clones, recorded in `.sparse-cone.json`
 - `schema-registry-record.ts` — `recordServedSchemaRegistry`: the serving editor's schema names in `.schema-registry.json`, for the worker's schema gate
 - `branch-health.ts` — admin scan classifying every dir under a branches root healthy, corrupt-metadata or orphan
+- `recovered-copies.ts` — `listRecoveredCopies`: what an interrupted rebase's recovery found on disk
 - `branch-schema-cache.ts` — per-branch schema caching, file-based, parse-memoized; `getSchema` returns `issues`; exports `SCHEMA_GENERATION_RESOURCE`, `SCHEMA_CACHE_FILE`; the cache lives in `.git/canopycms/` in a clone (`schemaCacheDir`)
 - `settings-workspace.ts` — the settings branch workspace, with a rename guard before workspace initialization
 - `settings-branch-utils.ts` — settings branch helpers

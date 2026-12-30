@@ -257,29 +257,27 @@ waiting on a save:
   is an awaited subprocess, so it keeps firing for the length of the hold; the field merge's
   synchronous part is one entry at a time, seconds at most, between them.
 
-  Two more destructive steps, both `git rebase --abort`, live inside this hold deliberately:
-  - **Interrupted-rebase recovery**, at the top of the per-branch body
-    (`rebaseOneBranch`), before the dirty check. A clone left with
-    `.git/rebase-merge`/`rebase-apply` (worker SIGKILLed, OOM, spot interruption, or the
-    ASG rolling the instance — which happens on every `cdk deploy`, while `stop()` drains
-    for at most `taskTimeoutMs`) would read as dirty forever: `skippedDirty` every
-    cycle while `branch-health` scans it as healthy.
+  Two more destructive steps live inside this hold deliberately:
+  - **Interrupted-rebase recovery** (`worker/rebase-recovery.ts`), for a clone a killed worker
+    left mid-rebase, whatever its branch's status: in a pass at the start of each cycle, before
+    the GitHub fetch, and first in `rebaseOneBranch`. A crashed worker holds no lock, so saves can
+    have landed since. It commits everything on disk under `refs/canopy/recovered/`, then makes the
+    tree match the branch's ref, wherever that stands: it never moves the ref, so no commit is
+    lost. A save to an existing entry leaves the tree, and System health lists it from the copy; a
+    new entry stays. It can itself be killed at any step and run again. A commit is refused
+    mid-rebase (`refuseDuringRebase`, services.ts). Git's own lock files are deleted once 10
+    minutes old, longer than any request or draining worker lives.
 
-    **The abort is not lossless.** A `rebase --abort` hard-resets tracked files. A crashed
-    worker holds no lock, so an acknowledged save to an existing entry, made before the
-    recovery, is discarded with them; so is one made after a live worker lost the lock, if that
-    worker then aborts. A commit is refused mid-rebase (`refuseDuringRebase`, services.ts). The
-    recovery logs by path every working-tree modification it discards, saves over the rebase's
-    own conflicted files excepted.
+  - **The exit guarantee**, in the same `finally` that releases the lock: a `git rebase --abort`,
+    so no exit path, an unexpected throw included, leaves a clone mid-rebase while the lock is
+    held. In the outer per-branch `catch` it would run _after_ the release, over a concurrent
+    save. Once either lock is lost the worker aborts nothing: the next recovery, which copies
+    first, deals with the rebase.
 
-  - **The exit guarantee**, in the same `finally` that releases the lock, so no exit path
-    — including an unexpected throw — can leave a clone mid-rebase. It must be in the
-    `finally` and not the outer per-branch `catch`: that catch runs _after_ the lock is
-    released, so an abort there would hard-reset a tree a concurrent save could be racing,
-    which is the exact hazard this lock exists to prevent.
-
-  Detection is `isRebaseInProgress` (`utils/git.ts`), shared with `branch-health.ts` so
-  the two can never disagree about what "mid-rebase" means.
+  `.git/canopy-rebase`, written before a rebase and removed once its rewrite is recorded, tells a
+  later run of a rebase that finished just before its worker died (`finishRewrite`,
+  worker/rebase.ts). It blocks nothing: `isRebaseInProgress` (`utils/git.ts`), shared with
+  `branch-health.ts`, means git's own state.
 
 - **Writers wait, briefly, then fail loudly.** `write`/`delete`/`renameEntry` wrap their
   existing `withLock` critical section in the lock with a short bounded wait
@@ -396,8 +394,8 @@ mutation's bump. None of them cause a write to land in the wrong _file_ — that
 prevented independently (existence guard, ID locks, server-enforced locks, and the
 duplicate-ID guard below). Read that narrowly: "the right file" is not the same as
 "the write survives". Without [SYNC-C1] above, a correctly-targeted, already-acknowledged
-write can be rolled back wholesale by the worker's rebase; that lock prevents it, subject
-to the crash case above.
+write can be rolled back wholesale by the worker's rebase; that lock prevents it, but for a
+crash, whose recovery keeps a copy.
 
 ## Duplicate content IDs vs. the write path [F1]
 

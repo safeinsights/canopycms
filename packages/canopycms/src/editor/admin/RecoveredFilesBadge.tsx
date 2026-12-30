@@ -59,7 +59,7 @@ export function RecoveredFilesBadge({
 }
 
 function CopyDetail({ copy }: { copy: RecoveredCopy }) {
-  let room = MAX_SHOWN
+  const groups = groupsOf(copy)
   const more = countOf(copy) - MAX_SHOWN
   return (
     <Stack gap={4}>
@@ -69,9 +69,9 @@ function CopyDetail({ copy }: { copy: RecoveredCopy }) {
       <Code block style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
         {copy.ref}
       </Code>
-      {groupsOf(copy).map(({ label, paths }) => {
-        const shown = paths.slice(0, Math.max(room, 0))
-        room -= shown.length
+      {groups.map(({ label, paths }, i) => {
+        const before = groups.slice(0, i).reduce((sum, group) => sum + group.paths.length, 0)
+        const shown = paths.slice(0, Math.max(MAX_SHOWN - before, 0))
         return shown.length === 0 ? null : (
           <div key={label}>
             <Text size="xs" c="dimmed">

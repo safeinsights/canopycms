@@ -19,7 +19,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { simpleGit, type SimpleGit } from 'simple-git'
 
 import { BranchMetadataFileManager } from '../branch-metadata'
@@ -30,17 +30,9 @@ import { CmsWorker } from './cms-worker'
 
 const ENTRY_FILE = 'content/posts/post.hello.TESTENTRYabc.json'
 /**
- * Present from the base commit and touched by neither side, so a test can
- * modify it DURING a wedge to stand in for an editor's save (` M`). It has to
- * predate the rebase: git refuses `commit` while unmerged paths exist.
- */
-const BYSTANDER_FILE = 'content/posts/post.bystander.TESTENTRYdef.json'
-/**
  * Present from the base commit and edited by the BRANCH in the same commit as
  * the conflicting entry. When the rebase stops on that conflict, this file's
- * cleanly-replayed change is already STAGED (`M `) -- committed history that
- * survives the abort untouched, and must therefore never be reported as a
- * discarded editor save.
+ * cleanly-replayed change is already STAGED (`M `).
  */
 const REPLAY_STAGED_FILE = 'content/posts/post.replayed.TESTENTRYghi.json'
 
@@ -101,11 +93,7 @@ async function createSetup(
   }
 
   await writeInto(upstreamPath, '{\n  "title": "base"\n}\n')
-  for (const extra of [BYSTANDER_FILE, REPLAY_STAGED_FILE]) {
-    const full = path.join(upstreamPath, extra)
-    await fs.mkdir(path.dirname(full), { recursive: true })
-    await fs.writeFile(full, '{\n  "title": "base"\n}\n')
-  }
+  await fs.writeFile(path.join(upstreamPath, REPLAY_STAGED_FILE), '{\n  "title": "base"\n}\n')
   await remoteGit.add(['.'])
   await remoteGit.commit('initial commit')
   await publishRemote()

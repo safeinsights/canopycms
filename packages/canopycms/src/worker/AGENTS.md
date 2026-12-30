@@ -17,6 +17,7 @@ Each of the four disjoint call trees under `start()` is its own module, reached 
 | `task-runner.ts`                                   | The task-queue cluster: `processTaskQueue` and everything below it                                                                                                    |
 | `git-sync.ts`                                      | The git-sync cluster: `syncGit` and everything below it except the rebase loop                                                                                        |
 | `rebase.ts`                                        | The rebase loop, the deepest leaf of the git-sync cluster                                                                                                             |
+| `rebase-recovery.ts`                               | Recovering a clone left mid-rebase                                                                                                                                    |
 | `github-commits.ts`, `branch-merge.ts`             | Commits made on GitHub, into clones                                                                                                                                   |
 | `publish-decision.ts`, `conflicts-status.ts`       | Publish decisions; the pull request conflicts status                                                                                                                  |
 | `field-merge.ts`                                   | A merge's entries paired by content ID, and field-merged blobs                                                                                                        |
@@ -44,7 +45,7 @@ Each of the four disjoint call trees under `start()` is its own module, reached 
 | `gateway-instance.ts`                              | The gateway's instance operations: the termination watch and completing the lifecycle action                                                                          |
 | `shared-repo-git.ts`                               | The worker's git in `remote.git` and the clones: the pins, pinned pack commands, the config allowlist check                                                           |
 
-Imports run one way only — `cms-worker` → {`task-runner`, `git-sync`} → `rebase` → `github-commits` →
+Imports run one way only — `cms-worker` → {`task-runner`, `git-sync`} → `rebase` → `rebase-recovery` → `github-commits` →
 `history-rewrite` → `worker-context`, with `canopy-state`, `provisioned-workspace`, `sparse-cone`, `schema-gate`, `stale-mirror`, `unpublishable-branches`, `archived-sweep`, `conflicts-status` and `remote-git-maintenance` leaves under `git-sync` and `rebase` (`cms-worker` also imports `schema-gate` and `unpublishable-branches`). `github-gateway` sits outside that chain: `cms-worker` creates the instance, clusters reach it
 via `ctx.github()`, and `github-auth`, `github-mirror` and `shared-repo-git` sit below it. `github-transfer` sits between the clusters and the gateway. `pnpm lint:cycles` keeps the graph acyclic, which is weaker: a `rebase.ts` →
 `task-runner.ts` edge passes it and breaks the layering. Keep the direction by review.
@@ -72,8 +73,7 @@ via `ctx.github()`, and `github-auth`, `github-mirror` and `shared-repo-git` sit
   `shared-repo-git.ts`'s module doc.
 - `rebaseOneBranch` never throws; the `rebased` rider on `{ kind: 'failed' }`: `rebase.ts`,
   `BranchRebaseOutcome`.
-- Interrupted-rebase recovery is lossy and keyed on the WORKING-TREE column: `rebase.ts`, the
-  `isRebaseInProgress` block.
+- Interrupted-rebase recovery never moves the branch: `rebase-recovery.ts`'s module doc.
 - Rebase only where `planMerge` finds nothing to decide, else merge, recording conflicts first: `rebase.ts` `takeBaseByMerge`, `github-commits.ts` `recordMerge`.
 - What is never merged: `github-commits.ts`, `bringInGitHubCommits`.
 - Commits that write `.canopy-meta` are refused (retired cache aside): `canopy-state.ts`, `readIncomingCanopyState`.
