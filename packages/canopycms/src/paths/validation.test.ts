@@ -115,6 +115,23 @@ describe('path validation utilities', () => {
       }
     })
 
+    it('bounds the length of a path and of each name in it', () => {
+      const name = 'a'.repeat(255)
+      const longest = `${name}/${name}/${name}/${name}/`
+      expect(longest).toHaveLength(1024)
+      expect(parseLogicalPath(longest)).toEqual({ ok: true, path: longest })
+      expect(parseLogicalPath(`${longest}b`)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('max 1024'),
+      })
+      for (const path of [`posts/${name}b`, `${name}b/posts`, `posts\\${name}b`]) {
+        expect(parseLogicalPath(path)).toMatchObject({
+          ok: false,
+          error: expect.stringContaining('max 255'),
+        })
+      }
+    })
+
     it('rejects paths with traversal sequences', () => {
       const result = parseLogicalPath('posts/../admin')
       expect(result.ok).toBe(false)

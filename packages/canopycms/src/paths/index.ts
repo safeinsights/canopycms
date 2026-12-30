@@ -43,6 +43,7 @@ export {
   parseBranchRef,
   parseCreatedBranchName,
   parseSlug,
+  MAX_PATH_NAME_LENGTH,
 } from './validation'
 
 export { resolveLogicalPath } from './resolve'

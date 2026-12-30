@@ -11,6 +11,8 @@ import type { OperatingMode } from '../../operating-mode'
 import { operatingStrategy } from '../../operating-mode'
 import { mutateSettingsJsonFile, settingsReadError } from '../settings-file-store'
 import type { OccWriteResult } from '../../utils/occ-json-write'
+import { canopyLogWarn } from '../../utils/logger'
+import { permissionRuleProblem, quoteRulePath } from '../validation'
 
 function getPermissionsFilePath(repoRoot: string, mode: OperatingMode): string {
   return operatingStrategy(mode).getPermissionsFilePath(repoRoot)
@@ -37,6 +39,30 @@ export async function loadPermissionsFile(
   }
 }
 
+/** Rule paths already reported, so a process logs each one once. */
+const reportedRules = new Set<string>()
+
+/** @internal Exported for tests. */
+export function resetReportedRulesForTests(): void {
+  reportedRules.clear()
+}
+
+/** Log the stored rules a save would refuse. They stay in force: dropping one could open a path. */
+function reportRulesASaveWouldRefuse(rules: readonly PathPermission[]): void {
+  for (const { path } of rules) {
+    if (reportedRules.has(path)) continue
+    const problem = permissionRuleProblem(path)
+    if (problem === undefined) continue
+    reportedRules.add(path)
+    canopyLogWarn(
+      `CanopyCMS: The stored permission rule ${quoteRulePath(path)} ${problem} ` +
+        'It is still in force, but should be replaced. The Permissions panel may not show it: an ' +
+        'admin reads the rules with GET /permissions on the CMS API and sends back the corrected ' +
+        'list with PUT /permissions, in the same order: the first rule that matches decides.',
+    )
+  }
+}
+
 /**
  * Loads .canopycms/permissions.json (permissions.local.json in dev mode).
  * Returns an empty array when the file doesn't exist: no restrictions.
@@ -46,7 +72,9 @@ export async function loadPathPermissions(
   mode: OperatingMode,
 ): Promise<PathPermission[]> {
   const file = await loadPermissionsFile(repoRoot, mode)
-  return file?.pathPermissions ?? []
+  const rules = file?.pathPermissions ?? []
+  reportRulesASaveWouldRefuse(rules)
+  return rules
 }
 
 /**

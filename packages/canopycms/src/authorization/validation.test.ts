@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parsePermissionPath } from './validation'
+import { parsePermissionPath, permissionRuleProblem, quoteRulePath } from './validation'
 
 describe('authorization validation', () => {
   describe('parsePermissionPath', () => {
@@ -96,5 +96,59 @@ describe('authorization validation', () => {
         expect(result.error).toContain('traversal')
       }
     })
+  })
+
+  describe('permissionRuleProblem', () => {
+    it.each([
+      'content/about',
+      'content/hr/**',
+      '**/private/**',
+      'content/*/draft-*',
+      'content/posts/*-*-draft',
+      'content/posts/2026-*/*-draft/*-*',
+      'content/docs/v1.2',
+      'content/docs/a+b',
+      'content/docs/plan (old)',
+      'content/docs/page-?',
+      'content/docs/[a-c]*',
+      'content/docs/[a-c][0-9]/**',
+      `content/${'*/'.repeat(5)}**`,
+      `content/${'a'.repeat(1024 - 'content/'.length)}`,
+    ])('accepts %s', (rule) => {
+      expect(permissionRuleProblem(rule)).toBeUndefined()
+    })
+
+    it.each([
+      [
+        'a rule over the length limit',
+        `content/${'a'.repeat(1025 - 'content/'.length)}`,
+        'Shorten',
+      ],
+      ['a rule far over the length limit', 'a'.repeat(65_600), 'Shorten'],
+      ['alternatives in braces', 'content/{hr,legal}/**', 'one rule for each path'],
+      ['a numeric range', 'content/{1..9}/**', 'one rule for each path'],
+      ['an unclosed brace', 'content/{hr', 'one rule for each path'],
+      ['an extglob +()', 'content/+(a|b)/x', 'one rule for each path'],
+      ['an extglob *()', 'content/*(a|b)/x', 'one rule for each path'],
+      ['an extglob ?()', 'content/?(a|b)/x', 'one rule for each path'],
+      ['an extglob @()', 'content/@(a|b)/x', 'one rule for each path'],
+      ['an extglob !()', 'content/!(a|b)/x', 'one rule for each path'],
+      ['a named character class', 'content/[[:alpha:]]-x', 'every character you need'],
+      ['a named character class in a range', 'content/*[a[:digit:]]*', 'every character you need'],
+      ['three * in a name', 'content/posts/*-*-*', 'folder or entry name'],
+      ['three * in a middle name', 'content/*a*b*/x', 'folder or entry name'],
+      ['three adjacent *', 'content/***/x', 'folder or entry name'],
+      ['three [ in a name', 'content/[a][b][c]/x', 'uses "["'],
+      ['wildcards in six names', 'content/?/*/[a]/?/*/[a]', 'more than 5 folder'],
+      ['three **', 'content/**/hr/**/2026/**', 'Name more of the folders'],
+    ])('refuses %s', (_name, rule, remedy) => {
+      expect(permissionRuleProblem(rule)).toContain(remedy)
+    })
+  })
+
+  it('quotes a rule on one short line', () => {
+    expect(quoteRulePath('content/hr/**')).toBe('"content/hr/**"')
+    expect(quoteRulePath('a'.repeat(5000)).length).toBeLessThan(100)
+    expect(quoteRulePath('content/{a\n[ERROR] b')).not.toContain('\n')
   })
 })

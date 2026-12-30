@@ -95,9 +95,15 @@ export function looksLikeLogicalPath(path: string): boolean {
   return !looksLikePhysicalPath(path)
 }
 
+/** The longest logical path a request may name, and the longest permission rule, in characters. */
+export const MAX_LOGICAL_PATH_LENGTH = 1024
+
+/** The longest folder or entry name in a logical path: file systems hold no longer name. */
+export const MAX_PATH_NAME_LENGTH = 255
+
 /**
  * Validate an incoming path string at an API boundary and cast it to the
- * branded LogicalPath type.
+ * branded LogicalPath type. Both lengths are bounded.
  */
 export function parseLogicalPath(
   path: string,
@@ -106,8 +112,19 @@ export function parseLogicalPath(
     return { ok: false, error: 'Path is required' }
   }
 
+  if (path.length > MAX_LOGICAL_PATH_LENGTH) {
+    return { ok: false, error: `Path is too long (max ${MAX_LOGICAL_PATH_LENGTH} characters)` }
+  }
+
   // One separator in the branded value, as in parsePermissionPath.
   const normalized = path.replace(/\\/g, '/')
+
+  if (normalized.split('/').some((name) => name.length > MAX_PATH_NAME_LENGTH)) {
+    return {
+      ok: false,
+      error: `Path has a folder or entry name that is too long (max ${MAX_PATH_NAME_LENGTH} characters)`,
+    }
+  }
 
   if (hasTraversalSequence(normalized)) {
     return { ok: false, error: 'Path contains traversal sequence' }
