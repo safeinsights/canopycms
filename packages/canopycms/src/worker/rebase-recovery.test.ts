@@ -430,9 +430,9 @@ describe('recovering from an interrupted rebase', () => {
 
   it('changes nothing for a rebase of another branch', async () => {
     await stopAtConflict()
-    await fs.writeFile(gitFile('rebase-merge/head-name'), 'refs/heads/other\n')
+    await fs.writeFile(gitFile('rebase-merge/head-name'), 'refs/heads/other\u001b[2J\n')
     await cycleWithGitHubDown()
-    expect(await recordedFailure()).toMatch(/of other, which is not this clone's/)
+    expect(await recordedFailure()).toMatch(/of other\\x1b\[2J, which is not this clone's/)
     expect(await read(CONTESTED)).toContain('<<<<<<<')
   })
 })
@@ -671,6 +671,48 @@ describe('what was saved before the recovery', () => {
     await expectRecovered()
   })
 
+  it('stops, naming it, at a repository just where the branch has a file', async () => {
+    await stopAtConflict()
+    await fs.rm(inClone(UNTOUCHED))
+    await writeAll(clone, { [`${UNTOUCHED}/mine.json`]: 'mine' })
+    const nested = await initTestRepo(inClone(UNTOUCHED))
+    await nested.add(['.'])
+    await nested.commit('theirs')
+    await cycleWithGitHubDown()
+    expect(await recordedFailure()).toMatch(/untouched\.json (is a git repository|has a git)/)
+    expect(await read(`${UNTOUCHED}/mine.json`)).toBe(text('mine'))
+  })
+
+  it('cannot tell deletions of base entries from those of an abort killed under its lock', async () => {
+    await stopAtConflict()
+    await fs.rm(inClone(BASE_ADDED))
+    await fs.writeFile(gitFile('index.lock'), '')
+    await isOld(gitFile('index.lock'))
+    await cycleWithGitHubDown()
+    const copy = await onlyCopy()
+    expect([copy.deleted, copy.unclear]).toEqual([[], [BASE_ADDED]])
+  })
+
+  it('is not taken for copied on the word of a planted ref', async () => {
+    await stopAtConflict()
+    await save(UNTOUCHED, 'saved')
+    gitHook.before = async (args) => {
+      if (args[0] !== 'commit-tree') return
+      gitHook.before = undefined
+      const found = args[args.length - 1]
+      // Next time there is a ref of the right name, at another tree, and one no shell should see.
+      for (const time of ['1', '$(id)']) {
+        await git.raw(['update-ref', `refs/canopy/recovered/${time}-${found}-${tip}`, tip])
+      }
+      throw new Error('cut off')
+    }
+    await cycleWithGitHubDown()
+    await cycleWithGitHubDown()
+    const copy = await onlyCopy()
+    expect(await inCopy(copy, UNTOUCHED)).toBe(text('saved'))
+    expect(JSON.stringify(consoleSpy.all())).not.toContain('$(id)')
+  })
+
   it('is not followed through a link put in its directory’s place', async () => {
     await stopAtConflict()
     const outside = path.join(tmpDir, 'outside')
@@ -779,6 +821,9 @@ describe('a recovery that is itself cut off', () => {
 
       await cycleWithGitHubDown()
       const holding = (await copies()).filter((copy) => copy.changed.includes(UNTOUCHED))
+      expect((await copies()).flatMap(({ deleted, unclear }) => [...deleted, ...unclear])).toEqual(
+        [],
+      )
       expect(holding, `cut off at command ${stopAt}`).not.toEqual([])
       expect(await inCopy(holding[0], UNTOUCHED)).toBe(text('saved'))
       expect(await isRebaseInProgress(clone)).toBe(false)
@@ -849,7 +894,9 @@ describe('a rebase that finished before its worker died', () => {
   it('is published, with saves made since left where they are', async () => {
     const rebased = await finished()
     await save(UNTOUCHED, 'saved')
+    const before = await readContentIndexGeneration(clone)
     await rebaseLoop()
+    expect(await readContentIndexGeneration(clone)).not.toBe(before)
     expect(await published()).toBe(rebased)
     expect(await read(UNTOUCHED)).toBe(text('saved'))
     expect(await copies()).toEqual([])
@@ -996,7 +1043,8 @@ describe('sortDifferences', () => {
     ['a new entry', { file: 'new', from: '', to: savedBlob }, progress, 'kept'],
     ['a base entry', { file: 'theirs', from: '', to: baseBlob }, progress, 'matched'],
     ['a base entry saved', { file: 'theirs', from: '', to: savedBlob }, progress, 'changed'],
-    ['a deletion git’s index lacks', gone('indexed'), progress, 'deleted'],
+    ['a deletion git’s index has', gone('indexed'), progress, 'deleted'],
+    ['a submodule', { file: 'indexed', from: '160000 a', to: '' }, progress, 'matched'],
     ['a file yet to be replayed', gone('later'), progress, 'matched'],
     ['a deletion in the first checkout', gone('both'), attached, 'deleted'],
     ['what the first checkout removes', gone('ours'), attached, 'unclear'],

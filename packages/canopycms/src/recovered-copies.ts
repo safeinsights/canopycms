@@ -17,7 +17,7 @@ const OUR_REF = /^refs\/canopy\/recovered\/\d+-[0-9a-f]+-[0-9a-f]+$/
 
 const listSchema = z.object({
   /** When the copy was made, ISO. */
-  at: z.string(),
+  at: z.iso.datetime(),
   /** On disk, matching no version git had of the path. Git being cut off in one looks the same. */
   changed: z.array(z.string()),
   /** Missing from disk though git had not removed them. */

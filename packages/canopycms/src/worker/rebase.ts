@@ -450,6 +450,8 @@ async function finishRewrite(
           if (published.kind === 'failed') return published
         }
       }
+      // The run that died may not have told the caches of the tree its rebase moved.
+      await invalidateBranchContentCaches(branchPath)
       await clearRebaseMarker(branchPath)
       return { kind: 'none' }
     },

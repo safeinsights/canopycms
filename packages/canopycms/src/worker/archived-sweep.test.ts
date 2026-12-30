@@ -131,7 +131,13 @@ describe('sweepArchivedBranches', () => {
     const inClone = async (...args: string[]) =>
       (await git('git', ['-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])).stdout
     await inClone('init', '--quiet')
-    const files = { at: 'x', changed: ['a.json'], deleted: [], unclear: [], matched: 0 }
+    const files = {
+      at: '2026-01-01T00:00:00.000Z',
+      changed: ['a.json'],
+      deleted: [],
+      unclear: [],
+      matched: 0,
+    }
     const tree = (await inClone('write-tree')).trim()
     const copy = await inClone('commit-tree', '-m', recoveredCopyMessage(files), tree)
     await inClone('update-ref', `${RECOVERED_REFS}1-a-b`, copy.trim())
