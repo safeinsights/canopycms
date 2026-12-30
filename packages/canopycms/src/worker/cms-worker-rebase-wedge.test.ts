@@ -243,7 +243,7 @@ describe('rebase wedge recovery', () => {
       expect(await isRebaseInProgress(setup.branchPath)).toBe(true)
     }
 
-    it('detects and aborts an interrupted rebase instead of skipping the branch forever', async () => {
+    it('recovers from an interrupted rebase instead of skipping the branch forever', async () => {
       const setup = await createSetup(tmpDir, 'my-feature', { branchDeletesEntry: false })
       await interruptRebase(setup)
 
@@ -254,74 +254,6 @@ describe('rebase wedge recovery', () => {
       // "has uncommitted changes" every cycle from now on.
       expect(summary.skippedDirty).not.toContain('my-feature')
       expect(summary.rebased).toContain('my-feature')
-    })
-
-    it('names the editor saves it is about to discard, and only those', async () => {
-      // This filter has now been written wrong TWICE -- first keyed on the
-      // wrong columns entirely, then over-reporting the replay's own staged
-      // files -- and both times the whole suite stayed green. So assert the
-      // classification directly.
-      //
-      // A `rebase --abort` hard-resets tracked files. While the worker was
-      // down nothing held the content-write lock, so an editor's save could
-      // have landed; the abort reverts it, and the log line is the only record
-      // an operator gets.
-      const setup = await createSetup(tmpDir, 'my-feature', { branchDeletesEntry: false })
-      await setup.branchGit.fetch('origin')
-      await setup.branchGit.rebase(['origin/main']).catch(() => {})
-      expect(await isRebaseInProgress(setup.branchPath)).toBe(true)
-
-      // An editor edits an EXISTING entry in the wedged clone (` M`) ...
-      const savedOver = path.join(setup.branchPath, BYSTANDER_FILE)
-      await fs.writeFile(savedOver, '{\n  "title": "edited during downtime"\n}\n')
-      // ... and creates a NEW one, which is untracked and survives the abort.
-      const newEntry = path.join(setup.branchPath, 'content/posts/brand-new.json')
-      await fs.writeFile(newEntry, '{\n  "title": "new"\n}\n')
-
-      const warnings: string[] = []
-      const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
-        warnings.push(args.map(String).join(' '))
-      })
-      try {
-        await runRebase(makeWorker(tmpDir))
-      } finally {
-        spy.mockRestore()
-      }
-
-      const discardLine = warnings.find((w) => w.includes('will DISCARD'))
-      expect(discardLine, 'the discard warning must be emitted').toBeDefined()
-      // The editor's unstaged modification is named...
-      expect(discardLine).toContain(BYSTANDER_FILE)
-      // ...and the untracked new file, which the abort does NOT delete, is not.
-      expect(discardLine).not.toContain('content/posts/brand-new.json')
-      // ...nor is the interrupted replay's own STAGED file (`M `). That change
-      // is committed history and survives the abort, so naming it would be a
-      // false data-loss report -- the exact defect the first two versions of
-      // this filter had.
-      expect(discardLine).not.toContain(REPLAY_STAGED_FILE)
-      // The new entry really did survive, which is what makes that correct.
-      expect((await fs.stat(newEntry)).isFile()).toBe(true)
-    })
-
-    it('stays silent when there is nothing to discard', async () => {
-      // The common recovery: nothing but the interrupted replay's own state.
-      // Reporting the replay's staged files here would be a false data-loss
-      // alarm naming specific files, which is worse than no report at all.
-      const setup = await createSetup(tmpDir, 'my-feature', { branchDeletesEntry: false })
-      await setup.branchGit.fetch('origin')
-      await setup.branchGit.rebase(['origin/main']).catch(() => {})
-
-      const warnings: string[] = []
-      const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
-        warnings.push(args.map(String).join(' '))
-      })
-      try {
-        await runRebase(makeWorker(tmpDir))
-      } finally {
-        spy.mockRestore()
-      }
-
-      expect(warnings.find((w) => w.includes('will DISCARD'))).toBeUndefined()
     })
 
     it('leaves no conflict markers for editors to read or save over', async () => {

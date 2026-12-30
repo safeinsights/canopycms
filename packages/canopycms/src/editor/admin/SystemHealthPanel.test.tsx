@@ -11,6 +11,7 @@ import { SystemHealthPanel } from './SystemHealthPanel'
 import type { AdminStatusData, AdminTasksData } from '../../api/admin'
 import type { Task } from '../../task-queue'
 import type { BranchHealthEntry, DuplicateIdScan } from '../../branch-health'
+import type { RecoveredCopy } from '../../recovered-copies'
 import type { BranchHealthData } from '../../api/admin-branch-health'
 import type {
   BaseRefreshReport,
@@ -1836,6 +1837,55 @@ describe('SystemHealthPanel', () => {
       const sync = screen.getByText('Sync failed').closest('[aria-describedby]')
       const syncDetail = document.getElementById(sync?.getAttribute('aria-describedby') ?? '')
       expect(syncDetail?.textContent).toBe('Nothing was pushed.')
+    })
+
+    it('lists the files an interrupted sync left to check, with the ref to read them from', async () => {
+      const copy = (paths: Partial<RecoveredCopy>): RecoveredCopy => ({
+        ref: 'refs/canopy/recovered/1',
+        at: '2026-01-01T00:00:00.000Z',
+        changed: [],
+        deleted: [],
+        unclear: [],
+        matched: 0,
+        ...paths,
+      })
+      const branch = (dirName: string, recoveredCopies: RecoveredCopy[]): BranchHealthEntry => ({
+        dirName,
+        kind: 'healthy',
+        branch: {
+          name: dirName,
+          status: 'editing',
+          access: {},
+          createdBy: 'user-1',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
+        recoveredCopies,
+      })
+      const many = Array.from({ length: 22 }, (_, i) => `content/f${i}.json`)
+      mockClient.admin.branchHealth.mockResolvedValue(
+        mockSuccess({
+          entries: [
+            branch('one', [copy({ deleted: ['content/gone.json'], matched: 1 })]),
+            branch('many', [copy({ changed: many, unclear: ['content/unclear.json'] })]),
+          ],
+          generatedAt: '2026-01-01T00:00:00.000Z',
+        }),
+      )
+      renderPanel()
+      await userEvent.click(screen.getByText('Branches'))
+      await userEvent.click(await screen.findByRole('button', { name: '1 file to check' }))
+      const dialog = await screen.findByRole('dialog', { name: '1 file to check' })
+      expect(dialog.textContent).toContain('refs/canopy/recovered/1')
+      expect(dialog.textContent).toContain('content/gone.json')
+      expect(dialog.textContent).toContain('1 other file matched')
+      await userEvent.keyboard('{Escape}')
+
+      await userEvent.click(screen.getByRole('button', { name: '23 files to check' }))
+      const second = await screen.findByText('and 3 more')
+      expect(second).toBeTruthy()
+      expect(screen.getByText('content/f19.json')).toBeTruthy()
+      expect(screen.queryByText('content/f20.json')).toBeNull()
     })
 
     it('reaches the rebase failure by keyboard: a named focusable icon described by the message', async () => {

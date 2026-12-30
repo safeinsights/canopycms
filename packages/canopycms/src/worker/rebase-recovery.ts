@@ -157,21 +157,20 @@ export async function recoverWorkingTree(
     await writeRebaseMarker(branchPath, { branch, tip: old, onto })
   }
 
-  const scratch = (name: string) => {
-    const file = path.join(gitDir, `canopy-recovery-${name}`)
+  // A killed run can leave it behind.
+  const scratch = path.join(gitDir, 'canopy-recovery')
+  await assertMayChange()
+  await fs.rm(scratch, { recursive: true, force: true })
+  await fs.mkdir(scratch)
+  const indexed = (name: string) => {
+    const file = path.join(scratch, name)
     return { file, git: sharedRepoGit(branchPath, 'worktree', {}, { GIT_INDEX_FILE: file }) }
   }
-  const [disk, wanted, message] = [scratch('disk'), scratch('wanted'), scratch('message').file]
-  const removeScratch = async () => {
-    const files = [disk.file, `${disk.file}.lock`, wanted.file, `${wanted.file}.lock`, message]
-    for (const file of files) await fs.rm(file, { force: true })
-  }
-  await assertMayChange()
-  await removeScratch()
+  const disk = indexed('disk')
   try {
-    const plan = await planRecovery(git, branchPath, rebase, disk, wanted.git)
-    if (plan.found !== plan.belongs) {
-      await copyFound(git, rebase, plan, message)
+    const plan = await planRecovery(git, branchPath, rebase, disk, indexed('wanted').git)
+    if (plan.changes) {
+      await copyFound(git, rebase, plan, path.join(scratch, 'message'))
       logPlan(rebase.branch, plan.files, plan.matched)
     }
 
@@ -180,20 +179,17 @@ export async function recoverWorkingTree(
       workerLogWarn(`  ${rebase.branch}: deleting .git/${name}, left by a killed git`)
       await fs.rm(path.join(gitDir, name), { force: true })
     }
-    if (plan.found !== plan.belongs) {
-      await assertMayChange()
-      // From exactly what is on disk to what belongs there; git refuses if a file changed since.
-      await disk.git.raw(['read-tree', '-m', '-u', plan.found, plan.belongs])
-    }
+    await assertMayChange()
+    // From exactly what is on disk to what belongs there; git refuses if a file changed since.
+    await disk.git.raw(['read-tree', '-m', '-u', plan.from, plan.to])
     await assertMayChange()
     await git.raw(['symbolic-ref', 'HEAD', rebase.ref])
     await assertMayChange()
-    if (!plan.indexReadable) await fs.rm(path.join(gitDir, 'index'), { force: true })
     // Git's own index, and the replay's leftovers (CHERRY_PICK_HEAD, MERGE_MSG), which the next
     // commit would take for its own.
     await git.raw(['reset', '-q'])
   } finally {
-    await removeScratch()
+    await fs.rm(scratch, { recursive: true, force: true })
   }
   await assertMayChange()
   if (await isRebaseInProgress(branchPath)) {
@@ -246,12 +242,19 @@ async function identifyRebase(git: SimpleGit, branchPath: string): Promise<Inter
 }
 
 interface RecoveryPlan {
-  /** The tree of everything on disk, and the one to leave there. */
+  /** The tree of everything on disk. */
   found: string
-  belongs: string
+  /**
+   * The move to make, from what is on disk to the branch's tree. Both leave out the new files that
+   * stay, so git takes them for untracked: in a tree, one outside a sparse clone's cone would be
+   * removed.
+   */
+  from: string
+  to: string
+  /** Whether that move changes anything. */
+  changes: boolean
   files: Omit<RecoveredFiles, 'at' | 'matched'>
   matched: string[]
-  indexReadable: boolean
 }
 
 /**
@@ -266,8 +269,7 @@ async function planRecovery(
   wanted: SimpleGit,
 ): Promise<RecoveryPlan> {
   const { tip } = rebase
-  const index = await git.raw(['ls-files', '-s', '-z']).catch(() => null)
-  const indexed = (index ?? '').split('\0').filter(Boolean)
+  const indexed = (await git.raw(['ls-files', '-s', '-z'])).split('\0').filter(Boolean)
   const versions = await gitsVersions(git, rebase, indexed)
   const found = await stageDisk(git, branchPath, disk, tip, versions, indexed.length > 0)
 
@@ -288,9 +290,8 @@ async function planRecovery(
 
   const files: RecoveryPlan['files'] = { changed: [], deleted: [], unclear: [] }
   const matched: string[] = []
-  const kept: TreeChange[] = []
-  for (const change of differing) {
-    const { file, from, to } = change
+  const kept: string[] = []
+  for (const { file, from, to } of differing) {
     const had = versions.get(file)
     if (to === '') {
       if (indexed.length === 0 || rebase.onto === null) files.unclear.push(file)
@@ -301,7 +302,7 @@ async function planRecovery(
     } else if (had === undefined && from === '') {
       const inTheWay = missing.some((m) => isInside(m.file, file) || isInside(file, m.file))
       if (inTheWay) files.changed.push(file)
-      else kept.push(change)
+      else kept.push(file)
     } else if (had?.has(to)) matched.push(file)
     else files.changed.push(file)
   }
@@ -309,14 +310,11 @@ async function planRecovery(
   await wanted.raw(['read-tree', tip])
   await removeCanopyState(wanted)
   for (const some of chunked(kept)) {
-    const entries = some.flatMap(({ to, file }) => [
-      '--cacheinfo',
-      `${to.replace(' ', ',')},${file}`,
-    ])
-    await wanted.raw(['update-index', '--add', ...entries])
+    await disk.git.raw(['update-index', '--force-remove', '--', ...some])
   }
-  const belongs = (await wanted.raw(['write-tree'])).trim()
-  return { found, belongs, files, matched, indexReadable: index !== null }
+  const from = (await disk.git.raw(['write-tree'])).trim()
+  const to = (await wanted.raw(['write-tree'])).trim()
+  return { found, from, to, changes: from !== to, files, matched }
 }
 
 /**
@@ -429,7 +427,7 @@ async function copyFound(
   if (ref === undefined) {
     const at = new Date().toISOString()
     const text = recoveredCopyMessage({ at, ...files, matched: matched.length })
-    await fs.writeFile(messageFile, text, { flag: 'wx' })
+    await fs.writeFile(messageFile, text)
     const head = await objectAt(git, 'HEAD^{commit}')
     const parents = [...new Set([tip, ...(head === null ? [] : [head])])].flatMap((p) => ['-p', p])
     const commit = await git.raw(['commit-tree', ...parents, '-F', messageFile, found])

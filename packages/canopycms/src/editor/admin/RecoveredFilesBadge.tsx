@@ -41,7 +41,7 @@ export function RecoveredFilesBadge({
           {count} {count === 1 ? 'file' : 'files'} to check
         </Badge>
       </Popover.Target>
-      <Popover.Dropdown aria-label="Files to check">
+      <Popover.Dropdown>
         <Stack gap="sm" mah={420} style={{ overflowY: 'auto' }} tabIndex={0}>
           <Text size="sm">
             A sync of this branch was interrupted, and the branch was put back as it was. These

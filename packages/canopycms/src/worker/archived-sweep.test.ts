@@ -12,6 +12,7 @@ import { BRANCH_META_DIR, BRANCH_META_FILE } from '../branch-metadata-file'
 import { listTasks } from '../task-queue/cms-task-queue'
 import { mockConsole, type MockConsole } from '../test-utils/console-spy'
 import { sanitizeBranchName } from '../paths/branch-name'
+import { RECOVERED_REFS, recoveredCopyMessage } from '../recovered-copies'
 import type { BranchMetadata } from '../types'
 import { branchProvisioningLockName, tryAcquireProvisioningLock } from '../utils/provisioning-lock'
 import {
@@ -122,6 +123,24 @@ describe('sweepArchivedBranches', () => {
     expect(await hasWorkspace('live')).toBe(true)
     expect(await hasWorkspace('in-review')).toBe(true)
     expect(await hasWorkspace('approved')).toBe(true)
+  })
+
+  it('keeps a branch with recovered files to check until they are gone', async () => {
+    await addBranch('expired', expired)
+    const clone = path.join(contentBranchesPath, 'expired')
+    const inClone = async (...args: string[]) =>
+      (await git('git', ['-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])).stdout
+    await inClone('init', '--quiet')
+    const files = { at: 'x', changed: ['a.json'], deleted: [], unclear: [], matched: 0 }
+    const tree = (await inClone('write-tree')).trim()
+    const copy = await inClone('commit-tree', '-m', recoveredCopyMessage(files), tree)
+    await inClone('update-ref', `${RECOVERED_REFS}1`, copy.trim())
+
+    expect((await sweepArchivedBranches(ctxWith(), NOW))?.deleted).toEqual([])
+    expect(await hasWorkspace('expired')).toBe(true)
+
+    await inClone('update-ref', '-d', `${RECOVERED_REFS}1`)
+    expect((await sweepArchivedBranches(ctxWith(), NOW))?.deleted).toEqual(['expired'])
   })
 
   it('reports nothing when nothing is due', async () => {

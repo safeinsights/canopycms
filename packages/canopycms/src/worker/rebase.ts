@@ -72,6 +72,7 @@ import {
 } from './rebase-recovery'
 import {
   SHARED_REPO_STATUS_ARGS,
+  UnreadableIndexError,
   assertNoIncomingSubmodules,
   assertSharedRepoConfig,
   fetchFromRemoteGit,
@@ -348,7 +349,8 @@ async function recoverTree(
       )
     return null
   } catch (err: unknown) {
-    const error = `${NOT_RECOVERED}${describeForStatus(err)}`
+    const remedy = err instanceof UnreadableIndexError ? ` ${err.remedyMidRebase}` : ''
+    const error = `${NOT_RECOVERED}${describeForStatus(err)}${redactCredentials(remedy)}`
     workerLogWarn(`  ${branchDir}: ${error}`)
     await recordRebaseFailure(ctx, branchPath, branchDir, error)
     return { kind: 'failed', error }

@@ -30,8 +30,11 @@ import { defineCanopyTestConfig } from '../config-test'
 import { ContentConflictError, ContentStore } from '../content-store'
 import { unsafeAsLogicalPath, unsafeAsSlug } from '../paths/test-utils'
 import { initTestRepo, mockConsole } from '../test-utils'
+import { listRecoveredCopies } from '../recovered-copies'
 import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
+import { isRebaseInProgress } from '../utils/git'
 import { CmsWorker } from './cms-worker'
+import { clearRebaseMarker } from './rebase-recovery'
 
 /**
  * Captures the `onCompromised` callback the worker installs on its
@@ -290,9 +293,32 @@ describe('rebase vs. content write exclusion', () => {
     const meta = await BranchMetadataFileManager.loadOnly(setup.branchPath)
     expect(meta?.branch.rebaseFailure).toBeUndefined()
 
-    // ...and it is left behind, so the next cycle simply retries it.
-    await setup.branchGit.fetch('origin', 'main')
-    expect((await setup.branchGit.status()).behind).toBeGreaterThan(0)
+    // ...and the rebase is left as it stands, a save by whoever took the lock with it. The next
+    // cycle keeps a copy of that before it recovers the clone; an abort here would discard it.
+    expect(await isRebaseInProgress(setup.branchPath)).toBe(true)
+    const [entry] = (await setup.branchGit.status()).conflicted
+    await fs.writeFile(path.join(setup.branchPath, entry), 'saved by the new holder')
+    await runRebase(makeWorker(tmpDir))
+    const [copy] = await listRecoveredCopies(setup.branchPath)
+    expect(copy.changed).toEqual([entry])
+    expect(await setup.branchGit.raw(['show', `${copy.ref}:${entry}`])).toBe(
+      'saved by the new holder',
+    )
+    expect(await isRebaseInProgress(setup.branchPath)).toBe(false)
+  })
+
+  it('leaves a completed rebase to another run that has dealt with it since', async () => {
+    const setup = await createConflictSetup(tmpDir, 'my-feature', 'clean')
+    const consoleSpy = mockConsole()
+    const worker = makeWorker(tmpDir)
+    worker.onRebaseCompleted = async () => {
+      compromiseHook.fire?.(new Error('simulated lock takeover'))
+      await clearRebaseMarker(setup.branchPath)
+    }
+    const summary = await runRebase(worker)
+    consoleSpy.restore()
+    expect(summary.skippedLocked).toContain('my-feature')
+    expect(summary.rebased).toEqual([])
   })
 
   // Regression: bailing out of a COMPLETED rebase strands a rewritten history.

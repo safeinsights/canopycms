@@ -114,7 +114,7 @@ describe('worker under a compromised provisioning lock', () => {
     await (
       makeWorker(tmpDir) as unknown as { rebaseActiveBranches(): Promise<void> }
     ).rebaseActiveBranches()
-    expect(consoleSpy).toHaveWarned(/Skipping my-feature: a lock it held was compromised/)
+    expect(consoleSpy).toHaveWarned(/Skipping my-feature: a lock it held was lost/)
     consoleSpy.restore()
 
     expect((await branchGit.revparse(['HEAD'])).trim()).toBe(headBefore)
