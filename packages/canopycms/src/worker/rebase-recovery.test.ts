@@ -21,7 +21,14 @@ import { withContentWriteLock } from '../utils/content-write-lock'
 import { filePathExists } from '../utils/fs'
 import { isRebaseInProgress } from '../utils/git'
 import { CmsWorker } from './cms-worker'
-import { LEFTOVER_GIT_LOCK_MS, readRebaseMarker, writeRebaseMarker } from './rebase-recovery'
+import {
+  LEFTOVER_GIT_LOCK_MS,
+  readRebaseMarker,
+  recoverWorkingTree,
+  sortDifferences,
+  writeRebaseMarker,
+} from './rebase-recovery'
+import { sharedRepoGit } from './shared-repo-git'
 
 /** Told of each git command the worker runs in a clone, before it runs. */
 const gitHook = vi.hoisted(() => ({
@@ -71,6 +78,8 @@ const SLUG_NEW = 'content/page.new.bC4dE5fG6hJ7.json'
 const PASSING = 'content/passing.json'
 /** A file the base replaces with a directory. */
 const FILE_THEN_DIRECTORY = 'content/section'
+/** Only the branch can have it, alone in its folder. */
+const ENTRY_IN_FOLDER = 'content/folder/entry.json'
 /** A submodule, never populated, that the base removes. */
 const SUBMODULE = 'vendor'
 
@@ -290,7 +299,11 @@ async function rebaseLoop() {
   })
   return (
     worker as unknown as {
-      rebaseActiveBranches(): Promise<{ failed: { error: string }[]; rebased: string[] }>
+      rebaseActiveBranches(): Promise<{
+        failed: { error: string }[]
+        rebased: string[]
+        skippedLocked: string[]
+      }>
     }
   ).rebaseActiveBranches()
 }
@@ -481,15 +494,18 @@ describe('what was saved before the recovery', () => {
     expect(await read(BASE_DELETED)).toBe(text('fork'))
   }, 30_000)
 
-  it('is copied though it was written in the second git last looked, at the same size', async () => {
+  it('is copied though its size and time are those git last saw', async () => {
     await stopAtConflict()
-    const { atime, mtime } = await fs.stat(inClone(UNTOUCHED))
+    // By the file's own time alone, as where a filesystem's change time is too coarse to help.
     await git.raw(['config', 'core.trustctime', 'false'])
+    const old = new Date(Date.now() - 60_000)
+    await fs.utimes(inClone(UNTOUCHED), old, old)
     await git.raw(['update-index', '--refresh']).catch(() => {})
     await fs.writeFile(inClone(UNTOUCHED), text('KROF'))
-    await fs.utimes(inClone(UNTOUCHED), atime, mtime)
-    await git.raw(['config', '--unset', 'core.trustctime'])
-    await cycleWithGitHubDown()
+    await fs.utimes(inClone(UNTOUCHED), old, old)
+    expect(await git.raw(['diff', '--name-only', '--', UNTOUCHED])).toBe('')
+    // Not through a cycle, whose config check refuses the setting above.
+    await recoverWorkingTree(sharedRepoGit(clone, 'worktree'), clone, async () => true)
     expect((await onlyCopy()).changed).toEqual([UNTOUCHED])
   })
 
@@ -510,6 +526,29 @@ describe('what was saved before the recovery', () => {
     expect(copy.changed).toEqual([inside])
     expect(await inCopy(copy, inside)).toBe(text('saved'))
     await expectRecovered()
+  })
+
+  it.each([
+    ['a directory of them where the branch has a file', FILE_THEN_DIRECTORY, 'deep/x.gen'],
+    ['one where the branch has a directory', path.dirname(ENTRY_IN_FOLDER), ''],
+  ])('goes to the copy though git ignores it: %s', async (_, place, inside) => {
+    await writeAll(clone, { [ENTRY_IN_FOLDER]: 'ours' })
+    await git.add(['.'])
+    await git.commit('an entry in a folder of its own')
+    tip = await sha('HEAD')
+    await stopAtConflict()
+    await fs.appendFile(gitFile('info/exclude'), `*.gen\n/${place}\n`)
+    await fs.rm(inClone(place), { recursive: true, force: true })
+    const file = path.posix.join(place, inside)
+    await writeAll(clone, { [file]: 'ignored' })
+
+    await cycleWithGitHubDown()
+
+    const copy = await onlyCopy()
+    expect(copy.changed).toEqual([file])
+    expect(await inCopy(copy, file)).toBe(text('ignored'))
+    expect(await sha('HEAD')).toBe(tip)
+    expect((await git.status()).files).toEqual([])
   })
 
   it('keeps a file saved with other line endings, as git stores it', async () => {
@@ -534,7 +573,9 @@ describe('what was saved before the recovery', () => {
     await cycleWithGitHubDown()
     expect(await sha('HEAD')).toBe(tip)
     expect([await read(committed), await read(live)]).toEqual(['live', 'live'])
-    expect((await onlyCopy()).changed).toEqual([])
+    const copy = await onlyCopy()
+    expect(copy.changed).toEqual([])
+    expect(await git.raw(['ls-tree', '-r', '--name-only', copy.ref, '--', '.canopy-meta'])).toBe('')
   })
 
   it('stops, naming it, at a path git cannot read', async () => {
@@ -822,8 +863,9 @@ describe('a rebase killed before git recorded that it had begun', () => {
     await mark()
     await fs.writeFile(gitFile('index.lock'), '')
     await save(UNTOUCHED, 'saved')
-    const { failed } = await rebaseLoop()
-    expect(failed[0].error).toMatch(/index\.lock is too new/)
+    const { failed, skippedLocked } = await rebaseLoop()
+    expect([failed, skippedLocked]).toEqual([[], [BRANCH]])
+    expect(await filePathExists(gitFile('index.lock'))).toBe(true)
 
     await isOld(gitFile('index.lock'))
     await rebaseLoop()
@@ -832,6 +874,63 @@ describe('a rebase killed before git recorded that it had begun', () => {
     expect(await read(UNTOUCHED)).toBe(text('saved'))
     expect(await copies()).toEqual([])
     await git.commit('submit', ['-a'])
+  })
+})
+
+describe('sortDifferences', () => {
+  const [tipBlob, baseBlob, savedBlob] = ['100644 a', '100644 b', '100644 c']
+  const versions = new Map([
+    ['theirs', new Set([baseBlob])],
+    ['both', new Set([baseBlob])],
+  ])
+  const gone = (file: string) => ({ file, from: tipBlob, to: '' })
+  const progress = {
+    versions,
+    detached: true,
+    inIndex: new Set(['both', 'indexed']),
+    ontoLacks: new Set(['ours']),
+  }
+  const attached = { ...progress, detached: false }
+
+  it.each([
+    ['an entry saved', { file: 'both', from: tipBlob, to: savedBlob }, progress, 'changed'],
+    [
+      'an entry as the base has it',
+      { file: 'both', from: tipBlob, to: baseBlob },
+      progress,
+      'matched',
+    ],
+    ['a file mode changed', { file: 'both', from: tipBlob, to: '100755 a' }, progress, 'changed'],
+    ['a new entry', { file: 'new', from: '', to: savedBlob }, progress, 'kept'],
+    ['a base entry', { file: 'theirs', from: '', to: baseBlob }, progress, 'matched'],
+    ['a base entry saved', { file: 'theirs', from: '', to: savedBlob }, progress, 'changed'],
+    ['a deletion git’s index lacks', gone('indexed'), progress, 'deleted'],
+    ['a file yet to be replayed', gone('later'), progress, 'matched'],
+    ['a deletion in the first checkout', gone('both'), attached, 'deleted'],
+    ['what the first checkout removes', gone('ours'), attached, 'unclear'],
+    [
+      'a deletion with no index',
+      gone('both'),
+      { ...progress, inIndex: new Set<string>() },
+      'unclear',
+    ],
+    ['a deletion with no known base', gone('both'), { ...progress, ontoLacks: null }, 'unclear'],
+  ] as const)('puts %s in one list: %#', (_, change, had, list) => {
+    const sorted = sortDifferences([change], had)
+    expect(Object.entries(sorted).filter(([, files]) => files.length > 0)).toEqual([
+      [list, [change.file]],
+    ])
+  })
+
+  it('lists new files in the way of the branch’s, and leaves out canopycms’s own state', () => {
+    const added = (file: string) => ({ file, from: '', to: savedBlob })
+    const sorted = sortDifferences(
+      [gone('a'), added('a/x'), gone('b/c/d'), added('b/c'), added('ab'), gone('.canopy-meta/x')],
+      progress,
+    )
+    expect(sorted.changed).toEqual(['a/x', 'b/c'])
+    expect(sorted.kept).toEqual(['ab'])
+    expect(sorted.matched).toEqual(['a', 'b/c/d'])
   })
 })
 

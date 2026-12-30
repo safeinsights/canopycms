@@ -61,6 +61,7 @@ import {
 } from './github-commits'
 import { workerLog, workerLogWarn } from './log'
 import {
+  FreshGitLockError,
   clearLeftoverLocks,
   clearRebaseMarker,
   expireRecoveredCopies,
@@ -418,7 +419,14 @@ async function finishRewrite(
     isProvisioningLockCompromised,
     async () => {
       const marker = await readRebaseMarker(branchPath)
-      if (marker !== null) await clearLeftoverLocks(branchPath, marker)
+      try {
+        if (marker !== null) await clearLeftoverLocks(branchPath, marker)
+      } catch (err: unknown) {
+        // Often a request's own git, gone in a moment.
+        if (!(err instanceof FreshGitLockError)) throw err
+        workerLog(`  Skipping ${branchDir}: ${err.message}`)
+        return { kind: 'skippedLocked' }
+      }
       const ours = marker !== null && (await readCloneRef(branchPath)) === marker.branch
       const rewritten = ours ? await findRewrite(git, branchPath, marker) : null
       if (ours && rewritten !== null && metaFile?.branch.status !== 'archived') {
@@ -1597,7 +1605,13 @@ async function rebaseOneBranch(
     ) {
       probe.request = { branchRef: metaFile.branch.name, requestedAt }
     }
-    if (unfinished) return unfinished
+    if (unfinished) {
+      // A merge on GitHub is noticed all the same: it touches no file here.
+      if (metaFile !== null && (branchStatus === 'submitted' || branchStatus === 'approved')) {
+        await pollMergeState(ctx, branchDir, branchPath, metaFile)
+      }
+      return unfinished
+    }
 
     // Skip branches that must not be mutated:
     // - submitted/approved: in review, so never rewrite history under an active
@@ -2026,7 +2040,7 @@ async function rebaseOneBranch(
         return { kind: 'skippedLocked' }
       }
       if (await lockCompromised()) {
-        if (canPublish && (await readRebaseMarker(branchPath)) === null) {
+        if (canPublish && (await readRebaseMarker(branchPath))?.tip !== preRebaseHead) {
           workerLogWarn(`  Skipping ${branchDir}: a lock was lost, and another run took over`)
           return { kind: 'skippedLocked' }
         }
@@ -2100,7 +2114,9 @@ async function rebaseOneBranch(
         rebasedHead,
         gatewayPolicy,
       })
-      if (carried.kind !== 'failed') await clearRebaseMarker(branchPath)
+      // Past a lost lock, the marker can be another run's by now.
+      const isOurs = (await readRebaseMarker(branchPath))?.tip === preRebaseHead
+      if (carried.kind !== 'failed' && isOurs) await clearRebaseMarker(branchPath)
 
       return { kind: 'rebased' }
     } finally {

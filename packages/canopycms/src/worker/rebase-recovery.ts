@@ -11,7 +11,7 @@ import {
   type RecoveredFiles,
 } from '../recovered-copies'
 import { isUnlinkedWithin, openRegularFile } from '../utils/contained-file'
-import { isNodeError, isNotFoundError } from '../utils/error'
+import { isNotFoundError } from '../utils/error'
 import { escapeForLog } from '../utils/escape-text'
 import { CANOPY_META_DIR, isCanopyInternalPath, isRebaseInProgress } from '../utils/git'
 import { contains } from './github-commits'
@@ -32,6 +32,9 @@ import { sharedRepoGit } from './shared-repo-git'
 
 /** How old a lock file of git's must be before no running git can own it. */
 export const LEFTOVER_GIT_LOCK_MS = 10 * 60_000
+/** Git holds a lock that a running git may own; the wait for it to age is no failure. */
+export class FreshGitLockError extends Error {}
+
 /** How long a copy with nothing for a person to look at is kept. */
 const COPY_RETENTION_MS = 30 * 24 * 60 * 60_000
 
@@ -171,7 +174,7 @@ export async function recoverWorkingTree(
     const plan = await planRecovery(git, branchPath, rebase, disk, indexed('wanted').git)
     if (plan.changes) {
       await copyFound(git, rebase, plan, path.join(scratch, 'message'))
-      logPlan(rebase.branch, plan.files, plan.matched)
+      logPutBack(rebase.branch, plan.sorted)
     }
 
     await assertMayChange()
@@ -260,8 +263,7 @@ interface RecoveryPlan {
   to: string
   /** Whether that move changes anything. */
   changes: boolean
-  files: Omit<RecoveredFiles, 'at' | 'matched'>
-  matched: string[]
+  sorted: SortedDifferences
 }
 
 /**
@@ -275,53 +277,78 @@ async function planRecovery(
   disk: { file: string; git: SimpleGit },
   wanted: SimpleGit,
 ): Promise<RecoveryPlan> {
-  const { tip } = rebase
+  const { tip, onto } = rebase
   const indexed = (await git.raw(['ls-files', '-s', '-z'])).split('\0').filter(Boolean)
   const versions = await gitsVersions(git, rebase, indexed)
   const found = await stageDisk(git, branchPath, disk, tip, versions, indexed.length > 0)
 
-  const differing = (await diffTrees(git, tip, found)).filter(
-    ({ file }) => !isCanopyInternalPath(file),
-  )
-  const missing = differing.filter(({ to }) => to === '')
-  const inIndex = new Set(indexed.map((entry) => entry.slice(entry.indexOf('\t') + 1)))
-  const detached = (await readCloneRef(branchPath)) === null
-  const ontoLacks = new Set(
-    (rebase.onto === null ? [] : await diffTrees(git, tip, rebase.onto))
-      .filter(({ to }) => to === '')
-      .map(({ file }) => file),
-  )
-  // An earlier run of this recovery can have put back a file git had yet to replay.
-  const earlier = await listRecoveredCopies(branchPath, git)
-  const ranBefore = earlier.some(({ ref }) => ref.endsWith(`-${tip}`))
-
-  const files: RecoveryPlan['files'] = { changed: [], deleted: [], unclear: [] }
-  const matched: string[] = []
-  const kept: string[] = []
-  for (const { file, from, to } of differing) {
-    const had = versions.get(file)
-    if (to === '') {
-      if (indexed.length === 0 || rebase.onto === null) files.unclear.push(file)
-      // Git moves HEAD off the branch once its first checkout is done and its index written.
-      else if (!detached) (ontoLacks.has(file) ? files.unclear : files.deleted).push(file)
-      else if (inIndex.has(file)) files.deleted.push(file)
-      else (ranBefore ? files.unclear : matched).push(file)
-    } else if (had === undefined && from === '') {
-      const inTheWay = missing.some((m) => isInside(m.file, file) || isInside(file, m.file))
-      if (inTheWay) files.changed.push(file)
-      else kept.push(file)
-    } else if (had?.has(to)) matched.push(file)
-    else files.changed.push(file)
-  }
+  const pathsMissing = (changes: readonly TreeChange[]) =>
+    new Set(changes.filter(({ to }) => to === '').map(({ file }) => file))
+  const sorted = sortDifferences(await diffTrees(git, tip, found), {
+    versions,
+    detached: (await readCloneRef(branchPath)) === null,
+    inIndex: new Set(indexed.map((entry) => entry.slice(entry.indexOf('\t') + 1))),
+    ontoLacks: onto === null ? null : pathsMissing(await diffTrees(git, tip, onto)),
+  })
 
   await wanted.raw(['read-tree', tip])
   await removeCanopyState(wanted)
-  for (const some of chunked(kept)) {
+  for (const some of chunked(sorted.kept)) {
     await disk.git.raw(['update-index', '--force-remove', '--', ...some])
   }
   const from = (await disk.git.raw(['write-tree'])).trim()
   const to = (await wanted.raw(['write-tree'])).trim()
-  return { found, from, to, changes: from !== to, files, matched }
+  return { found, from, to, changes: from !== to, sorted }
+}
+
+/** What git had done when it stopped. */
+interface GitsProgress {
+  /** Each path's mode and blob in every commit and index of the rebase but the branch's own. */
+  versions: ReadonlyMap<string, ReadonlySet<string>>
+  /** HEAD is off the branch: git's first checkout is done, and its index written. */
+  detached: boolean
+  /** Empty when git's index is gone. */
+  inIndex: ReadonlySet<string>
+  /** The branch's paths that the base has none for, which the first checkout removes. Null: unknown. */
+  ontoLacks: ReadonlySet<string> | null
+}
+
+interface SortedDifferences extends Omit<RecoveredFiles, 'at' | 'matched'> {
+  /** As some version git had of them: its own work. */
+  matched: string[]
+  /** New files, which stay. */
+  kept: string[]
+}
+
+/**
+ * Sort how the disk differs from the branch by what a person may have to look at. Pure. Everything
+ * but `kept` goes back to the branch's version.
+ * @internal Exported for tests.
+ */
+export function sortDifferences(
+  differing: readonly TreeChange[],
+  { versions, detached, inIndex, ontoLacks }: GitsProgress,
+): SortedDifferences {
+  const sorted: SortedDifferences = { changed: [], deleted: [], unclear: [], matched: [], kept: [] }
+  const ours = differing.filter(({ file }) => !isCanopyInternalPath(file))
+  const missing = ours.filter(({ to }) => to === '')
+  const isInTheWay = (file: string) =>
+    missing.some((other) => isInside(other.file, file) || isInside(file, other.file))
+
+  const sortMissing = (file: string) => {
+    if (inIndex.size === 0 || ontoLacks === null) return sorted.unclear
+    if (!detached) return ontoLacks.has(file) ? sorted.unclear : sorted.deleted
+    // One the index lacks too is of a commit git had yet to replay.
+    return inIndex.has(file) ? sorted.deleted : sorted.matched
+  }
+  for (const { file, from, to } of ours) {
+    const had = versions.get(file)
+    if (to === '') sortMissing(file).push(file)
+    else if (had?.has(to)) sorted.matched.push(file)
+    else if (from === '' && had === undefined && !isInTheWay(file)) sorted.kept.push(file)
+    else sorted.changed.push(file)
+  }
+  return sorted
 }
 
 /**
@@ -383,17 +410,20 @@ async function stageDisk(
   await disk.git.raw([...add, '-A'])
   await removeCanopyState(disk.git)
 
-  // `add -A` leaves out an ignored file, which a commit can hold all the same.
+  // `add -A` leaves out ignored files, which a commit can hold all the same, and which the tree step
+  // overwrites unasked: so whatever stands where a file belongs is staged too, be it a directory
+  // there or a file in place of a directory above it.
   const staged = (await disk.git.raw(['write-tree'])).trim()
   const there = new Set((await disk.git.raw(['ls-files', '-z'])).split('\0'))
   const lacking = (await diffTrees(git, tip, staged)).filter(({ to }) => to === '')
   const candidates = new Set([...lacking.map(({ file }) => file), ...versions.keys()])
-  const ignored: string[] = []
+  const ignored = new Set<string>()
   for (const file of candidates) {
     if (there.has(file) || isCanopyInternalPath(file)) continue
-    if (await isFileAt(branchPath, file)) ignored.push(file)
+    const standing = await whatStandsAt(branchPath, file)
+    if (standing !== null && !there.has(standing)) ignored.add(standing)
   }
-  for (const some of chunked(ignored)) await disk.git.raw([...add, '-f', '--', ...some])
+  for (const some of chunked([...ignored])) await disk.git.raw([...add, '-f', '--', ...some])
   return (await disk.git.raw(['write-tree'])).trim()
 }
 
@@ -410,30 +440,34 @@ const removeCanopyState = (git: SimpleGit) =>
     CANOPY_META_DIR,
   ])
 
-/** Whether a file or link is at `file`, itself and not through a link. */
-async function isFileAt(branchPath: string, file: string): Promise<boolean> {
-  try {
-    const target = path.join(branchPath, file)
-    if ((await fs.lstat(target)).isDirectory()) return false
-    return await isUnlinkedWithin(branchPath, path.dirname(target))
-  } catch (err: unknown) {
-    if (isNotFoundError(err) || (isNodeError(err) && err.code === 'ENOTDIR')) return false
-    throw err
+/** `file` if anything is there, else the file or link above it that no directory can be beside. */
+async function whatStandsAt(branchPath: string, file: string): Promise<string | null> {
+  const parts = file.split('/')
+  for (let i = 1; i <= parts.length; i++) {
+    const at = parts.slice(0, i).join('/')
+    const stats = await fs.lstat(path.join(branchPath, at)).catch((err: unknown) => {
+      if (isNotFoundError(err)) return null
+      throw err
+    })
+    if (stats === null) return null
+    if (i === parts.length || !stats.isDirectory()) return at
   }
+  return null
 }
 
 /** Commit what was found, with its list, unless this very tree was copied for this very tip. */
 async function copyFound(
   git: SimpleGit,
   { branch, tip }: InterruptedRebase,
-  { found, files, matched }: RecoveryPlan,
+  { found, sorted }: RecoveryPlan,
   messageFile: string,
 ): Promise<void> {
   const refs = (await git.raw(['for-each-ref', '--format=%(refname)', RECOVERED_REFS])).split('\n')
   let ref = refs.find((each) => each.endsWith(`-${found}-${tip}`))
   if (ref === undefined) {
     const at = new Date().toISOString()
-    const text = recoveredCopyMessage({ at, ...files, matched: matched.length })
+    const { changed, deleted, unclear, matched } = sorted
+    const text = recoveredCopyMessage({ at, changed, deleted, unclear, matched: matched.length })
     await fs.writeFile(messageFile, text)
     const head = await objectAt(git, 'HEAD^{commit}')
     const parents = [...new Set([tip, ...(head === null ? [] : [head])])].flatMap((p) => ['-p', p])
@@ -444,17 +478,17 @@ async function copyFound(
   workerLogWarn(`  ${branch}: every file as the interrupted rebase left it is in ${ref}`)
 }
 
-function logPlan(branch: string, files: RecoveryPlan['files'], matched: readonly string[]): void {
+function logPutBack(branch: string, sorted: SortedDifferences): void {
   const log = (what: string, paths: readonly string[]) => {
     for (const some of chunked(paths)) {
       const names = some.map(escapeForLog).join(', ')
       workerLogWarn(`  ${branch}: ${some.length} file(s) ${what}: ${names}`)
     }
   }
-  log('put back, though they matched no version git had', files.changed)
-  log('put back, deleted since the rebase stopped', files.deleted)
-  log('put back, deleted by git or by a person', files.unclear)
-  log('put back, as git had left them', matched)
+  log('put back, though they matched no version git had', sorted.changed)
+  log('put back, deleted since the rebase stopped', sorted.deleted)
+  log('put back, deleted by git or by a person', sorted.unclear)
+  log('put back, as git had left them', sorted.matched)
 }
 
 /**
@@ -474,7 +508,7 @@ async function findLeftoverLocks(gitDir: string, ref: string): Promise<string[]>
     })
     if (stats === null) continue
     if (Date.now() - stats.mtimeMs < LEFTOVER_GIT_LOCK_MS) {
-      throw new Error(
+      throw new FreshGitLockError(
         `git's lock file .git/${name} is too new to be sure no running git owns it. The sync ` +
           `deletes it once it is ${LEFTOVER_GIT_LOCK_MS / 60_000} minutes old, then goes on`,
       )

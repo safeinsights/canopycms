@@ -34,7 +34,7 @@ import { listRecoveredCopies } from '../recovered-copies'
 import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
 import { isRebaseInProgress } from '../utils/git'
 import { CmsWorker } from './cms-worker'
-import { clearRebaseMarker } from './rebase-recovery'
+import { readRebaseMarker, writeRebaseMarker } from './rebase-recovery'
 
 /**
  * Captures the `onCompromised` callback the worker installs on its
@@ -311,14 +311,17 @@ describe('rebase vs. content write exclusion', () => {
     const setup = await createConflictSetup(tmpDir, 'my-feature', 'clean')
     const consoleSpy = mockConsole()
     const worker = makeWorker(tmpDir)
+    // The marker of that run's own next rebase, which only it may act on.
+    const theirs = { branch: 'my-feature', tip: '1'.repeat(40), onto: '2'.repeat(40) }
     worker.onRebaseCompleted = async () => {
       compromiseHook.fire?.(new Error('simulated lock takeover'))
-      await clearRebaseMarker(setup.branchPath)
+      await writeRebaseMarker(setup.branchPath, theirs)
     }
     const summary = await runRebase(worker)
     consoleSpy.restore()
     expect(summary.skippedLocked).toContain('my-feature')
     expect(summary.rebased).toEqual([])
+    expect(await readRebaseMarker(setup.branchPath)).toEqual(theirs)
   })
 
   // Regression: bailing out of a COMPLETED rebase strands a rewritten history.

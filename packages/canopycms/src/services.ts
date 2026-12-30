@@ -456,9 +456,8 @@ async function _createCanopyServicesInternal(
 
   /**
    * Inside the content-write lock, before a commit: a rebase left by a worker that died holds no
-   * lock, and its recovery (`rebase --abort`, worker/rebase.ts) would reset the branch past the
-   * commit, silently. The worker's next cycle clears it, unless the kill left `.git/index.lock`:
-   * the abort then fails, and is recorded, until that file is deleted.
+   * lock, and the tree is then part base and part branch. The worker's next cycle recovers it
+   * (worker/rebase-recovery.ts), or a later one, while a lock file of git's is too new to delete.
    */
   const refuseDuringRebase = async (branchRoot: string): Promise<void> => {
     if (await isRebaseInProgress(branchRoot)) throw new ContentWriteLockBusyError()
