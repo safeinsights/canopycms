@@ -287,7 +287,6 @@ describe('rebase vs. content write exclusion', () => {
     expect(summary.failed).toEqual([])
     expect(summary.rebased).not.toContain('my-feature')
     expect(consoleSpy).toHaveWarned(/compromised mid-rebase/i)
-    consoleSpy.restore()
 
     // Nothing user-visible is recorded against the branch...
     const meta = await BranchMetadataFileManager.loadOnly(setup.branchPath)
@@ -305,6 +304,7 @@ describe('rebase vs. content write exclusion', () => {
       'saved by the new holder',
     )
     expect(await isRebaseInProgress(setup.branchPath)).toBe(false)
+    consoleSpy.restore()
   })
 
   it('leaves a completed rebase to another run that has dealt with it since', async () => {
