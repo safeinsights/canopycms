@@ -702,6 +702,27 @@ describe('what was saved before the recovery', () => {
     }
   })
 
+  it('is not made up in a sparse clone whose recovery was cut off after the tree', async () => {
+    const root = path.join(tmpDir, 'upstream')
+    await writeAll(root, { 'src/new.ts': 'code' })
+    await simpleGit(root).raw(['add', '.'])
+    await simpleGit(root).commit('code outside the cone')
+    await simpleGit(root).raw(['push', '-q', remotePath(), 'main'])
+    await git.fetch('origin')
+    await git.raw(['sparse-checkout', 'set', 'content'])
+    await stopAtConflict()
+    gitHook.before = (args) => {
+      if (args[0] === 'symbolic-ref') throw new Error('cut off')
+    }
+    await cycleWithGitHubDown()
+    expect(await filePathExists(inClone(BASE_ADDED))).toBe(false)
+    gitHook.before = undefined
+    await cycleWithGitHubDown()
+    expect(await isRebaseInProgress(clone)).toBe(false)
+    const listed = (await copies()).flatMap(({ deleted, unclear }) => [...deleted, ...unclear])
+    expect(listed).toEqual([])
+  })
+
   it('cannot tell deletions of base entries from those of an abort killed under its lock', async () => {
     await stopAtConflict()
     await fs.rm(inClone(BASE_ADDED))

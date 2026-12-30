@@ -220,8 +220,7 @@ export async function stageAllExceptCanopyState(git: SimpleGit): Promise<void> {
  * as healthy. Nothing self-heals without it.
  *
  * Never throws — a missing or unreadable repo is reported as "no rebase", the safe direction for
- * both callers (the worker only uses a `true` to justify an abort it holds the content-write lock
- * for).
+ * its callers (the worker recovers or aborts on a `true`, holding the content-write lock).
  */
 export async function isRebaseInProgress(repoPath: string): Promise<boolean> {
   const gitDir = await resolveGitDir(repoPath)

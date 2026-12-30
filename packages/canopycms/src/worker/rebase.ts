@@ -397,7 +397,7 @@ export async function recoverInterruptedRebases(ctx: RebaseContext): Promise<voi
 
 /**
  * Record and publish the rewrite of a rebase that finished in a run that then died, which the
- * marker it left tells of; without it the branch's next submit is refused as non-fast-forward. Moves
+ * marker it left tells of; without it the branch's next submit can be refused as non-fast-forward. Moves
  * no file, so saves made since stay. Resolves null when nothing is (left) to do, else why the branch
  * takes nothing in. The caller holds the provisioning lock and has repaired `metaFile`'s name.
  */
@@ -2020,7 +2020,7 @@ async function rebaseOneBranch(
       // user-visible rebaseFailure or lands in `failed[]`.
       //
       // ONLY when the rebase did not complete, or another run has since dealt
-      // with it, which its marker being gone says. Bailing out of any other
+      // with it, which its own marker being gone says. Bailing out of any other
       // COMPLETED rebase is worse than useless: the history is already rewritten
       // (so `--abort` is a no-op), and skipping the completion path below strands
       // three things the next cycle never redoes, because a caught-up branch

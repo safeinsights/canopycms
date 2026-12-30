@@ -21,19 +21,16 @@ import { sharedRepoGit } from './shared-repo-git'
 /**
  * Recovery of a branch clone whose rebase was cut off by its worker's death, at any instant.
  *
- * **It never moves the branch.** Git moves the ref as a rebase's last act, so wherever it stands is
- * right: at the old tip, at the rebased one, or ahead of either where someone committed. The working
- * tree is made to match it, after everything on disk is committed under {@link RECOVERED_REFS}. Who
+ * **It never moves the branch.** Git moves the ref only once every commit is replayed, so wherever
+ * it stands is right. The working tree is made to match it, once what is on disk is committed under
+ * {@link RECOVERED_REFS}: all but canopycms's own state, and ignored files unless in the way. Who
  * wrote a file is not guessed at: the copy lists what matches no version git had, for a person.
  *
  * `git rebase --abort` cannot do this: it fails on a lock file or a partial state directory, which
  * most kills leave, moves the branch back over later commits, and discards saves unseen.
  */
 
-/**
- * How old a lock file of git's must be before no running git can own it.
- * @internal Exported for tests.
- */
+/** How old a lock file of git's must be for no running git to own it. @internal For tests. */
 export const LEFTOVER_GIT_LOCK_MS = 10 * 60_000
 /** Git holds a lock that a running git may own; the wait for it to age is no failure. */
 export class FreshGitLockError extends Error {}
@@ -141,7 +138,7 @@ export async function findRewrite(
  * Put the clone in `branchPath` back on its branch, its working tree as the branch has it but for
  * new files, which stay. See the comment at the top of this file.
  *
- * It can be killed at any step and run again: nothing is changed before the copy exists, and git's
+ * It can be killed at any step and run again: no file is changed before the copy exists, and git's
  * state directory goes last. Throws, with that still there, when it cannot finish. The caller holds
  * both of the branch's locks, has checked the clone's config, and invalidates its content caches
  * however this ends.
@@ -293,11 +290,13 @@ async function planRecovery(
   // What git had put on disk of the base's or the replay's: the next sync brings a missing one
   // back, over its deletion.
   const onDisk = new Set((await disk.git.raw(['ls-files', '-z'])).split('\0'))
+  // `S`, a space, path: left out of a sparse clone, so never on disk.
+  const leftOut = new Set((await git.raw(['ls-files', '-t', '-z'])).split('\0'))
   const inTip = new Set((await git.raw(['ls-tree', '-r', '-z', '--name-only', tip])).split('\0'))
   const brought = indexed
     .filter((entry) => /^100\d+ \w+ 0\t|^120000 \w+ 0\t/.test(entry))
     .map((entry) => entry.slice(entry.indexOf('\t') + 1))
-    .filter((file) => !inTip.has(file) && !isCanopyInternalPath(file))
+    .filter((f) => !inTip.has(f) && !leftOut.has(`S ${f}`) && !isCanopyInternalPath(f))
   const gone = brought.filter((file) => !onDisk.has(file))
   const earlier = await listRecoveredCopies(branchPath, git)
   const ranBefore = earlier.some(({ ref }) => ref.endsWith(`-${tip}`))
@@ -525,7 +524,7 @@ async function copyFound(
     ref = `${RECOVERED_REFS}${at.replace(/\D/g, '')}-${found}-${tip}`
     await git.raw(['update-ref', ref, commit.trim()])
   }
-  workerLogWarn(`  ${branch}: every file as the interrupted rebase left it is in ${ref}`)
+  workerLogWarn(`  ${branch}: the files as the interrupted rebase left them are in ${ref}`)
 }
 
 function logPutBack(branch: string, sorted: SortedDifferences): void {

@@ -261,16 +261,15 @@ waiting on a save:
   - **Interrupted-rebase recovery** (`worker/rebase-recovery.ts`), for a clone a killed worker
     left mid-rebase, whatever its branch's status: in a pass at the start of each cycle, before
     the GitHub fetch, and first in `rebaseOneBranch`. A crashed worker holds no lock, so saves can
-    have landed since. It commits everything on disk under `refs/canopy/recovered/`, then makes the
+    have landed since. It commits what is on disk under `refs/canopy/recovered/`, then makes the
     tree match the branch's ref, wherever that stands: it never moves the ref, so no commit is
-    lost. A save to an existing entry leaves the tree, and System health lists it from the copy; a
-    new entry stays. It can itself be killed at any step and run again. A commit is refused
+    lost. A save to an existing entry leaves the tree, listed by System health; a new entry stays.
+    It can itself be killed anywhere and run again. A commit is refused
     mid-rebase (`refuseDuringRebase`, services.ts). Git's own lock files are deleted once 10
-    minutes old, longer than any request or draining worker lives.
+    minutes old, which no request or draining worker outlives.
 
   - **The exit guarantee**, in the same `finally` that releases the lock: a `git rebase --abort`,
-    so no exit path, an unexpected throw included, leaves a clone mid-rebase while the lock is
-    held. In the outer per-branch `catch` it would run _after_ the release, over a concurrent
+    so no exit path leaves a clone mid-rebase while the lock is held. In the outer per-branch `catch` it would run _after_ the release, over a concurrent
     save. Once either lock is lost the worker aborts nothing: the next recovery, which copies
     first, deals with the rebase.
 
@@ -395,7 +394,8 @@ prevented independently (existence guard, ID locks, server-enforced locks, and t
 duplicate-ID guard below). Read that narrowly: "the right file" is not the same as
 "the write survives". Without [SYNC-C1] above, a correctly-targeted, already-acknowledged
 write can be rolled back wholesale by the worker's rebase; that lock prevents it, but for a
-crash, whose recovery keeps a copy.
+crash, whose recovery keeps a copy, and a worker frozen past its lease, whose git writes on when
+it wakes.
 
 ## Duplicate content IDs vs. the write path [F1]
 

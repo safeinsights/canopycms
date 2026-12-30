@@ -9,7 +9,7 @@ import { isNodeError } from './utils/error'
 /**
  * The copies a clone keeps of its working tree as an interrupted rebase left it, each a commit under
  * a ref of its own (worker/rebase-recovery.ts makes them). No fetch or push takes these refs, and
- * the ref is all there is: the commit message lists the files, so nothing else can go missing.
+ * nothing else records them: the commit message lists the files a person may have to look at.
  */
 export const RECOVERED_REFS = 'refs/canopy/recovered/'
 /** Time, tree and branch tip. An admin pastes these into a shell, so no other name is ever shown. */

@@ -1261,7 +1261,7 @@ the lock, and start the worker again:
 `sudo /opt/canopy-worker/canopy-inspect rm /mnt/efs/remote.git/packed-refs.lock`.
 
 **"Files to check" on a branch in System health.** The worker died while updating the branch, and
-its next sync put the branch back. The badge names a git ref holding every file as it was found,
+its next sync put the branch back. The badge names a git ref holding the files as they were found,
 and lists those matching no version git had: usually entries saved in between, sometimes one git
 was cut off in. Nobody tells their editors. Run each command as
 `sudo /opt/canopy-worker/canopy-inspect git -C /mnt/efs/content-branches/<dir> ...`:

@@ -60,7 +60,7 @@ export function RecoveredFilesBadge({
             and deleted ones are back, or will be with the next sync. The editors were not told.
           </Text>
           <Text size="sm">
-            A copy of every file was kept. To read one, give a developer its reference: “Files to
+            A copy of the files was kept. To read one, give a developer its reference: “Files to
             check” in the AWS deployment guide has the steps. Then make the change again in the
             editor. A file may also be listed because the sync stopped while writing it.
           </Text>
