@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1866,25 +1866,43 @@ describe('SystemHealthPanel', () => {
       mockClient.admin.branchHealth.mockResolvedValue(
         mockSuccess({
           entries: [
-            branch('one', [copy({ deleted: ['content/gone.json'], matched: 1 })]),
-            branch('many', [copy({ changed: many, unclear: ['content/unclear.json'] })]),
+            branch('one', [copy({ deleted: ['content/gone.json'] })]),
+            branch('many', [
+              copy({ changed: many, unclear: ['content/unclear.json'] }),
+              copy({ ref: 'refs/canopy/recovered/2', changed: ['content/f0.json'] }),
+            ]),
           ],
           generatedAt: '2026-01-01T00:00:00.000Z',
         }),
       )
-      renderPanel()
+      const onClose = vi.fn()
+      renderPanel(onClose)
       await userEvent.click(screen.getByText('Branches'))
-      await userEvent.click(await screen.findByRole('button', { name: '1 file to check' }))
-      const dialog = await screen.findByRole('dialog', { name: '1 file to check' })
-      expect(dialog.textContent).toContain('refs/canopy/recovered/1')
-      expect(dialog.textContent).toContain('content/gone.json')
-      expect(dialog.textContent).toContain('1 other file matched')
-      await userEvent.keyboard('{Escape}')
+      const badge = await screen.findByRole('button', { name: '1 file to check' })
+      await userEvent.click(badge)
+      const region = await screen.findByRole('region', { name: 'Files to check' })
+      expect(region.textContent).toContain('refs/canopy/recovered/1')
+      expect(within(region).getByRole('list', { name: 'Deleted, now back' }).textContent).toBe(
+        'content/gone.json',
+      )
+      // The panel around it stays open, wherever in the popover the key is pressed.
+      const closesAlone = async (inside: HTMLElement) => {
+        act(() => inside.focus())
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() =>
+          expect(screen.queryByRole('region', { name: 'Files to check' })).toBeNull(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+        await waitFor(() => expect(document.activeElement).toBe(badge))
+      }
+      await closesAlone(region)
+      await userEvent.click(badge)
+      await closesAlone(await screen.findByRole('button', { name: 'Copy reference' }))
 
+      // One file in two copies is one file, and no group hides another.
       await userEvent.click(screen.getByRole('button', { name: '23 files to check' }))
-      const second = await screen.findByText('and 3 more')
-      expect(second).toBeTruthy()
-      expect(screen.getByText('content/f19.json')).toBeTruthy()
+      expect((await screen.findByText(/^and 2 more/)).textContent).toContain('commit message')
+      expect(screen.getByText('content/unclear.json')).toBeTruthy()
       expect(screen.queryByText('content/f20.json')).toBeNull()
     })
 

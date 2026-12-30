@@ -1,22 +1,22 @@
 'use client'
 
-import { Badge, Code, Popover, Stack, Text } from '@mantine/core'
+import { Badge, Button, Code, CopyButton, Popover, Stack, Text } from '@mantine/core'
 
 import type { RecoveredCopy } from '../../recovered-copies'
-import { absoluteTime } from '../relative-time'
+import { absoluteTime, formatRelativeTime } from '../relative-time'
 
-/** The most paths shown for one copy; its commit message has them all. */
+/** The most paths shown in one group; the copy's commit message has them all. */
 const MAX_SHOWN = 20
 
 const groupsOf = ({ changed, deleted, unclear }: RecoveredCopy) =>
   [
-    { label: 'Changed', paths: changed },
-    { label: 'Deleted, and put back', paths: deleted },
-    { label: 'Deleted by the sync or by someone, and put back', paths: unclear },
+    { label: 'Saved changes, no longer in the branch', paths: changed },
+    { label: 'Deleted, now back', paths: deleted },
+    { label: 'Missing, now back (deleted by someone or by the sync)', paths: unclear },
   ].filter(({ paths }) => paths.length > 0)
 
-const countOf = (copy: RecoveredCopy) =>
-  groupsOf(copy).reduce((sum, { paths }) => sum + paths.length, 0)
+/** Keeps Escape from the modal around it, which would close too. */
+const KEEP_ESCAPE = { 'data-mantine-stop-propagation': true }
 
 /** The files an interrupted sync's recovery took out of a branch or put back, for an admin to check. */
 export function RecoveredFilesBadge({
@@ -26,30 +26,45 @@ export function RecoveredFilesBadge({
   dirName: string
   copies: readonly RecoveredCopy[]
 }) {
-  const count = copies.reduce((sum, copy) => sum + countOf(copy), 0)
+  const paths = copies.flatMap((copy) => groupsOf(copy).flatMap((group) => group.paths))
+  const count = new Set(paths).size
   return (
-    <Popover width={480} withArrow withinPortal trapFocus>
+    <Popover width={480} withArrow withinPortal trapFocus returnFocus>
       <Popover.Target>
         <Badge
           component="button"
           type="button"
           color="orange"
           variant="light"
+          miw="max-content"
           style={{ cursor: 'pointer' }}
           data-testid={`recovered-files-${dirName}`}
         >
           {count} {count === 1 ? 'file' : 'files'} to check
         </Badge>
       </Popover.Target>
-      <Popover.Dropdown>
-        <Stack gap="sm" mah={420} style={{ overflowY: 'auto' }} tabIndex={0}>
+      <Popover.Dropdown maw="calc(100vw - 16px)" {...KEEP_ESCAPE}>
+        <Stack
+          gap="sm"
+          mah={420}
+          style={{ overflowY: 'auto' }}
+          tabIndex={0}
+          role="region"
+          aria-label="Files to check"
+          {...KEEP_ESCAPE}
+        >
           <Text size="sm">
-            A sync of this branch was interrupted, and the branch was put back as it was. These
-            files did not match any version the sync had, so someone may have saved them meanwhile.
-            A file the sync was cut off in is listed too. The deployment guide says how to get one
-            back.
+            A sync of this branch was interrupted, so the branch went back to its last committed
+            version. Changes saved to these files around that time may no longer be in the editor,
+            and deleted ones are back. The editors were not told.
           </Text>
-          {copies.map((copy) => (
+          <Text size="sm">
+            A copy of every file was kept. To read one, give a developer its reference: “Files to
+            check” in the AWS deployment guide has the steps. Then make the change again in the
+            editor. A file may also be listed because the sync stopped while writing it.
+          </Text>
+          <Text size="sm">This warning stays until a developer removes the copy.</Text>
+          {[...copies].reverse().map((copy) => (
             <CopyDetail key={copy.ref} copy={copy} />
           ))}
         </Stack>
@@ -59,39 +74,46 @@ export function RecoveredFilesBadge({
 }
 
 function CopyDetail({ copy }: { copy: RecoveredCopy }) {
-  const groups = groupsOf(copy)
-  const more = countOf(copy) - MAX_SHOWN
   return (
     <Stack gap={4}>
       <Text size="sm" fw={600}>
-        {absoluteTime(copy.at)}
+        Copy kept {formatRelativeTime(copy.at)}, {absoluteTime(copy.at)}
       </Text>
       <Code block style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
         {copy.ref}
       </Code>
-      {groups.map(({ label, paths }, i) => {
-        const before = groups.slice(0, i).reduce((sum, group) => sum + group.paths.length, 0)
-        const shown = paths.slice(0, Math.max(MAX_SHOWN - before, 0))
-        return shown.length === 0 ? null : (
-          <div key={label}>
-            <Text size="xs" c="dimmed">
-              {label}
-            </Text>
-            {shown.map((file) => (
-              <Text key={file} size="xs" style={{ wordBreak: 'break-all' }}>
+      <CopyButton value={copy.ref}>
+        {({ copied, copy: copyRef }) => (
+          <Button
+            size="compact-xs"
+            variant="light"
+            w="fit-content"
+            onClick={copyRef}
+            {...KEEP_ESCAPE}
+          >
+            {copied ? 'Copied' : 'Copy reference'}
+          </Button>
+        )}
+      </CopyButton>
+      {groupsOf(copy).map(({ label, paths }) => (
+        <div key={label}>
+          <Text size="xs" c="dimmed">
+            {label} ({paths.length})
+          </Text>
+          <ul aria-label={label} style={{ margin: 0, paddingInlineStart: 18 }}>
+            {paths.slice(0, MAX_SHOWN).map((file) => (
+              <Text key={file} component="li" size="xs" style={{ wordBreak: 'break-all' }}>
                 {file}
               </Text>
             ))}
-          </div>
-        )
-      })}
-      {more > 0 && <Text size="xs">and {more} more</Text>}
-      {copy.matched > 0 && (
-        <Text size="xs" c="dimmed">
-          {copy.matched} other {copy.matched === 1 ? 'file' : 'files'} matched a version the sync
-          had
-        </Text>
-      )}
+          </ul>
+          {paths.length > MAX_SHOWN && (
+            <Text size="xs">
+              and {paths.length - MAX_SHOWN} more, listed in the copy’s commit message
+            </Text>
+          )}
+        </div>
+      ))}
     </Stack>
   )
 }
