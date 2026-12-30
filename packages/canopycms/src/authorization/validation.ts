@@ -61,7 +61,7 @@ export function permissionRuleProblem(rulePath: string): string | undefined {
     return 'contains "(" after "?", "*", "+", "@" or "!". Add one rule for each path, or put "?" in place of a "(" that is part of a name.'
   }
   if (rulePath.includes('[:')) {
-    return 'contains "[:". Use a plain range such as "[a-z]" instead.'
+    return 'contains "[:". Use a range that lists every character you need, such as "[a-zA-Z0-9]", or put "?" in place of a "[" that is part of a name.'
   }
   const names = rulePath.split('/')
   if (names.filter((name) => name === '**').length > MAX_RULE_WILDCARDS) {

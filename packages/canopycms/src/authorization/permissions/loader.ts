@@ -58,7 +58,7 @@ function reportRulesASaveWouldRefuse(rules: readonly PathPermission[]): void {
       `CanopyCMS: The stored permission rule ${quoteRulePath(path)} ${problem} ` +
         'It is still in force, but should be replaced. The Permissions panel may not show it: an ' +
         'admin reads the rules with GET /permissions on the CMS API and sends back the corrected ' +
-        'list with PUT /permissions.',
+        'list with PUT /permissions, in the same order: the first rule that matches decides.',
     )
   }
 }

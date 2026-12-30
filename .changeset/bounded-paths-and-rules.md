@@ -20,4 +20,4 @@ over 255.
 
 **To adopt.** If the log reports a stored rule, replace it: read the rules with
 `GET /permissions` on the CMS API as an admin, and send the corrected list with
-`PUT /permissions`.
+`PUT /permissions`. Keep the order: the first rule that matches decides.

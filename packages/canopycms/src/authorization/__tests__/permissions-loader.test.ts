@@ -90,6 +90,7 @@ describe('permissions loader', () => {
       expect(warnings).toHaveLength(refused.length)
       expect(warnings[0]).toContain('"content/{hr,legal}/**"')
       expect(warnings[0]).toContain('PUT /permissions')
+      expect(warnings[0]).toContain('in the same order')
       expect(warnings.every((line) => line.length < 600)).toBe(true)
       consoleSpy.restore()
     })
