@@ -19,7 +19,9 @@ A schema-driven, branch-aware content management system for git-backed, statical
 
 ### Turbopack dev server starting processes without end
 
-On Next 16.1.7 and 16.2.4, `next dev --turbopack` can keep starting PostCSS worker processes from the first page load. It happens when `.next` holds a cache from an earlier session and the project root Next infers has changed since, for example because a lockfile appeared in a directory above the project. Stop the server and delete `.next`. Upstream reports ([vercel/next.js#92978](https://github.com/vercel/next.js/issues/92978)) describe it using up the machine's memory, and `next dev --webpack` avoiding it. Next 16.4.5 did not do it in the same tests, but they do not show that it is fixed there.
+`next dev --turbopack` can keep starting processes from the first page load, until the machine runs out of memory. We reproduced the start of it on Next 16.1.7 and 16.2.4; [upstream reports](https://github.com/vercel/next.js/issues/92978) name later 16.2 releases too. In our runs `.next` held a cache from an earlier session, and the project root Next infers had changed since: a lockfile had appeared in a directory above the project. Upstream also describes it with a stale cache alone.
+
+Stop the server and delete `.next`. Upstream reports that `next dev --webpack` avoids it. Next 16.4.5 is not shown to be fixed: it stayed healthy in our runs, but had saved no cache when the root changed.
 
 ## Table of Contents
 
