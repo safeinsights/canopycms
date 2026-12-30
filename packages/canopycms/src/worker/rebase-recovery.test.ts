@@ -683,6 +683,25 @@ describe('what was saved before the recovery', () => {
     expect(await read(`${UNTOUCHED}/mine.json`)).toBe(text('mine'))
   })
 
+  it('lists the deletion of a base entry after an earlier recovery too, if less surely', async () => {
+    const other = BASE_ADDED.replace('base-added', 'base-other')
+    const upstream = simpleGit(path.join(tmpDir, 'upstream'))
+    await writeAll(path.join(tmpDir, 'upstream'), { [other]: 'base' })
+    await upstream.add(['.'])
+    await upstream.commit('another')
+    await upstream.raw(['push', '-q', remotePath(), 'main'])
+    await git.fetch('origin')
+    for (const listed of ['deleted', 'unclear'] as const) {
+      await stopAtConflict()
+      await fs.rm(inClone(BASE_ADDED))
+      // Else its tree would be the first one's again.
+      await save(UNTOUCHED, listed)
+      await cycleWithGitHubDown()
+      const newest = (await copies()).at(-1)
+      expect(newest?.[listed]).toEqual([BASE_ADDED])
+    }
+  })
+
   it('cannot tell deletions of base entries from those of an abort killed under its lock', async () => {
     await stopAtConflict()
     await fs.rm(inClone(BASE_ADDED))
@@ -951,7 +970,9 @@ describe('a rebase that finished before its worker died', () => {
     const rebased = await finished()
     const lock = path.join(remotePath(), `refs/heads/${BRANCH}.lock`)
     await fs.writeFile(lock, '')
+    const before = await readContentIndexGeneration(clone)
     const { failed } = await rebaseLoop()
+    expect(await readContentIndexGeneration(clone)).not.toBe(before)
     expect(failed[0].error).toMatch(/could not be published/)
     expect(await readRebaseMarker(clone)).not.toBeNull()
     expect(await sha(BRANCH)).toBe(rebased)

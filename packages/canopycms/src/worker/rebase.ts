@@ -418,15 +418,17 @@ async function finishRewrite(
     isProvisioningLockCompromised,
     async () => {
       const marker = await readRebaseMarker(branchPath)
+      const ours = marker !== null && (await readCloneRef(branchPath)) === marker.branch
       try {
-        if (marker !== null) await clearLeftoverLocks(branchPath, marker)
+        if (ours) await clearLeftoverLocks(branchPath, marker)
       } catch (err: unknown) {
         // Often a request's own git, gone in a moment.
         if (!(err instanceof FreshGitLockError)) throw err
         workerLog(`  Skipping ${branchDir}: ${err.message}`)
         return { kind: 'skippedLocked' }
       }
-      const ours = marker !== null && (await readCloneRef(branchPath)) === marker.branch
+      // The run that died may not have told the caches of the tree its rebase moved.
+      await invalidateBranchContentCaches(branchPath)
       const rewritten = ours ? await findRewrite(git, branchPath, marker) : null
       if (ours && rewritten !== null && metaFile?.branch.status !== 'archived') {
         // Unlike `readPublishedSha`, it throws when it cannot read: taken for unpublished, the
@@ -450,8 +452,6 @@ async function finishRewrite(
           if (published.kind === 'failed') return published
         }
       }
-      // The run that died may not have told the caches of the tree its rebase moved.
-      await invalidateBranchContentCaches(branchPath)
       await clearRebaseMarker(branchPath)
       return { kind: 'none' }
     },

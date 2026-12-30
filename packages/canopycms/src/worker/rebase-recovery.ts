@@ -290,17 +290,17 @@ async function planRecovery(
   const versions = await gitsVersions(git, rebase, indexed)
   const found = await stageDisk(git, branchPath, disk, tip, versions, indexed.length > 0)
 
-  // What git had put on disk of the base's or the replay's, and is gone: the next sync brings it
-  // back, over the deletion. Not once an earlier run has copied this tree, as that removed them.
-  const earlier = await listRecoveredCopies(branchPath, git)
+  // What git had put on disk of the base's or the replay's: the next sync brings a missing one
+  // back, over its deletion.
   const onDisk = new Set((await disk.git.raw(['ls-files', '-z'])).split('\0'))
   const inTip = new Set((await git.raw(['ls-tree', '-r', '-z', '--name-only', tip])).split('\0'))
-  const gone = earlier.some(({ ref }) => ref.endsWith(`-${tip}`))
-    ? []
-    : indexed
-        .filter((entry) => entry.slice(0, entry.indexOf('\t')).endsWith(' 0'))
-        .map((entry) => entry.slice(entry.indexOf('\t') + 1))
-        .filter((file) => !onDisk.has(file) && !inTip.has(file))
+  const brought = indexed
+    .filter((entry) => /^100\d+ \w+ 0\t|^120000 \w+ 0\t/.test(entry))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+    .filter((file) => !inTip.has(file) && !isCanopyInternalPath(file))
+  const gone = brought.filter((file) => !onDisk.has(file))
+  const earlier = await listRecoveredCopies(branchPath, git)
+  const ranBefore = earlier.some(({ ref }) => ref.endsWith(`-${tip}`))
 
   const pathsMissing = (changes: readonly TreeChange[]) =>
     new Set(changes.filter(({ to }) => to === '').map(({ file }) => file))
@@ -311,8 +311,11 @@ async function planRecovery(
     inIndex: new Set(indexed.map((entry) => entry.slice(entry.indexOf('\t') + 1))),
     ontoLacks: onto === null ? null : pathsMissing(await diffTrees(git, tip, onto)),
   })
-  // Git killed under its index's lock can have been removing them itself, as an abort does.
-  ;(indexLocked ? sorted.unclear : sorted.deleted).push(...gone)
+  // An earlier run that got past its tree step left none. One cut off in it, or a git killed under
+  // its index's lock, as in an abort, can have removed some.
+  if (!ranBefore || gone.length < brought.length) {
+    ;(indexLocked || ranBefore ? sorted.unclear : sorted.deleted).push(...gone)
+  }
   // The copy holds only the commit a nested repository is at, none of its files.
   const changed = new Set(sorted.changed)
   const nested = differing.find(({ file, to }) => to.startsWith('160000 ') && changed.has(file))
@@ -547,7 +550,7 @@ async function findLeftoverLocks(gitDir: string, ref: string): Promise<string[]>
   for (const name of [...LOCKED_BY_REBASE, ref].map((locked) => `${locked}.lock`)) {
     const file = path.join(gitDir, name)
     if (!(await isUnlinkedWithin(gitDir, file))) {
-      throw new Error(`.git/${name} is a symbolic link, or is reached through one`)
+      throw new Error(`.git/${escapeForLog(name)} is a symbolic link, or is reached through one`)
     }
     const stats = await fs.lstat(file).catch((err: unknown) => {
       if (isNotFoundError(err)) return null
@@ -556,7 +559,7 @@ async function findLeftoverLocks(gitDir: string, ref: string): Promise<string[]>
     if (stats === null) continue
     if (Date.now() - stats.mtimeMs < LEFTOVER_GIT_LOCK_MS) {
       throw new FreshGitLockError(
-        `git's lock file .git/${name} is too new to be sure no running git owns it. The sync ` +
+        `git's lock file .git/${escapeForLog(name)} is too new to be sure no running git owns it. The sync ` +
           `deletes it once it is ${LEFTOVER_GIT_LOCK_MS / 60_000} minutes old, then goes on`,
       )
     }
