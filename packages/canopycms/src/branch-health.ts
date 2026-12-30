@@ -7,7 +7,9 @@ import { BranchMetadataFileManager, BranchMetadataCorruptError } from './branch-
 import { ContentIdIndex, type DuplicateContentId } from './content-id-index'
 import { sanitizeBranchName } from './paths/branch-name'
 import { getErrorMessage, isNodeError, isNotFoundError } from './utils/error'
+import { holdsWork, listRecoveredCopies, type RecoveredCopy } from './recovered-copies'
 import { isRebaseInProgress } from './utils/git'
+import { canopyLogWarn } from './utils/logger'
 import { branchProvisioningLockName } from './utils/provisioning-lock'
 
 /**
@@ -62,18 +64,19 @@ export interface BranchHealthEntry {
    *
    * Advisory on `healthy` rather than its own `BranchHealthKind`, like
    * `duplicateIdScan`: the metadata is intact and the state is usually
-   * transient, since the worker's sync loop aborts an interrupted rebase at the
-   * top of its next per-branch pass. The flag buys visibility in the window
-   * before that, where the branch otherwise scans as plain `healthy` while
-   * being skipped as dirty every cycle.
+   * transient, since the worker's next sync cycle recovers the clone whatever
+   * the branch's status (worker/rebase-recovery.ts).
    *
-   * A value that persists is the real signal and needs an operator, because
-   * recovery is not guaranteed: the abort can keep failing, or the status can
-   * move off `editing` after the branch wedged — the rebase loop filters by
-   * status BEFORE the recovery step, so a clone that crashed mid-rebase and was
-   * then submitted or archived is never revisited, and only this flag shows it.
+   * A value that persists needs an operator: the recovery keeps failing, and
+   * the branch's `rebaseFailure` says why.
    */
   rebaseInProgress?: boolean
+  /**
+   * healthy only, and only when there are any: the copies kept of this clone's
+   * files from before a recovery, with files in them for a person to check
+   * (recovered-copies.ts).
+   */
+  recoveredCopies?: RecoveredCopy[]
   /** corrupt-metadata only: message describing why the file failed to load. */
   parseError?: string
   /** corrupt-metadata only: branch.json's mtime, ISO. Omitted if branch.json itself couldn't be stat'd. */
@@ -180,6 +183,19 @@ async function scanDuplicateContentIds(
   }
 }
 
+/** The clone's copies with files to check. Never throws: a clone git cannot read has none to show. */
+async function readCopiesToCheck(branchRoot: string): Promise<RecoveredCopy[]> {
+  try {
+    const copies = await listRecoveredCopies(branchRoot)
+    return copies.filter((copy) => holdsWork(copy) || copy.unclear.length > 0)
+  } catch (err: unknown) {
+    canopyLogWarn(
+      `CanopyCMS: could not read the recovered copies in ${branchRoot}: ${getErrorMessage(err)}`,
+    )
+    return []
+  }
+}
+
 /**
  * Classify every directory under `baseRoot` as healthy, corrupt-metadata, or
  * orphan. Never throws for a single bad directory — one dir's unreadable
@@ -268,11 +284,12 @@ export async function scanBranchHealth(
     }
 
     if (meta) {
-      const [duplicateIdScan, rebaseInProgress] = await Promise.all([
+      const [duplicateIdScan, rebaseInProgress, recoveredCopies] = await Promise.all([
         duplicateScanBudget === undefined
           ? undefined
           : scanDuplicateContentIds(branchRoot, contentRootName, duplicateScanBudget),
         isRebaseInProgress(branchRoot),
+        readCopiesToCheck(branchRoot),
       ])
       entries.push({
         dirName,
@@ -281,6 +298,7 @@ export async function scanBranchHealth(
         branch: meta.branch,
         ...(duplicateIdScan ? { duplicateIdScan } : {}),
         ...(rebaseInProgress ? { rebaseInProgress } : {}),
+        ...(recoveredCopies.length > 0 ? { recoveredCopies } : {}),
       })
       continue
     }

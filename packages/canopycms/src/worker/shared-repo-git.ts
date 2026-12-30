@@ -165,19 +165,21 @@ function gitDirOf(repoPath: string, kind: SharedRepoKind): string {
  * tree is named too, which also overrides `core.worktree`.
  *
  * `options` are the caller's own (`timeout`, `abort`), applied under the pins. The child env is
- * `gitChildEnv`'s: every shared-repository operation is local.
+ * `gitChildEnv`'s, every shared-repository operation being local, with `env` for an index apart from
+ * the repository's own.
  */
 export function sharedRepoGit(
   repoPath: string,
   kind: SharedRepoKind,
   options: Pick<GitClientOptions, 'timeout' | 'abort'> = {},
+  env: { GIT_INDEX_FILE?: string } = {},
 ): SimpleGit {
   const absolute = path.resolve(repoPath)
   return createGit({
     ...options,
     ...sharedRepoGitOptions(kind),
     baseDir: absolute,
-    env: sharedRepoEnv(absolute, kind),
+    env: { ...sharedRepoEnv(absolute, kind), ...env },
   })
 }
 

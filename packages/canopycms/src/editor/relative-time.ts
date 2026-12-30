@@ -30,3 +30,9 @@ export function formatRelativeTime(iso: string): string {
   if (years >= 1) return `${years}y ago`
   return `${Math.min(11, Math.max(1, Math.floor(days / 30)))}mo ago`
 }
+
+/** The absolute time a relative one's tooltip shows, or `iso` when it does not parse. */
+export const absoluteTime = (iso: string): string => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
+}

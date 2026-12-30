@@ -6,6 +6,7 @@ import { deleteBranchWorkspace } from '../branch-delete'
 import { BranchMetadataCorruptError, BranchMetadataFileManager } from '../branch-metadata'
 import { BranchRegistry } from '../branch-registry'
 import { isSettingsBranchName, sanitizeBranchName } from '../paths/branch-name'
+import { holdsWork, listRecoveredCopies } from '../recovered-copies'
 import type { ArchivedSweepReport, BranchMetadata } from '../types'
 import { getErrorMessage, isNotFoundError, sanitizeErrorMessage } from '../utils/error'
 import { escapeForLog } from '../utils/escape-text'
@@ -76,6 +77,8 @@ async function listDueBranches(ctx: ArchivedSweepContext, cutoff: number): Promi
  * Each branch is held by its provisioning lock, zero-retry as everywhere in the sync loop, and the
  * selection is decided again under the lock the delete takes, from a fresh read.
  *
+ * A branch with recovered files a person has yet to check is kept (recovered-copies.ts).
+ *
  * Takes the editor's copy only: `remoteCopies` in branch-delete.ts says why, and reconcile prunes
  * a head no workspace holds once GitHub drops it (stale-mirror.ts).
  *
@@ -122,6 +125,15 @@ export async function sweepArchivedBranches(
       try {
         if (hold.isCompromised()) {
           report.skippedLocked.push(name)
+          continue
+        }
+        // Its files to check are nowhere else, and only a person can say they are done with.
+        if (
+          (await listRecoveredCopies(path.join(ctx.contentBranchesPath, dirName))).some(holdsWork)
+        ) {
+          workerLog(
+            `  Keeping archived branch ${escapeForLog(name)}: it has recovered files to check`,
+          )
           continue
         }
         const outcome = await deleteBranchWorkspace({

@@ -34,7 +34,7 @@ import {
 import { IconAlertCircle, IconAlertTriangle } from '@tabler/icons-react'
 import { openConfirm } from '../utils/confirm-modal'
 import { focusReturnProps } from '../utils/focus-return'
-import { formatRelativeTime } from '../relative-time'
+import { absoluteTime, formatRelativeTime } from '../relative-time'
 import { EDITOR_ACTIONS } from '../copy'
 import type { AgeDeletionHold } from '../../branch-archive'
 import {
@@ -65,6 +65,7 @@ import type {
 } from '../../types'
 import { escapeForLog } from '../../utils/escape-text'
 import { TooltipDetail } from '../components/TooltipDetail'
+import { RecoveredFilesBadge } from './RecoveredFilesBadge'
 import { DISMISS_UNPUBLISHED_ATTRIBUTE, UnpublishedAtMergeAlert } from './UnpublishedAtMergeAlert'
 import { ConflictsStatusAlert } from './ConflictsStatusAlert'
 import {
@@ -1373,12 +1374,6 @@ function DuplicateRepairDetails({
   )
 }
 
-/** The absolute time a relative one's tooltip shows, or `iso` when it does not parse. */
-const absoluteTime = (iso: string): string => {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
-}
-
 /** "2d ago, 1/1/2026, 9:00:00 AM": inside a tooltip, so the absolute date sits beside it. */
 const firstFailed = (iso: string): string => {
   const date = new Date(iso)
@@ -1412,8 +1407,10 @@ function BranchHealthRow({
     const b = entry.branch
     // The worker looks at every branch but 'archived' (finished): one in review is not
     // rebased, but commits from GitHub are still brought into it. An exclusion, not a list of
-    // statuses, so a status added later still shows its failures by default.
-    const showRebaseFailure = b.status !== 'archived' && !!b.rebaseFailure
+    // statuses, so a status added later still shows its failures by default. An interrupted
+    // rebase is recovered in every status, so its failure shows in every one.
+    const showRebaseFailure =
+      !!b.rebaseFailure && (b.status !== 'archived' || entry.rebaseInProgress === true)
     const inReview = b.status === 'submitted' || b.status === 'approved'
     const hold: BranchHold | undefined =
       b.rewrittenOnGitHub !== undefined && b.status !== 'archived'
@@ -1534,6 +1531,9 @@ function BranchHealthRow({
                   <IconAlertTriangle size={12} />
                 </ThemeIcon>
               </TooltipDetail>
+            )}
+            {entry.recoveredCopies && (
+              <RecoveredFilesBadge dirName={entry.dirName} copies={entry.recoveredCopies} />
             )}
             {baseWarning && (
               <TooltipDetail
