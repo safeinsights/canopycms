@@ -13,15 +13,15 @@ A schema-driven, branch-aware content management system for git-backed, statical
 
 ## Requirements
 
-- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.5.21`, or `16.x` excluding `16.2.x` (see [Known-bad version: Next 16.2.x](#known-bad-version-next-162x)). This is `canopycms-next`'s `next` peer dependency range — installing outside it triggers your package manager's peer-dependency warning.
+- **Next.js**: `^13.5.7`, `^14.2.25`, `^15.5.29`, or `^16.4.5`. This is `canopycms-next`'s `next` peer dependency range — installing outside it warns or fails, depending on your package manager. The 15 and 16 minimums clear Next's published security advisories. Next 13 and 14 have no fixed release for critical ones such as GHSA-2464-fhr4-w9xw, so prefer 15 or 16.
 - **React**: `^18.0.0` or `^19.0.0`
 - **Node.js**: `>=22.12.0`, both to consume the published packages and to work in this monorepo (`.nvmrc` pins the major). The packages are ESM-only and reach CommonJS consumers through `require(esm)`, which Node unflagged in 22.12.0, so a CommonJS project cannot load them on anything earlier.
 
-### Known-bad version: Next 16.2.x
+### Turbopack dev server starting processes without end
 
-Next 16.2.x fork-bombs `next dev --turbopack`: the dev server boots, logs `○ Compiling /`, and the Node process tree self-replicates (255 → 511 → 1023 …) until the machine saturates. It bisects to Turbopack's PostCSS plugin resolution triggering on any imported CSS file — including `@mantine/core/styles.css`, which the CanopyCMS editor depends on, so any adopter using the default editor hits it on the first `pnpm dev` after upgrading. On 16.2.x, downgrade to `~16.1.7`.
+`next dev --turbopack` can keep starting processes from the first page load, until the machine runs out of memory. We reproduced the start of it on Next 16.1.7 and 16.2.4; [upstream reports](https://github.com/vercel/next.js/issues/92978) name later 16.2 releases too. In our runs `.next` held a cache from an earlier session, and the project root Next infers had changed since: a lockfile had appeared in a directory above the project. Upstream also reports a stale cache alone.
 
-`canopycms-next`'s `next` peer dependency excludes `16.2.x` specifically: 16.0.x and 16.1.x are unaffected, and 16.3.x+ is allowed because the regression has only been observed and bisected in 16.2.x, so blocking later releases would be a guess rather than a documented constraint. If you hit this outside 16.2.x, please file an issue so the range can be corrected.
+Stop the server and delete `.next`. Upstream reports that `next dev --webpack` avoids it. Next 16.4.5 and 16.5.3 are not shown to be fixed. In three tries each in that set-up, neither ran away, but only one try each loaded the page; the others answered `Could not parse module … file not found`. Try deleting `.next` for that too (untested).
 
 ## Table of Contents
 
