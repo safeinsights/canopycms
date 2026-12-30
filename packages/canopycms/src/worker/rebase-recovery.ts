@@ -175,13 +175,12 @@ export async function recoverWorkingTree(
     }
 
     await assertMayChange()
-    for (const name of gitLocks) {
-      workerLogWarn(`  ${rebase.branch}: deleting .git/${name}, left by a killed git`)
-      await fs.rm(path.join(gitDir, name), { force: true })
-    }
+    await deleteLocks(gitDir, gitLocks)
     await assertMayChange()
-    // From exactly what is on disk to what belongs there; git refuses if a file changed since.
-    await disk.git.raw(['read-tree', '-m', '-u', plan.from, plan.to])
+    // From exactly what is on disk to what belongs there; git refuses if a file changed since. Told
+    // to go by a sparse clone's cone, it would remove what is on disk outside, which git's own index
+    // may still expect: the next commit would delete it.
+    await disk.git.raw(['read-tree', '-m', '-u', '--no-sparse-checkout', plan.from, plan.to])
     await assertMayChange()
     await git.raw(['symbolic-ref', 'HEAD', rebase.ref])
     await assertMayChange()
@@ -197,6 +196,15 @@ export async function recoverWorkingTree(
     if (await isRebaseInProgress(branchPath)) throw new Error('git left its rebase state in place')
   }
   workerLogWarn(`  ${rebase.branch}: recovered from an interrupted rebase, at ${rebase.tip}`)
+}
+
+/**
+ * Delete the lock files a rebase of the marker's branch left where nothing else is unfinished, as
+ * one killed before git recorded that it had begun. Throws as {@link findLeftoverLocks} does.
+ */
+export async function clearLeftoverLocks(branchPath: string, marker: RebaseMarker): Promise<void> {
+  const gitDir = path.join(branchPath, '.git')
+  await deleteLocks(gitDir, await findLeftoverLocks(gitDir, `refs/heads/${marker.branch}`))
 }
 
 /** Remove the clone's copies that hold nothing for a person and are past their retention. */
@@ -246,8 +254,7 @@ interface RecoveryPlan {
   found: string
   /**
    * The move to make, from what is on disk to the branch's tree. Both leave out the new files that
-   * stay, so git takes them for untracked: in a tree, one outside a sparse clone's cone would be
-   * removed.
+   * stay, so git takes them for untracked and leaves them alone.
    */
   from: string
   to: string
@@ -475,6 +482,15 @@ async function findLeftoverLocks(gitDir: string, ref: string): Promise<string[]>
     leftover.push(name)
   }
   return leftover
+}
+
+async function deleteLocks(gitDir: string, names: readonly string[]): Promise<void> {
+  for (const name of names) {
+    workerLogWarn(
+      `  ${path.basename(path.dirname(gitDir))}: deleting .git/${name}, left by a killed git`,
+    )
+    await fs.rm(path.join(gitDir, name), { force: true })
+  }
 }
 
 /** A file of git's rebase state, trimmed; empty when it is missing or was cut off. */

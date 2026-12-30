@@ -592,7 +592,7 @@ describe("git's index", () => {
     await expectRecovered()
   })
 
-  it('keeps a sparse clone sparse, and a new file outside its cone', async () => {
+  it('can be a sparse clone’s, where a new file outside the cone stays', async () => {
     await writeAll(clone, { 'ours/in.json': 'ours', 'far/out.json': 'ours' })
     await git.add(['.'])
     await git.commit('more folders')
@@ -608,12 +608,31 @@ describe("git's index", () => {
     expect(await sha('HEAD')).toBe(tip)
     expect(await read('elsewhere/new.json')).toBe(text('outside'))
     expect(await read('content/new.json')).toBe(text('inside'))
-    expect(await filePathExists(inClone('far/out.json'))).toBe(false)
+    // Written where the base lacks it: on disk and clean is as good as left out.
+    expect(await read('far/out.json')).toBe(text('ours'))
     expect((await onlyCopy()).deleted).toEqual([])
     expect((await git.status(['-uall'])).files.map((f) => f.path)).toEqual([
       'content/new.json',
       'elsewhere/new.json',
     ])
+  })
+})
+
+describe('a file on disk outside a sparse clone’s cone', () => {
+  it('stays, so that the next commit does not delete it', async () => {
+    await writeAll(clone, { 'far/out.json': 'ours' })
+    await git.add(['.'])
+    await git.commit('another folder')
+    tip = await sha('HEAD')
+    await git.raw(['sparse-checkout', 'set', 'content'])
+    // As a cone change that was cut off leaves it: there, and not marked as left out.
+    await writeAll(clone, { 'far/out.json': 'ours' })
+    await git.raw(['update-index', '--no-skip-worktree', 'far/out.json'])
+    await stopAtConflict()
+    await cycleWithGitHubDown()
+    expect(await sha('HEAD')).toBe(tip)
+    expect(await read('far/out.json')).toBe(text('ours'))
+    expect((await git.status()).files).toEqual([])
   })
 })
 
@@ -795,6 +814,24 @@ describe('a rebase that finished before its worker died', () => {
     await save(UNTOUCHED, 'saved, so that no new rebase follows')
     await rebaseLoop()
     expect(await published()).toBe(rebased)
+  })
+})
+
+describe('a rebase killed before git recorded that it had begun', () => {
+  it('leaves no lock behind once it is old, and saves made since stay', async () => {
+    await mark()
+    await fs.writeFile(gitFile('index.lock'), '')
+    await save(UNTOUCHED, 'saved')
+    const { failed } = await rebaseLoop()
+    expect(failed[0].error).toMatch(/index\.lock is too new/)
+
+    await isOld(gitFile('index.lock'))
+    await rebaseLoop()
+    expect(await filePathExists(gitFile('index.lock'))).toBe(false)
+    expect(await readRebaseMarker(clone)).toBeNull()
+    expect(await read(UNTOUCHED)).toBe(text('saved'))
+    expect(await copies()).toEqual([])
+    await git.commit('submit', ['-a'])
   })
 })
 

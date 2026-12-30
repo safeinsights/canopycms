@@ -61,6 +61,7 @@ import {
 } from './github-commits'
 import { workerLog, workerLogWarn } from './log'
 import {
+  clearLeftoverLocks,
   clearRebaseMarker,
   expireRecoveredCopies,
   findRewrite,
@@ -417,6 +418,7 @@ async function finishRewrite(
     isProvisioningLockCompromised,
     async () => {
       const marker = await readRebaseMarker(branchPath)
+      if (marker !== null) await clearLeftoverLocks(branchPath, marker)
       const ours = marker !== null && (await readCloneRef(branchPath)) === marker.branch
       const rewritten = ours ? await findRewrite(git, branchPath, marker) : null
       if (ours && rewritten !== null && metaFile?.branch.status !== 'archived') {
