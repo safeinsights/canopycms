@@ -590,6 +590,21 @@ describe('what was saved before the recovery', () => {
     await expectRecovered()
   })
 
+  it.each(['.', 'deeper'])('stops, naming it, at a repository in the way, in %s', async (at) => {
+    await stopAtConflict()
+    await fs.rm(inClone(FILE_THEN_DIRECTORY), { recursive: true })
+    await writeAll(clone, { [`${FILE_THEN_DIRECTORY}/${at}/mine.json`]: 'mine' })
+    const nested = await initTestRepo(path.join(inClone(FILE_THEN_DIRECTORY), at))
+    await nested.add(['.'])
+    await nested.commit('theirs')
+    await cycleWithGitHubDown()
+    expect(await recordedFailure()).toMatch(/content\/section has a git repository in it/)
+    expect(await read(`${FILE_THEN_DIRECTORY}/${at}/mine.json`)).toBe(text('mine'))
+    await fs.rm(inClone(FILE_THEN_DIRECTORY), { recursive: true })
+    await cycleWithGitHubDown()
+    await expectRecovered()
+  })
+
   it('is not followed through a link put in its directory’s place', async () => {
     await stopAtConflict()
     const outside = path.join(tmpDir, 'outside')

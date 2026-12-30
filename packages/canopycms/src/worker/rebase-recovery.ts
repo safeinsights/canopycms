@@ -421,6 +421,7 @@ async function stageDisk(
   for (const file of candidates) {
     if (there.has(file) || isCanopyInternalPath(file)) continue
     const standing = await whatStandsAt(branchPath, file)
+    if (standing === file) await assertNoRepositoryIn(branchPath, file)
     if (standing !== null && !there.has(standing)) ignored.add(standing)
   }
   for (const some of chunked([...ignored])) await disk.git.raw([...add, '-f', '--', ...some])
@@ -453,6 +454,18 @@ async function whatStandsAt(branchPath: string, file: string): Promise<string | 
     if (i === parts.length || !stats.isDirectory()) return at
   }
   return null
+}
+
+/** Refuse to replace a directory that is or holds a git repository: no copy would have its history. */
+async function assertNoRepositoryIn(branchPath: string, place: string): Promise<void> {
+  const target = path.join(branchPath, place)
+  if (!(await fs.lstat(target)).isDirectory()) return
+  const inside = await fs.readdir(target, { recursive: true })
+  if (inside.some((name) => path.basename(name) === '.git')) {
+    throw new Error(
+      `${place} has a git repository in it, where the branch has a file; move it away`,
+    )
+  }
 }
 
 /** Commit what was found, with its list, unless this very tree was copied for this very tip. */
