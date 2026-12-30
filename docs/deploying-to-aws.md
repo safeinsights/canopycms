@@ -37,7 +37,7 @@ Lambda (VPC, no internet)               EC2 (t4g.nano): worker + GitHub gateway
 - GitHub repo with your site content
 - Clerk account (or plan to use dev auth for testing)
 - Node.js 22.12+ (the published packages' `engines` floor)
-- A `next` version within `canopycms-next`'s peer dependency range (see [README Requirements](../README.md#requirements)) — in particular, avoid `16.2.x`: it fork-bombs `next dev --turbopack` on any app that imports CSS (including the CanopyCMS editor's Mantine styles), which you'll hit locally before you ever get to Step 3
+- A `next` version within `canopycms-next`'s peer dependency range (see [README Requirements](../README.md#requirements))
 
 ## Step 1: Add CanopyCMS to Your App
 

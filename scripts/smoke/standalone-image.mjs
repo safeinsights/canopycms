@@ -82,7 +82,7 @@ function parseOptions() {
   const { values } = parseArgs({
     options: {
       pm: { type: 'string', default: 'pnpm' },
-      next: { type: 'string', default: '16.1.7' },
+      next: { type: 'string', default: '16.4.5' },
       'pnpm-version': { type: 'string', default: '11.27.0' },
       tarballs: { type: 'string' },
       'work-dir': { type: 'string' },
