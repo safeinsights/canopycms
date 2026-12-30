@@ -873,6 +873,7 @@ describe('a rebase that finished before its worker died', () => {
     await BranchMetadataFileManager.get(clone, path.dirname(clone)).save({
       branch: { pushedToGitHubAt: new Date().toISOString(), lastGitHubTip: tip },
     })
+    await simpleGit(remotePath()).raw(['update-ref', `refs/remotes/github/${BRANCH}`, tip])
     await rebaseLoop({ tip })
     expect(await sha(BRANCH)).toBe(rebased)
     expect(await published()).toBe(rebased)
