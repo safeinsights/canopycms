@@ -54,6 +54,326 @@ entries under **Released**.
 
 ## Released
 
+### 0.15.1
+
+<!-- changeset: catch-up-with-0-15-0 -->
+
+#### Permission rules and content paths have limits — **behaviour change**
+
+<!-- changeset: bounded-paths-and-rules -->
+
+_First in 0.15.1._
+
+**What changed.** Saving permissions refuses a new rule that is over 1,024 characters; uses `{ }`,
+`[:` or groups such as `+(a|b)`; uses `*` or `[` more than twice in one folder or entry name; uses
+`**` more than twice; or has other wildcards in more than five names. The message names the rule
+and what to change. The Permissions panel writes no such rule for ordinary folder names. Stored rules
+stay in force, and the server logs each one a save would refuse. The CMS API also refuses a content
+path over 1,024 characters or a name in it over 255, and direct content reads refuse an entry name
+over 255.
+
+**To adopt.** If the log reports a stored rule, replace it: read the rules with
+`GET /permissions` on the CMS API as an admin, and send the corrected list with
+`PUT /permissions`. Keep the order: the first rule that matches decides.
+
+### 0.15.0
+
+<!-- changeset: refusal-and-preview-copy -->
+<!-- changeset: sunny-wasps-fold -->
+<!-- changeset: tall-paws-poke -->
+
+#### `assetSrcSet` returns `undefined` for an image it cannot resize — **behaviour change**
+
+<!-- changeset: asset-src-set-undefined -->
+
+_First in 0.15.0._
+
+**What changed.** For a src that is not a resizable asset URL (a file in `public/`, an SVG, an off-site URL), `assetSrcSet` listed that one file once per width, and a browser then took each `w` as its real width. It now returns `undefined`, so its return type is `string | undefined`.
+
+**To adopt.** Nothing where the result goes straight to `srcSet`: React omits an undefined attribute. Where you store it as a `string`, widen the type, and handle `undefined` before you call a string method on it.
+
+**Now deletable.** A check for `/assets/t/` before calling `assetSrcSet`.
+
+#### Signing out removes the editor from the page at once — **security fix**
+
+<!-- changeset: session-observer -->
+
+_First in 0.15.0._
+
+**What changed.** The editor learned of a sign-out only when a request came back 401. Where Clerk returns to the editor's own URL after sign-out, that is a client-side navigation, so the last person's content and drafts could stay on screen for whoever used the browser next. The editor now unmounts as soon as the auth provider starts a sign-out or reports another user, before any request, and reopens only for someone the server accepts. A session cookie that outlives its sign-out does not reopen it. If a session ends mid-edit, unsaved field edits come back when the same person signs in again; other unsaved state, such as an open dialog, does not.
+
+**To adopt.** Nothing for `useClerkAuthConfig()` or `useDevAuthConfig()`. A custom provider sets `editor.SessionObserver` to a component that renders nothing and calls its `onUserChange` prop on each change: with the user id the API uses, `null` when nobody is signed in, or `undefined` while it is loading or signing someone out (type `EditorSessionObserverProps` from `canopycms/client`). See [Protect editor routes](README.md#5-protect-editor-routes).
+
+#### `withCanopy` switches a dual-build site, and sign-out returns to the editor — **behaviour change**
+
+<!-- changeset: with-canopy-build-option -->
+
+_First in 0.15.0._
+
+**What changed.**
+
+- `withCanopy(config, { build, editorAssetPrefix })` sets `output`, the page variants and, for the CMS build only, `assetPrefix`.
+- `canopycms init --auth clerk --dual-build` also writes `edit/layout.server.tsx`: `ClerkProvider` with the run-time key, no provider without a key, and `afterSignOutUrl="/edit"`.
+- `useClerkAuthConfig()`'s `onLogoutClick` returns to the editor page instead of `/`; `{ afterSignOutUrl }` overrides it.
+
+**To adopt.** In `next.config.ts`, pass `{ build: process.env.CANOPY_BUILD, editorAssetPrefix: '/edit-assets' }` in place of `staticBuild`; `'static'` and `'cms'` are the values it accepts. In your editor layout, set `afterSignOutUrl="/edit"` on `<ClerkProvider>`, which is what Clerk's account button follows, and return the children alone when there is no key: a layout that always mounts the provider answers 500 in `next dev` with dev auth. See [Dual Build Support](docs/deploying-to-aws.md#dual-build-support).
+
+**Now deletable.** The `output` and `assetPrefix` conditionals in `next.config.ts`.
+
+#### Text that starts or ends with blanks keeps its line breaks in YAML
+
+<!-- changeset: blank-line-strings -->
+
+_First in 0.15.0._
+
+**What changed.** In a `yaml` entry, and in frontmatter edited in place, some text of several lines read back
+changed: a long line after a leading space lost its line break, and a string of only blanks and line breaks
+could leave the file unreadable. Each is now written in a style that reads back as saved.
+
+#### A branch's write lock is never taken over from a live writer unnoticed, and large entries save faster — **behaviour change**
+
+<!-- changeset: write-lock-lease -->
+
+_First in 0.15.0._
+
+**What changed.**
+
+- A save prepares its file before it takes the branch's write lock, so the lock is held only to check and write. A writer that loses the lock, however that happens, writes nothing more, and never reports success.
+- Saving an entry takes time in proportion to its size.
+- The editor's save refuses an entry whose structured data holds more than 50,000 values, counting every list item and field, or nests more than 30 levels deep.
+
+One case is as before: if the worker dies while it updates a branch, a save to an existing entry made
+before it recovers the branch can be discarded. The worker's log names the
+files, except any the update had in conflict.
+
+**To adopt.** Nothing, unless one of your entries is that large; split it.
+
+#### Render MDX drafts without running them — **security fix, behaviour change**
+
+<!-- changeset: mdx-safe-render -->
+
+_First in 0.15.0._
+
+**What changed.** `canopycms/mdx` renders an MDX body to React elements from its syntax tree, so nothing an editor
+typed can run in the preview: `renderMdx(body, { components, allow, remarkPlugins, rehypePlugins })`
+returns `{ content, issues, failed }`, with a placeholder wherever your `mdxAllow` or the base policy
+refuses something. `renderMdxAsync` takes asynchronous plugins, and `requireMdx(result)` throws on a
+refused body, for published pages.
+
+The save check shares the renderer's rules, and is stricter for it: regular expression and bigint values
+in `{…}` are refused, as are more names and values on elements and components. A field already
+holding something now refused saves while unchanged.
+
+**To adopt.** If your preview compiles drafts with `@mdx-js/mdx`'s `evaluate`, replace it: see
+[Rendering MDX without running it](README.md#rendering-mdx-without-running-it).
+
+**Now deletable.** A hand-written non-executing MDX renderer, its copy of the `mdxAllow` list, and
+any test holding the two lists equal.
+
+##### Added in 0.15.0
+
+<!-- changeset: mdx-animation-rules -->
+
+**What changed.** The save check and `canopycms/mdx` judge every element by one set of rules, whether
+an author wrote it or a plugin made it. They now also refuse:
+
+- a component's value or list item that is `script`, `style` or `iframe`, a `script` or `iframe` key,
+  and a value such as `form`, `embed` or `base` beside an off-site address;
+- SVG animation of links, handlers, styles and targets;
+- `target` other than `_blank` and `_self`, `rel` types not meant for a link, `position: fixed` and
+  `sticky`, and non-raster `data:` addresses, save a plugin's images;
+- ids and names that frameworks, React or scripts look up;
+- directives such as `x-init` and `wire:click`, and most `on…` and `form…` props;
+- `<style>` and `<iframe>` elements made by a plugin.
+
+`mdxAllow.propValues` closes one prop to the values it lists, or says with `'text'` that the prop is only
+shown, on top of `components`. A field's entry replaces the
+site's for the same prop.
+`renderMdx` takes a field's own allowlist as `fieldAllow`. A field already holding something now refused
+saves while unchanged.
+
+**To adopt.** These rules cover the HTML authors and plugins can produce, and the values that reach a
+component's props, not what it does with them. If one picks its element from a prop, list that
+prop's values: `propValues: { Heading: { as: ['h2', 'h3'] } }`. If one spreads its props onto an element,
+list them all, in `components.<Name>.props`, and your other components beside it (`Callout: {}`), as an
+unlisted one is then refused. One that puts a prop into raw HTML, a script or evaluated code
+is outside the guarantee even then. If a prop only shows text and may hold a word such as `Style` or `Object`,
+say so, even where `components` says `'string'`: `propValues: { Callout: { title: 'text' } }`. See
+[MDX content cannot run code](README.md#mdx-content-cannot-run-code). If a plugin makes a frame or a
+`<style>`, have it name one of your components instead.
+
+##### Added in 0.15.0
+
+<!-- changeset: mdx-parse-limits -->
+
+**What changed.** A markdown or MDX body that would take the parser many seconds is refused at save and by
+`renderMdx`: one over 100,000 characters, one with a stretch of about 28,000 characters and no blank line
+in it (fewer with many links or marks, or in one line), or one with thousands of table cells or list items, or long `{…}` values. One entry's markdown may
+hold 150,000 characters in all. The message quotes where the costly part starts. `import` and `export` are
+refused without being read, so the rest of such a body is still checked and shown. A field already holding
+such a body saves while unchanged. An edit to one may be written without keeping its formatting, and a merge of one both sides changed may
+be a conflict.
+
+**To adopt.** Nothing, unless a body is that large: divide it, or put blank lines in its longest list or
+paragraph and make two of a long table.
+
+#### Previews survive a draft that breaks the view — **behaviour change**
+
+<!-- changeset: preview-draft-helpers -->
+
+_First in 0.15.0._
+
+**What changed.** `withCanopyPreview` renders its view inside an error boundary. In the editor's preview, a draft the view throws on shows a sentence in its place and an alert in the editor; the next draft is tried again, and the alert clears once one renders. Outside a frame the error is rethrown, so a public page fails as before. `PreviewBody` (or the hook `usePreviewBody`) renders a draft body through your own renderer, keeps the last content that parsed while the author is mid-tag, and reports your renderer's issues against the body's field. `canopycms/preview` exports both, and `PreviewErrorBoundary`; `canopycms-next/preview` re-exports them. `reportError` also keeps errors per field: `reportError(null, 'intro')` clears that field's error only and brings back another still standing. `reportError(null)` clears every error you reported yourself, never one a helper reported.
+
+**To adopt.** Nothing for the boundary; a boundary of your own inside the view still catches first. For your own message, pass `withCanopyPreview(View, { errorFallback: (error) => <p>{error.message}</p> })`, or `errorFallback: false` for no boundary. For a body, render `<PreviewBody body={data.body} render={renderBody} reportError={reportError} />`, where `renderBody` returns `{ content, issues, failed }` and never executes the draft ([Live Preview](README.md#live-preview)).
+
+**Now deletable.** An error boundary around preview views that calls `reportError`, and a component that holds the last draft body that parsed.
+
+#### The preview layout is told the branch and entry
+
+<!-- changeset: preview-layout-context -->
+
+_First in 0.15.0._
+
+**What changed.** `createPreviewPage`'s `layout` also receives `branch` and `entry`, so navigation
+built from content can follow the previewed branch: `onBranch(branch).buildContentTree()`. Existing
+layouts work unchanged.
+
+#### Entries with nothing to preview say so — **behaviour change**
+
+<!-- changeset: preview-off-and-no-view -->
+
+_First in 0.15.0._
+
+**What changed.** When `createPreviewPage` has no view for an entry's type, the preview pane says "No preview for this entry." instead of framing a 404. The route answers 200 with a page that tells the editor so, and still 404s for anything missing or forbidden. The new `editor.preview` switches previews off by config: `false` for every entry, or `{ default?: boolean, entryTypes?: Record<string, boolean> }`. The most specific rule wins: a root entry's own `previewBase` key, then `entryTypes`, then its collection's `previewBase` key, then `default`.
+
+**To adopt.** Nothing for a missing view, as long as `withCanopyPreview` makes every view in `views`: the route has the first one tell the editor. To switch every preview off, set `editor: { preview: false }`; to preview only posts, `editor: { preview: { default: false, entryTypes: { post: true } } }` ([Preview URLs](README.md#editor-customization)). Off does not say an entry has no page, so the editor still shows its URL; keep `previewBase: false` for entries with none.
+
+**Now deletable.** A list of collections each mapped to `previewBase: false` to keep a pane without a preview route quiet, and the test that keeps it complete. A `previewBase: false` that stands only for a missing view.
+
+#### Helpers for code every site was writing by hand — **behaviour change**
+
+<!-- changeset: adopter-helpers -->
+
+_First in 0.15.0._
+
+**What changed.** New exports, client-safe from `canopycms` unless noted:
+
+- `editorAuthMode(mode, override)`: `'clerk'` in prod or when the override is `'clerk'`, else `'dev'`.
+- `isEditorPath(pathname, { assetPrefix })`: `/edit` and below; the editor's chunks only with `assetPrefix`.
+- `s3MediaFromEnv({ bucket, region, uploadUrl })`: S3 `media`, `undefined` when none is set, an error when only some are.
+- `parseTransformSrc(src)`: an image src's directives, hash and slug, or `undefined`.
+- `findMarkdownSafetyIssues` from `canopycms/server`: the editor's save-time markdown check.
+- `fallbackOgImage` on `entryToMetadata` and `extractSeoFields`, beside `fallbackTitle`. An `image` field's crop now applies to the social image too, the entry's own included.
+
+**To adopt.** Replace your own version with the import. Use `editorAuthMode` on both sides: `config.server.mode` with `CANOPY_AUTH_MODE` in `canopy.ts`, `config.client().mode` with `NEXT_PUBLIC_CANOPY_AUTH_MODE` in the edit page. See [Media Configuration](README.md#media-configuration) for what `s3MediaFromEnv` may be given.
+
+**Now deletable.** An auth-mode predicate, an `/edit` path test, an all-or-none media-from-environment function, a regex over `/assets/t/` URLs, a deep import of `dist/validation/markdown-safety.js`, and code that fills in an empty `ogImage` before calling `entryToMetadata`.
+
+#### Entry reads and writes refuse symbolic links — **behaviour change**
+
+<!-- changeset: entry-files-not-links -->
+
+_First in 0.15.0._
+
+**What changed.** A symbolic link in a branch's content reads as not found, whether it is an entry
+file, a `.collection.json`, a collection directory or the content root, and nothing is written
+through one. A build whose content root is a link fails and says so. A branch whose `.canopy-meta`
+is a link can't be opened.
+
+**To adopt.** If your content holds symbolic links, replace each with the file it points to.
+
+#### Frontmatter is YAML or JSON
+
+<!-- changeset: frontmatter-languages -->
+
+_First in 0.15.0._
+
+**What changed.** An `md` or `mdx` entry's frontmatter is read as YAML, or as JSON after `---json`. A
+file that names another language after its opening `---` can't be read.
+
+**To adopt.** Nothing, unless an entry's first line names one: rewrite its frontmatter as YAML.
+
+#### One call replaces the `lib/canopy.ts` wrappers, and reads check the entry type
+
+<!-- changeset: next-canopy-reads -->
+
+_First in 0.15.0._
+
+**What changed.** `createNextCanopy` from `canopycms-next` returns the site's functions ready to
+export, plus `routeHandlers` for the API route. `readByUrlPath` and `listEntries` take an
+`entryType` (one or a list): a read of another type is `null`, a listing leaves it out unread. The
+functions from `createNextCanopy` type `data` from that entry type's schema. `onBranch(branch)`
+gives the reads fixed to one branch, access-checked as before, so a public page and its preview
+share one loader. `createNextCanopyContext` still works.
+
+**To adopt.** In `lib/canopy.ts`, replace `createNextCanopyContext` and its wrappers with
+`export const { getCanopy, readByUrlPath, listEntries, routeHandlers } = createNextCanopy({ config: config.server, authPlugin, entrySchemaRegistry })`,
+naming what your site uses. In the API route, `export const { GET, POST, PUT, PATCH, DELETE } = routeHandlers`.
+Type a loader's reads as `CanopyReads<EntryTypes>`; call it with `onBranch()` from a page and
+`onBranch(branch)` from a `previewView` `load`. See [Live Preview](README.md#live-preview).
+A test double typed as `CanopyContext` or `CanopyBuildContext` needs an `onBranch`, and a [`readSibling`](#read-a-file-beside-an-entry-with-that-entrys-access-rules).
+
+**Now deletable.** Hand-written functions that only await the context, the five route exports,
+`meta.entryType` guards after `readByUrlPath`, entry-type parsing from `meta.physicalPath`, and
+helpers that pass `branch` through each read.
+
+#### Plain Node can import `canopycms-next` — **fix**
+
+<!-- changeset: next-imports-in-plain-node -->
+
+_First in 0.15.0._
+
+**What changed.** Importing `canopycms-next` outside a bundler failed with `Cannot find module 'next/server'`, and on React 18 with a missing `cache` export. It now loads, so a script or a test can use `entryToMetadata` and the rest directly.
+
+**Now deletable.** `canopycms-next` in Vitest's `server.deps.inline`. Keep `canopycms` there if a test imports `canopycms/client`, which loads CSS.
+
+#### Read errors no longer include file paths — **behaviour change**
+
+<!-- changeset: read-errors-without-paths -->
+
+_First in 0.15.0._
+
+**What changed.** At request time, a content read that fails on the file itself (unreadable, or not
+valid JSON or YAML) throws a `ContentStoreError` with the code `UNREADABLE` and a fixed message.
+The server log has the cause. A requested branch whose metadata is damaged reads as a missing
+branch. In a content read, errors for a missing remote or an unknown base branch name no path
+either, and neither does loading an unreadable settings file. A build still gets the original error.
+
+**To adopt.** If you match on the text of a read error, check `code` instead.
+
+#### Read a file beside an entry, with that entry's access rules
+
+<!-- changeset: read-sibling -->
+
+_First in 0.15.0._
+
+**What changed.** `readSibling(urlPath, name)` returns the text of `<entryId>.<name>` in the
+entry's directory, or `null`. It is on `getCanopy()`, on `createNextCanopy`'s functions and on
+`onBranch(branch)`, so a preview `load` can use it. It checks branch and path access as a read of
+the entry does, follows no symlink, and throws on a file over 5 MB.
+
+**To adopt.** Replace a filesystem read built from `meta.physicalPath`, which checks no access,
+with `await readSibling(urlPath, 'profile.json')`, and parse the result. Rename a file not named
+`<entryId>.<name>`. A test double typed as `CanopyContext` or `CanopyBuildContext` needs a
+`readSibling`, and an [`onBranch`](#one-call-replaces-the-libcanopyts-wrappers-and-reads-check-the-entry-type).
+
+**Now deletable.** Code that takes the entry id or directory from `meta.physicalPath`.
+
+#### A base branch that changes `.canopy-meta/` is not synced — **behaviour change**
+
+<!-- changeset: canopy-meta-commits -->
+
+_First in 0.15.0._
+
+**What changed.** While new commits on the base branch add or change files in `.canopy-meta/`, the worker
+brings in nothing from it, as it already did for commits pushed to a branch. The retired
+`schema-cache.json` there is the exception, now for both. That directory is CanopyCMS's own state and is
+never committed. The message in System health names the files and the fix. The base branch syncs again once it drops them; a branch made while it had them may need repair.
+
+**To adopt.** If your repository tracks `.canopy-meta/`, do this before you upgrade, with no branch waiting to be merged: run `git rm -r --cached .canopy-meta`, add
+`.canopy-meta/` to `.gitignore`, and commit.
+
 ### 0.14.3
 
 <!-- changeset: catch-up-with-0-14-2 -->

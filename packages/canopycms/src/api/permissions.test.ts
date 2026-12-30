@@ -224,6 +224,56 @@ describe('permissions API', () => {
       expect(mockContext.services.commitFiles).not.toHaveBeenCalled()
     })
 
+    describe('a rule that cannot be saved', () => {
+      const admin: ApiRequest = {
+        user: { type: 'authenticated', userId: 'admin-1', groups: [RESERVED_GROUPS.ADMINS] },
+      }
+      const rule = (path: string): PathPermission => ({
+        path: unsafeAsPermissionPath(path),
+        edit: { allowedGroups: ['g'] },
+      })
+      const save = async (stored: PathPermission[], permissions: PathPermission[]) => {
+        const settingsMutation = createMockSettingsMutation({
+          currentFile: { version: 1, pathPermissions: stored },
+        })
+        vi.mocked(permissionsLoader.mutatePermissionsFile).mockImplementation(
+          settingsMutation.impl as unknown as typeof authorization.mutatePermissionsFile,
+        )
+        mockContext.getBranchContext = vi
+          .fn()
+          .mockResolvedValue(createMockBranchContext({ branchName: 'main' }))
+        const result = await updatePermissions(mockContext, admin, { permissions })
+        return { result, saved: settingsMutation.getPayload() }
+      }
+
+      it('is refused by name, and nothing is saved', async () => {
+        const { result, saved } = await save(
+          [rule('content/docs/**')],
+          [rule('content/docs/**'), rule('content/{hr,legal}/**')],
+        )
+        expect(result).toMatchObject({ ok: false, status: 400 })
+        expect(result.error).toContain('"content/{hr,legal}/**"')
+        expect(result.error).toContain('Add one rule for each path')
+        expect(saved).toBeNull()
+      })
+
+      it('does not block a save when it is stored already', async () => {
+        const permissions = [rule('content/{hr,legal}/**'), rule('content/docs/**')]
+        const { result, saved } = await save([rule('content/{hr,legal}/**')], permissions)
+        expect(result.ok).toBe(true)
+        expect(saved).toMatchObject({ pathPermissions: permissions })
+      })
+
+      it('is refused when only a different stored rule has the same problem', async () => {
+        const { result } = await save(
+          [rule('content/{hr,legal}/**')],
+          [rule('content/{hr,legal}/**'), rule('content/{hr,finance}/**')],
+        )
+        expect(result).toMatchObject({ ok: false, status: 400 })
+        expect(result.error).toContain('finance')
+      })
+    })
+
     it('denies access for non-admin users', async () => {
       const req: ApiRequest = {
         user: { type: 'authenticated', userId: 'user-1', groups: [] },

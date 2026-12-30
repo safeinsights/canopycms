@@ -9,8 +9,10 @@ import type { PermissionsFile } from './schema'
 import { PermissionsFileSchema } from './schema'
 import type { OperatingMode } from '../../operating-mode'
 import { operatingStrategy } from '../../operating-mode'
-import { mutateSettingsJsonFile } from '../settings-file-store'
+import { mutateSettingsJsonFile, settingsReadError } from '../settings-file-store'
 import type { OccWriteResult } from '../../utils/occ-json-write'
+import { canopyLogWarn } from '../../utils/logger'
+import { permissionRuleProblem, quoteRulePath } from '../validation'
 
 function getPermissionsFilePath(repoRoot: string, mode: OperatingMode): string {
   return operatingStrategy(mode).getPermissionsFilePath(repoRoot)
@@ -33,9 +35,30 @@ export async function loadPermissionsFile(
       return null
     }
 
-    console.error('CanopyCMS: Failed to parse permissions file', error)
-    throw new Error(
-      `Invalid permissions file: ${error instanceof Error ? error.message : 'unknown error'}`,
+    throw settingsReadError('The permissions file', error)
+  }
+}
+
+/** Rule paths already reported, so a process logs each one once. */
+const reportedRules = new Set<string>()
+
+/** @internal Exported for tests. */
+export function resetReportedRulesForTests(): void {
+  reportedRules.clear()
+}
+
+/** Log the stored rules a save would refuse. They stay in force: dropping one could open a path. */
+function reportRulesASaveWouldRefuse(rules: readonly PathPermission[]): void {
+  for (const { path } of rules) {
+    if (reportedRules.has(path)) continue
+    const problem = permissionRuleProblem(path)
+    if (problem === undefined) continue
+    reportedRules.add(path)
+    canopyLogWarn(
+      `CanopyCMS: The stored permission rule ${quoteRulePath(path)} ${problem} ` +
+        'It is still in force, but should be replaced. The Permissions panel may not show it: an ' +
+        'admin reads the rules with GET /permissions on the CMS API and sends back the corrected ' +
+        'list with PUT /permissions, in the same order: the first rule that matches decides.',
     )
   }
 }
@@ -49,7 +72,9 @@ export async function loadPathPermissions(
   mode: OperatingMode,
 ): Promise<PathPermission[]> {
   const file = await loadPermissionsFile(repoRoot, mode)
-  return file?.pathPermissions ?? []
+  const rules = file?.pathPermissions ?? []
+  reportRulesASaveWouldRefuse(rules)
+  return rules
 }
 
 /**

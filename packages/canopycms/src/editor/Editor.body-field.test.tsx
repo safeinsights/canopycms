@@ -337,9 +337,11 @@ describe('Editor: a body field not named body', () => {
 
     await waitFor(() =>
       expect(vi.mocked(notifications.show)).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'Save rejected', message: BODY_NOT_LOADED_MESSAGE }),
+        expect.objectContaining({ title: 'Save rejected' }),
       ),
     )
+    // The toast points to the list above the form, which holds the whole sentence.
+    expect(screen.getAllByText(BODY_NOT_LOADED_MESSAGE, { exact: false })).not.toEqual([])
     expect(saves).toEqual([])
   })
 

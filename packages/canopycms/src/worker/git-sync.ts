@@ -14,7 +14,10 @@ import {
 import { invalidateBranchContentCaches } from '../content-index-generation'
 import { ensureGitExcludePattern } from '../git-manager'
 import { RESERVED_SETTINGS_BRANCH_PREFIX } from '../paths/branch-name'
-import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
+import {
+  tryAcquireContentWriteLock,
+  type ContentWriteLockRelease,
+} from '../utils/content-write-lock'
 import { branchProvisioningLockName, tryAcquireProvisioningLock } from '../utils/provisioning-lock'
 import { getErrorMessage, isNodeError, redactCredentials } from '../utils/error'
 import { escapeForLog } from '../utils/escape-text'
@@ -28,6 +31,8 @@ import {
   restoreRetiredSchemaCache,
   splitByUpstreamTracking,
   untrackInIndex,
+  describeForStatus,
+  refuseIncomingCanopyState,
 } from './canopy-state'
 import { sweepArchivedBranches } from './archived-sweep'
 import { setConflictsStatuses } from './conflicts-status'
@@ -800,7 +805,7 @@ export async function syncGit(ctx: GitSyncContext): Promise<void> {
     // by the admin panel -- a fetch/push failure's message can embed the
     // bot token from the gateway's git URL.
     report.lastGitSyncError = {
-      message: redactCredentials(getErrorMessage(err)),
+      message: describeForStatus(err),
       at: new Date().toISOString(),
     }
     await writeWorkerStatus(ctx.taskDir, report).catch((writeErr) =>
@@ -997,7 +1002,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
   const basePath = path.join(ctx.contentBranchesPath, ctx.sanitizedBaseBranch)
   let trackedCanopyMeta: string[] | undefined
   let releaseProvisioning: (() => Promise<void>) | undefined
-  let releaseContentLock: (() => Promise<void>) | undefined
+  let releaseContentLock: ContentWriteLockRelease | undefined
 
   try {
     // Held to the end, so no git step below races a clone of this directory.
@@ -1035,8 +1040,9 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     // Checked before each destructive step: a lost provisioning lock means
     // another process may be cloning into this directory, a lost content lock
     // that an editor save may be landing in it.
-    const lockLost = (): BaseRefreshReport | null => {
-      if (!hold.isCompromised() && !contentLockCompromised) return null
+    const lockLost = async (): Promise<BaseRefreshReport | null> => {
+      const held = !contentLockCompromised && ((await releaseContentLock?.isHeld()) ?? false)
+      if (!hold.isCompromised() && held) return null
       const lost = hold.isCompromised() ? 'provisioning' : 'content-write'
       workerLogWarn(
         `Base branch workspace (${ctx.baseBranch}): ${lost} lock lost mid-refresh, stopping`,
@@ -1071,7 +1077,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     }
 
     let status = await baseGit.status([...SHARED_REPO_STATUS_ARGS])
-    const lostBeforeRestore = lockLost()
+    const lostBeforeRestore = await lockLost()
     if (lostBeforeRestore) return lostBeforeRestore
     if (await restoreRetiredSchemaCache(baseGit, status)) {
       workerLog(
@@ -1119,14 +1125,18 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     )
 
     if (behindCount > 0) {
-      const lostBeforeMerge = lockLost()
+      const refused = await refuseIncomingCanopyState(baseGit, 'HEAD', fetchedTip)
+      if (refused) {
+        workerLogError(`Base branch workspace (${ctx.baseBranch}): ${refused}`)
+        return { outcome: 'failed', message: redactCredentials(refused), trackedCanopyMeta }
+      }
+      const lostBeforeMerge = await lockLost()
       if (lostBeforeMerge) return lostBeforeMerge
       // Untrack, in the index only, any state the tip has stopped tracking:
       // the merge would otherwise refuse to overwrite a modified copy, or
       // delete a clean one from disk. Safe here and not in the rebase loop,
       // because this clone has no commits of its own to replay. State still
-      // tracked upstream is left for the merge, which refuses where upstream
-      // changed a locally modified copy.
+      // tracked upstream is unchanged there, or was refused above.
       const { droppedUpstream } = await splitByUpstreamTracking(baseGit, trackedState, fetchedTip)
       if (droppedUpstream.length > 0) {
         await untrackInIndex(baseGit, droppedUpstream)
@@ -1189,7 +1199,7 @@ export async function refreshBaseBranchWorkspace(ctx: GitSyncContext): Promise<B
     // [REDACT] Served to the browser by the admin panel.
     return {
       outcome: 'failed',
-      message: redactCredentials(getErrorMessage(err)),
+      message: describeForStatus(err),
       trackedCanopyMeta,
     }
   } finally {

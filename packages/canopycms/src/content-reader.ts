@@ -22,6 +22,7 @@ import { isNotFoundError } from './utils/error'
 import { resolveEntryLinksInData } from './entry-link-resolver'
 import { baseBranchOf } from './utils/base-branch'
 import { CONTENT_READER_USER_ID } from './system-users'
+import { withSafeReadErrors } from './read-error'
 
 export interface ContentReaderOptions {
   services: CanopyServices
@@ -420,8 +421,12 @@ export const createContentReaderInternal = (
   }
 
   const read: ContentReader['read'] = async (input, message) => {
-    const { branchName } = resolveTarget(input)
-    return readResolved(input, await resolveStore(branchName), message)
+    const { branchName, entryPath, slug } = resolveTarget(input)
+    return withSafeReadErrors(
+      services.config,
+      slug ? `${entryPath}/${slug}` : entryPath,
+      async () => readResolved(input, await resolveStore(branchName), message),
+    )
   }
 
   const readFirst: ContentReaderInternal['readFirst'] = async <T = unknown>(
@@ -430,6 +435,15 @@ export const createContentReaderInternal = (
   ) => {
     const [first] = inputs
     if (!first) return null
+    const what = first.slug ? `${first.entryPath}/${first.slug}` : first.entryPath
+    return withSafeReadErrors(services.config, what, () => readFirstOf<T>(first, inputs, isMiss))
+  }
+
+  const readFirstOf = async <T>(
+    first: ReadContentInput,
+    inputs: readonly ReadContentInput[],
+    isMiss: (err: unknown, input: ReadContentInput) => boolean,
+  ): Promise<ContentReadResult<T> | null> => {
     if (inputs.some((input) => input.branch !== first.branch || input.user !== first.user)) {
       throw new Error('readFirst: every input must name the same branch and user')
     }

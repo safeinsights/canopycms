@@ -8,6 +8,8 @@ import {
   mutatePermissionsFile,
   loadGroupsFile,
   deriveInternalGroups,
+  permissionRuleProblem,
+  quoteRulePath,
   SettingsVersionConflictError,
   SettingsFileConflictError,
 } from '../authorization'
@@ -79,6 +81,26 @@ export type BatchGetUserMetadataBody = z.infer<typeof batchGetUserMetadataBodySc
 /** @internal No importer; deletion candidate in safeinsights/canopycms#725. */
 export type GetUserMetadataParams = z.infer<typeof getUserMetadataParamsSchema>
 
+/** A new rule the save refuses; the message names the rule and what to change. */
+class PermissionRuleRefusedError extends Error {}
+
+/**
+ * Refuse a rule that `permissionRuleProblem` refuses, unless it is stored already: every save
+ * sends the whole list, so an old rule must not block changes to the others.
+ */
+const assertNewRulesAccepted = (
+  rules: readonly PathPermission[],
+  stored: readonly PathPermission[],
+): void => {
+  const storedPaths = new Set(stored.map((rule) => rule.path))
+  for (const { path } of rules) {
+    const problem = storedPaths.has(path) ? undefined : permissionRuleProblem(path)
+    if (problem !== undefined) {
+      throw new PermissionRuleRefusedError(`The rule ${quoteRulePath(path)} ${problem}`)
+    }
+  }
+}
+
 const getPermissionsHandler = async (
   _gc: Record<string, never>,
   ctx: ApiContext,
@@ -129,12 +151,13 @@ const updatePermissionsHandler = async (
     // layered lock (see authorization/settings-file-store.ts) — no separate
     // pre-read here, so there's no TOCTOU window between the version check
     // and the write.
-    await mutatePermissionsFile(context.branchRoot, mode, (_current, version) => {
+    await mutatePermissionsFile(context.branchRoot, mode, (current, version) => {
       if (body.expectedContentVersion !== undefined && body.expectedContentVersion !== version) {
         throw new SettingsVersionConflictError(
           'Permissions were modified by another user. Please reload and try again.',
         )
       }
+      assertNewRulesAccepted(body.permissions, current?.pathPermissions ?? [])
 
       return {
         updatedAt: new Date().toISOString(),
@@ -164,6 +187,9 @@ const updatePermissionsHandler = async (
 
     return { ok: true, status: 200, data: {} }
   } catch (error) {
+    if (error instanceof PermissionRuleRefusedError) {
+      return { ok: false, status: 400, error: error.message }
+    }
     if (error instanceof SettingsVersionConflictError) {
       return { ok: false, status: 409, error: error.message, code: 'SETTINGS_CHANGED' }
     }

@@ -21,6 +21,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import {
+  assertUnlinkedMetadata,
   BRANCH_META_DIR,
   BRANCH_META_FILE,
   BranchMetadataCorruptError,
@@ -443,6 +444,8 @@ export async function stageBranchWorkspace(options: StageBranchOptions): Promise
     }
     await log.step('checkout', () => git.checkoutFreshClone(options.branchName))
     await log.step('exclude', () => git.ensureGitExclude(options.gitExcludePattern))
+    // The checkout may have written the metadata directory as a link.
+    await assertUnlinkedMetadata(stagingPath)
     const written = await log.step('metadata', () =>
       writeOccJsonFile(
         path.join(stagingPath, BRANCH_META_DIR, BRANCH_META_FILE),

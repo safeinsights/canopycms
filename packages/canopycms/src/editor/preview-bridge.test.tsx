@@ -1,8 +1,17 @@
 import React, { memo } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 
 import {
   CANOPY_PREVIEW_ERROR,
@@ -15,6 +24,7 @@ import {
   MARK_REPORT_LIMITS,
   resolveMessageOrigin,
   useCanopyPreview,
+  usePreviewNoViewSentence,
   usePreviewAssetBaseGate,
   type PreviewLoadingState,
   type PreviewMarksMessage,
@@ -57,17 +67,20 @@ const PreviewValue = ({
   path,
   editorOrigin,
   siteChrome,
+  noView,
 }: {
   initialData: { value: string }
   path?: string
   editorOrigin?: string
   siteChrome?: boolean
+  noView?: boolean
 }) => {
   const { data, highlightEnabled, fieldProps } = useCanopyPreview<{ value: string }>({
     initialData,
     path,
     editorOrigin,
     siteChrome,
+    noView,
   })
   return (
     <div data-testid="value" data-highlight={String(highlightEnabled)} {...fieldProps('value')}>
@@ -570,6 +583,19 @@ describe('useCanopyPreview', () => {
     )
   })
 
+  it('says in the handshake that the page has no view, also to an editor on another origin', () => {
+    const parentWin = simulateFramed()
+    window.history.pushState({}, '', '/authors/alice')
+    render(
+      <PreviewValue initialData={{ value: '' }} editorOrigin="https://editor.example" noView />,
+    )
+
+    expect(parentWin.postMessage).toHaveBeenCalledWith(
+      { type: CANOPY_PREVIEW_READY, path: '/authors/alice', noView: true },
+      'https://editor.example',
+    )
+  })
+
   it('does not post the ready handshake when not framed', () => {
     window.history.pushState({}, '', '/posts/standalone-ready')
     render(<PreviewValue initialData={{ value: 'initial' }} />)
@@ -640,6 +666,83 @@ describe('PreviewFrame', () => {
         window.location.origin,
       ),
     )
+  })
+})
+
+describe('usePreviewNoViewSentence', () => {
+  const Page = ({ noView }: { noView?: boolean }) => (
+    <p>{usePreviewNoViewSentence(noView) ? 'shown' : 'blank'}</p>
+  )
+  const textAfter = (ms: number) => {
+    act(() => {
+      vi.advanceTimersByTime(ms)
+    })
+    return document.querySelector('p')?.textContent
+  }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+  })
+
+  it('shows at once in a tab of its own', () => {
+    render(<Page noView />)
+    expect(textAfter(0)).toBe('shown')
+  })
+
+  it('waits in a frame, which the editor should replace first', () => {
+    simulateFramed()
+    render(<Page noView />)
+    expect(textAfter(999)).toBe('blank')
+    expect(textAfter(1)).toBe('shown')
+  })
+
+  it('never shows on a page that has a view', () => {
+    render(<Page />)
+    expect(textAfter(5000)).toBe('blank')
+  })
+})
+
+describe('PreviewFrame - a page with no view', () => {
+  const crossOrigin = 'https://site.example'
+  const setUp = (src: string) => {
+    const onNoView = vi.fn()
+    const { container } = render(
+      <PreviewFrame src={src} path="/x" data={{ value: 'draft' }} onNoView={onNoView} />,
+    )
+    const { contentWindow } = container.querySelector('iframe') as HTMLIFrameElement
+    const postSpy = vi.spyOn(contentWindow as Window, 'postMessage').mockImplementation(() => {})
+    const say = (extra: Record<string, unknown>, origin: string, source = contentWindow) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: CANOPY_PREVIEW_READY, path: '/x', ...extra },
+            origin,
+            source,
+          }),
+        )
+      })
+    return { onNoView, postSpy, say }
+  }
+
+  it.each([
+    ['the editor’s own origin', '/preview/x?branch=main', window.location.origin],
+    ['another origin', `${crossOrigin}/preview/x?branch=main`, crossOrigin],
+  ])('is reported from %s, and sent no draft', (_name, src, origin) => {
+    const { onNoView, postSpy, say } = setUp(src)
+    postSpy.mockClear()
+    say({ noView: true }, origin)
+    expect(onNoView).toHaveBeenCalledTimes(1)
+    expect(postSpy).not.toHaveBeenCalled()
+  })
+
+  it('is not taken from another origin or window, or from anything but `true`', () => {
+    const { onNoView, say } = setUp('/preview/x?branch=main')
+    say({ noView: true }, 'https://evil.example')
+    say({ noView: true }, window.location.origin, window)
+    for (const noView of [undefined, false, 'true', 1, {}]) say({ noView }, window.location.origin)
+    expect(onNoView).not.toHaveBeenCalled()
   })
 })
 
@@ -1195,6 +1298,65 @@ describe('preview error channel', () => {
       },
       window.location.origin,
     )
+  })
+
+  describe('with several fields in error', () => {
+    const setup = () => {
+      const parentWin = simulateFramed()
+      const { result } = renderHook(() => useCanopyPreview({ initialData: {}, path: '/posts/err' }))
+      const post = vi.mocked(parentWin.postMessage)
+      post.mockClear()
+      return {
+        report: result.current.reportError,
+        posted: () => {
+          const messages = post.mock.calls.map(([sent]) => {
+            const { message, fieldPath } = sent as { message: string | null; fieldPath?: string }
+            return [message, fieldPath]
+          })
+          post.mockClear()
+          return messages
+        },
+      }
+    }
+
+    it('brings back the error before the one cleared', () => {
+      const { report, posted } = setup()
+      report('no page')
+      report('bad intro', 'intro')
+      report('bad body', 'body')
+      posted()
+      report(null, 'body')
+      expect(posted()).toEqual([['bad intro', 'intro']])
+      report(null, 'intro')
+      expect(posted()).toEqual([['no page', undefined]])
+      report(null)
+      expect(posted()).toEqual([[null, undefined]])
+    })
+
+    it('posts nothing for clearing an error the editor is not showing', () => {
+      const { report, posted } = setup()
+      report('bad intro', 'intro')
+      report('bad body', 'body')
+      posted()
+      report(null, 'intro')
+      report(null, 'summary')
+      expect(posted()).toEqual([])
+      report(null, 'body')
+      expect(posted()).toEqual([[null, 'body']])
+    })
+
+    it('clears every error when given no field', () => {
+      const { report, posted } = setup()
+      report('bad intro', 'intro')
+      report('bad body', 'body')
+      posted()
+      report(null)
+      report(null, 'body')
+      expect(posted()).toEqual([
+        [null, undefined],
+        [null, 'body'],
+      ])
+    })
   })
 
   it('reportError is a no-op when not framed', () => {

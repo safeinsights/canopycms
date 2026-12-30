@@ -50,6 +50,32 @@ describe('extractSeoFields', () => {
     )
   })
 
+  it('falls back to a URL or an image value when the entry has no og:image', () => {
+    const own = { ogImage: '/own.jpg' }
+    const hero = { src: '/hero.jpg', alt: 'Hero' }
+    expect(extractSeoFields(own, { fallbackOgImage: '/site.jpg' }).ogImage).toBe('/own.jpg')
+    expect(extractSeoFields({ ogImage: ' ' }, { fallbackOgImage: '/site.jpg' }).ogImage).toBe(
+      '/site.jpg',
+    )
+    expect(extractSeoFields({ ogImage: { src: '' } }, { fallbackOgImage: hero }).ogImage).toBe(
+      '/hero.jpg',
+    )
+    expect(extractSeoFields({}, { fallbackOgImage: { src: '' } }).ogImage).toBeUndefined()
+  })
+
+  it("applies an image value's crop, and ignores one that is not a crop", () => {
+    const hash = 'a'.repeat(32)
+    const src = `/assets/t/orig/${hash}/h.jpg`
+    const crop = { x: 0, y: 0, w: 0.5, h: 0.5 }
+    const cropped = `/assets/t/c=0.0000:0.0000:0.5000:0.5000/${hash}/h.jpg`
+
+    expect(extractSeoFields({}, { fallbackOgImage: { src, crop } }).ogImage).toBe(cropped)
+    expect(extractSeoFields({ ogImage: { src, crop } }).ogImage).toBe(cropped)
+    expect(extractSeoFields({ ogImage: { src } }).ogImage).toBe(src)
+    expect(extractSeoFields({ ogImage: { src, crop: { ...crop, w: 2 } } }).ogImage).toBe(src)
+    expect(extractSeoFields({ ogImage: { src, crop: { x: 0 } } }).ogImage).toBe(src)
+  })
+
   it('supports a nested group and per-field name overrides', () => {
     expect(extractSeoFields({ seo: { metaTitle: 'Nested' } }, { group: 'seo' }).title).toBe(
       'Nested',

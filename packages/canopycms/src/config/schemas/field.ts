@@ -90,6 +90,18 @@ export const mdxAllowlistSchema: z.ZodType<MdxAllowlist> = z
       z.object({ props: recordOf(mdxPropAllowSchema, propNameError).optional() }).strict(),
       componentNameError,
     ).optional(),
+    propValues: recordOf(
+      recordOf(
+        z.union([
+          z.literal('text'),
+          z
+            .array(z.union([z.string(), z.number(), z.boolean()]))
+            .min(1, 'must list at least 1 value'),
+        ]),
+        propNameError,
+      ),
+      componentNameError,
+    ).optional(),
     htmlTags: z
       .array(
         z.string().refine((tag) => SAFE_HTML_TAGS.has(tag), {

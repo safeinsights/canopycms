@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ImageFieldValue } from '../config/types'
 import { setPreviewAssetBase, setServerPreviewAssetBaseGetter } from '../editor/preview-asset-base'
-import { assetSrcSet, assetUrl } from './asset-url'
+import { assetSrcSet, assetUrl, parseTransformSrc } from '../index'
 
 const HASH32 = 'a'.repeat(32)
 const identitySrc = `/assets/t/orig/${HASH32}/photo.png`
@@ -352,5 +352,58 @@ describe('assetSrcSet', () => {
     expect(() => assetSrcSet({ src: identitySrc }, [0])).toThrow()
     expect(() => assetSrcSet({ src: identitySrc }, [320, 8193])).toThrow()
     expect(() => assetSrcSet({ src: identitySrc }, [320.5])).toThrow()
+  })
+
+  const unresizable = [
+    '/images/hero.jpg',
+    staticSvgSrc,
+    'https://cdn.example.com/hero.jpg',
+    'data:image/png;base64,AAAA',
+    `/assets/t/w=0/${HASH32}/photo.png`,
+    '',
+  ]
+
+  it.each(unresizable)('is undefined for %j, which has no widths to offer', (src) => {
+    expect(assetSrcSet({ src }, [320, 640])).toBeUndefined()
+    expect(assetSrcSet({ src }, [320], { baseUrl: '/preview-123' })).toBeUndefined()
+  })
+
+  it('still throws on a bad width for a src it cannot resize', () => {
+    expect(() => assetSrcSet({ src: '/images/hero.jpg' }, [0])).toThrow()
+  })
+})
+
+describe('parseTransformSrc', () => {
+  it('reads the directives, hash, slug and extension of a transform src', () => {
+    expect(parseTransformSrc(`/assets/t/f=webp,w=1688/${HASH32}/photo.webp`)).toEqual({
+      directives: { identity: false, format: 'webp', width: 1688 },
+      hash32: HASH32,
+      slug: 'photo',
+      ext: 'webp',
+    })
+    expect(parseTransformSrc(identitySrc)?.directives).toEqual({ identity: true })
+  })
+
+  it('accepts what assetUrl emits', () => {
+    const url = assetUrl({ src: identitySrc }, { width: 640, format: 'webp', quality: 70 })
+    expect(parseTransformSrc(url)?.directives).toEqual({
+      identity: false,
+      width: 640,
+      format: 'webp',
+      quality: 70,
+    })
+  })
+
+  it.each([
+    '/images/hero.jpg',
+    staticSvgSrc,
+    `https://cdn.example.com${identitySrc}`,
+    `/preview-123${identitySrc}`,
+    `${identitySrc}?v=2`,
+    `/assets/t/w=8193/${HASH32}/photo.png`,
+    `/assets/t/w=1,w=2/${HASH32}/photo.png`,
+    '',
+  ])('is undefined for %j', (src) => {
+    expect(parseTransformSrc(src)).toBeUndefined()
   })
 })

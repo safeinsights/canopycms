@@ -2,7 +2,14 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { loadPathPermissions, mutatePermissionsFile, ensurePermissionsFile } from '../permissions'
+import { loadGroupsFile } from '../groups'
+import {
+  ensurePermissionsFile,
+  loadPathPermissions,
+  loadPermissionsFile,
+  mutatePermissionsFile,
+} from '../permissions'
+import { resetReportedRulesForTests } from '../permissions/loader'
 import { unsafeAsPermissionPath } from '../test-utils'
 import { mockConsole } from '../../test-utils/console-spy'
 
@@ -55,6 +62,39 @@ describe('permissions loader', () => {
       })
     })
 
+    it('keeps a stored rule that a save would refuse, and reports it once', async () => {
+      const consoleSpy = mockConsole()
+      resetReportedRulesForTests()
+      const refused = ['content/{hr,legal}/**', 'content/*-*-*', `content/${'a'.repeat(65_600)}`]
+      await fs.writeFile(
+        path.join(testRoot, 'permissions.json'),
+        JSON.stringify({
+          updatedAt: new Date().toISOString(),
+          updatedBy: 'admin-user',
+          pathPermissions: [...refused, 'content/docs/**'].map((rule) => ({
+            path: rule,
+            edit: { allowedGroups: ['g'] },
+          })),
+        }),
+        'utf-8',
+      )
+
+      const first = await loadPathPermissions(testRoot, 'prod')
+      const second = await loadPathPermissions(testRoot, 'prod')
+
+      expect(first.map((rule) => rule.path)).toEqual([...refused, 'content/docs/**'])
+      expect(second).toEqual(first)
+      const warnings = consoleSpy
+        .all()
+        .warn.filter((line) => line.includes('stored permission rule'))
+      expect(warnings).toHaveLength(refused.length)
+      expect(warnings[0]).toContain('"content/{hr,legal}/**"')
+      expect(warnings[0]).toContain('PUT /permissions')
+      expect(warnings[0]).toContain('in the same order')
+      expect(warnings.every((line) => line.length < 600)).toBe(true)
+      consoleSpy.restore()
+    })
+
     it('returns empty array when file does not exist', async () => {
       const permissions = await loadPathPermissions(testRoot, 'prod')
       expect(permissions).toEqual([])
@@ -69,9 +109,33 @@ describe('permissions loader', () => {
       await fs.writeFile(path.join(canopyDir, 'permissions.json'), 'invalid json', 'utf-8')
 
       await expect(loadPathPermissions(testRoot, 'prod')).rejects.toThrow(
-        'Invalid permissions file',
+        'The permissions file is not',
       )
-      expect(consoleSpy).toHaveErrored('Failed to parse permissions file')
+      expect(consoleSpy).toHaveErrored('could not read the permissions file')
+      consoleSpy.restore()
+    })
+
+    it.each([
+      ['malformed', () => fs.writeFile(path.join(testRoot, 'permissions.json'), 'SECRET {')],
+      [
+        'the wrong shape',
+        () => fs.writeFile(path.join(testRoot, 'permissions.json'), '["SECRET"]'),
+      ],
+      ['unreadable', () => fs.mkdir(path.join(testRoot, 'permissions.json'))],
+      ['malformed groups', () => fs.writeFile(path.join(testRoot, 'groups.json'), 'SECRET {')],
+      ['unreadable groups', () => fs.mkdir(path.join(testRoot, 'groups.json'))],
+    ])('names neither the path nor the content when %s', async (what, damage) => {
+      const consoleSpy = mockConsole()
+      await damage()
+      const load = what.includes('groups') ? loadGroupsFile : loadPermissionsFile
+      const err = await load(testRoot, 'prod').then(
+        () => new Error('read'),
+        (e: Error) => e,
+      )
+      expect(err.message).toMatch(/^The (groups|permissions) file (is not|could not be read)/)
+      expect(err.message).not.toContain('SECRET')
+      expect(err.message).not.toContain(testRoot)
+      expect(consoleSpy).toHaveErrored('CanopyCMS: could not read')
       consoleSpy.restore()
     })
 
@@ -95,9 +159,9 @@ describe('permissions loader', () => {
       )
 
       await expect(loadPathPermissions(testRoot, 'prod')).rejects.toThrow(
-        'Invalid permissions file',
+        'The permissions file is not',
       )
-      expect(consoleSpy).toHaveErrored('Failed to parse permissions file')
+      expect(consoleSpy).toHaveErrored('could not read the permissions file')
       consoleSpy.restore()
     })
 

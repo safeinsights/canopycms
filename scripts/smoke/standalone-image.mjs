@@ -465,25 +465,9 @@ function scaffold(appDir, options) {
   // The app's build-time content read. A prerendered sitemap is one a CMS server build may make
   // (unlike a prerendered content page, which would serve build-time content past run-time ACLs),
   // and BASE_BRANCH being non-main exercises Dockerfile.cms.template's own build-time git-init
-  // step against a real branch, not just the trivial main-only case. The helper is README.md's
-  // "Sitemap and SEO Metadata".
+  // step against a real branch, not just the trivial main-only case.
   const canopyModule = path.join(appDir, 'app/lib/canopy.ts')
-  patchOnce(
-    canopyModule,
-    "type GenerateContentStaticParamsOptions } from 'canopycms-next'",
-    "type GenerateContentStaticParamsOptions, type GenerateContentSitemapOptions } from 'canopycms-next'",
-  )
-  writeText(
-    canopyModule,
-    [
-      readFileSync(canopyModule, 'utf8'),
-      'export const contentSitemap = async (options: GenerateContentSitemapOptions) => {',
-      '  const context = await canopyContextPromise',
-      '  return context.generateContentSitemap(options)',
-      '}',
-      '',
-    ].join('\n'),
-  )
+  patchOnce(canopyModule, '  contentStaticParams,\n', '  contentStaticParams,\n  contentSitemap,\n')
   writeText(
     path.join(appDir, 'app/sitemap.ts'),
     [

@@ -116,6 +116,12 @@ describe('GET /:branch/reference-options through the { config } handler path', (
     expect(response.body.data?.options.filter((o) => o.noindex)).toHaveLength(1)
   }, 60_000)
 
+  it('refuses a collection path that is too long', async () => {
+    const response = await get(workspace.config, `collections=posts,${'a/'.repeat(600)}b`)
+    expect(response.status).toBe(400)
+    expect(response.body.error).toContain('max 1024 characters')
+  }, 60_000)
+
   it('does not see a grouped flag without config.seo', async () => {
     const response = await get(workspace.config, 'collections=posts')
     expect(response.body.data?.options.map((o) => o.label)).toEqual(['Alpha', 'Bravo', 'Charlie'])

@@ -39,7 +39,11 @@ import {
   SYNC_BASE_TAG,
 } from '../sync-core'
 import { invalidateBranchContentCaches } from '../content-index-generation'
-import { ContentWriteLockBusyError, withContentWriteLock } from '../utils/content-write-lock'
+import {
+  ContentWriteLockBusyError,
+  withContentWriteLock,
+  type ContentWriteLease,
+} from '../utils/content-write-lock'
 import { ensureGitExcludePattern } from '../git-manager'
 import { operatingStrategy } from '../operating-mode'
 import { importSiteServerConfig } from './site-config'
@@ -83,7 +87,7 @@ function lockBusyAsSyncError(err: unknown, branchName: string): unknown {
 async function withWorkspaceLock<T>(
   branchPath: string,
   branchName: string,
-  fn: () => Promise<T>,
+  fn: (lease: ContentWriteLease) => Promise<T>,
 ): Promise<T> {
   try {
     return await withContentWriteLock(branchPath, fn)
@@ -97,9 +101,10 @@ async function withWorkspaceLock<T>(
  * Returns whether a merge was aborted.
  */
 async function abortWorkspaceMerge(branchPath: string, branchName: string): Promise<boolean> {
-  return withWorkspaceLock(branchPath, branchName, async () => {
+  return withWorkspaceLock(branchPath, branchName, async (lease) => {
     const wsGit = createGit({ baseDir: branchPath })
     if ((await wsGit.status()).conflicted.length === 0) return false
+    await lease.assertHeld()
     await wsGit.merge(['--abort'])
     // The abort rewrote the clone's working tree — tell ContentStore ID
     // indexes (the dev server is a separate process; on-disk marker).
@@ -611,8 +616,8 @@ async function syncBoth(options: SyncOptions): Promise<{ pushed: number; pulled:
     return { pushed: 0, pulled: 0 }
   }
 
-  return withWorkspaceLock(branchPath, branchName, () =>
-    mergeIntoWorkspace(options, { branchName, branchPath, srcContentDir, contentRoot }),
+  return withWorkspaceLock(branchPath, branchName, (lease) =>
+    mergeIntoWorkspace(options, { branchName, branchPath, srcContentDir, contentRoot }, lease),
   )
 }
 
@@ -620,6 +625,7 @@ async function syncBoth(options: SyncOptions): Promise<{ pushed: number; pulled:
 async function mergeIntoWorkspace(
   options: SyncOptions,
   ws: { branchName: string; branchPath: string; srcContentDir: string; contentRoot: string },
+  lease: ContentWriteLease,
 ): Promise<{ pushed: number; pulled: number }> {
   const { branchPath, srcContentDir, contentRoot } = ws
   const wsGit = createGit({ baseDir: branchPath })
@@ -627,6 +633,7 @@ async function mergeIntoWorkspace(
 
   // Auto-commit uncommitted workspace changes (preserves editor work for the merge)
   if (status.files.some((f) => !isCanopyInternalPath(f.path))) {
+    await lease.assertHeld()
     await stageAllExceptCanopyState(wsGit)
     await wsGit.commit('sync: save editor state before merge')
     p.log.info('Committed editor changes before merge')
@@ -656,6 +663,7 @@ async function mergeIntoWorkspace(
   // process, reached via the on-disk generation marker.
   try {
     const incomingBranch = `sync-incoming-${Date.now()}`
+    await lease.assertHeld()
     await wsGit.raw(['checkout', '-b', incomingBranch, baseRef])
 
     const wsContentDir = path.join(branchPath, contentRoot)
@@ -663,6 +671,7 @@ async function mergeIntoWorkspace(
     const tmpDir = `${wsContentDir}.sync-tmp-${Date.now()}`
     try {
       await copyDir(srcContentDir, tmpDir)
+      await lease.assertHeld()
       await safeReplaceDir(wsContentDir, tmpDir)
     } catch (err) {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
@@ -689,6 +698,7 @@ async function mergeIntoWorkspace(
 
     p.log.step('Merging working-tree changes with editor changes...')
 
+    await lease.assertHeld()
     try {
       await wsGit.merge([incomingBranch, '--no-edit'])
     } catch (mergeError) {

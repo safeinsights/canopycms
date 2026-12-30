@@ -14,6 +14,7 @@ import type {
   MarkdownFieldConfig,
   MdxAllowlist,
   MdxPropAllow,
+  MdxPropValues,
 } from '../config/types'
 
 /** HTML tags an MDX body may use: content elements whose attributes carry no code. */
@@ -108,18 +109,86 @@ export function isComponentName(name: string): boolean {
   return COMPONENT_NAME.test(name) && !MDX_BINDINGS.has(name)
 }
 
-/** Attribute names, lower-cased, that put markup or a document into the page. */
+/**
+ * Attribute names, lower-cased, that put markup or a document into the page, or set the
+ * prototype of the props a component is given. React 19 sets `innerHTML` and `outerHTML` on a
+ * custom element as properties.
+ */
 export const FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set([
+  '__proto__',
+  'http-equiv',
+  'httpequiv',
   'dangerouslysetinnerhtml',
+  'innerhtml',
+  'outerhtml',
   'srcdoc',
+  // A button with one of these sends a form anywhere on the page where it says.
+  'formaction',
+  'formenctype',
+  'formmethod',
+  'formtarget',
+  // These open what is above the page, whatever contains the body.
+  'popovertarget',
+  'popovertargetaction',
+  'commandfor',
+  'interestfor',
 ])
 
+/** Tags that run code, load a document, take the page's input or change the page around them. */
+export const REFUSED_TAGS: ReadonlySet<string> = new Set([
+  'applet',
+  'base',
+  'body',
+  'embed',
+  'fencedframe',
+  'form',
+  'frame',
+  'frameset',
+  'head',
+  'html',
+  'iframe',
+  'link',
+  'meta',
+  'object',
+  'plaintext',
+  'portal',
+  'script',
+  'style',
+])
+
+/** SVG animation elements, which change what other elements do. */
+export const ANIMATION_TAGS: ReadonlySet<string> = new Set([
+  'animate',
+  'animatecolor',
+  'animatemotion',
+  'animatetransform',
+  'discard',
+  'set',
+])
+
+/** `script` for `svg:script`, which a browser runs as one inside an `<svg>`. */
+export const localTagName = (tag: string) => tag.slice(tag.lastIndexOf(':') + 1)
+
+/** English words that begin like a handler. Anything else that does is taken for one. */
+const NOT_HANDLERS =
+  /^(?:on|once|online|ongoing|only|only[A-Z]\w*|onboarding|onset|onsite|onstage|onto|ontology|onward|onwards|one|one[A-Z]\w*)$/
+
 /**
- * A component prop the base policy always refuses: an event handler by React's convention
- * (`onClick`, while `online` stays a plain prop), or one in `FORBIDDEN_ATTRIBUTES`.
+ * True for a name a browser or React could take for an event handler, in any case. HTML ignores
+ * case, so `oneRror` is `onerror`: `one…` is a word only where no event's name could follow.
+ */
+export function isHandlerName(name: string): boolean {
+  if (!/^on/i.test(name)) return false
+  return !NOT_HANDLERS.test(name) || /^one[mnrvx]/i.test(name)
+}
+
+/**
+ * A component prop the base policy always refuses: an event handler (while `online` stays a plain
+ * prop), one in `FORBIDDEN_ATTRIBUTES`, or `is`, which makes React 18 write the props beside it
+ * onto a tag unchecked.
  */
 export function isRefusedComponentProp(name: string): boolean {
-  return /^on[A-Z]/.test(name) || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
+  return isHandlerName(name) || name === 'is' || FORBIDDEN_ATTRIBUTES.has(name.toLowerCase())
 }
 
 /**
@@ -127,6 +196,8 @@ export function isRefusedComponentProp(name: string): boolean {
  * props undefined: any prop.
  */
 export interface ResolvedMdxAllowlist {
+  /** Values listed for a component's prop without narrowing anything else. */
+  propValues: ReadonlyMap<string, ReadonlyMap<string, MdxPropValues>>
   components: ReadonlyMap<string, ReadonlyMap<string, MdxPropAllow> | undefined> | undefined
   htmlTags: ReadonlySet<string>
   expressions: boolean
@@ -150,16 +221,26 @@ export function allowlistIdentity(allow: ResolvedMdxAllowlist): string {
               : [...props].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
           ])
   const htmlTags = allow.htmlTags === SAFE_HTML_TAGS ? null : [...allow.htmlTags].sort()
-  return JSON.stringify([components, htmlTags, allow.expressions, allow.fragments])
+  const propValues = [...allow.propValues].map(([name, props]) => [name, [...props].sort()]).sort()
+  return JSON.stringify([components, htmlTags, allow.expressions, allow.fragments, propValues])
 }
 
-/** Each key the field sets replaces the site's; a key neither sets keeps the base policy. */
+/**
+ * Each key the field sets replaces the site's; a key neither sets keeps the base policy. `propValues`
+ * alone is merged, prop by prop: a list lost to another component's would leave a prop open.
+ */
 export function resolveMdxAllowlist(
   field: MdxAllowlist | undefined,
   site: MdxAllowlist | undefined,
 ): ResolvedMdxAllowlist {
   const components = field?.components ?? site?.components
   const htmlTags = field?.htmlTags ?? site?.htmlTags
+  const propValues = new Map<string, Map<string, MdxPropValues>>()
+  for (const source of [site?.propValues, field?.propValues]) {
+    for (const [name, props] of Object.entries(source ?? {})) {
+      propValues.set(name, new Map([...(propValues.get(name) ?? []), ...Object.entries(props)]))
+    }
+  }
   return {
     components:
       components === undefined
@@ -170,6 +251,7 @@ export function resolveMdxAllowlist(
               props === undefined ? undefined : new Map(Object.entries(props)),
             ]),
           ),
+    propValues,
     htmlTags: htmlTags === undefined ? SAFE_HTML_TAGS : new Set(htmlTags),
     expressions: field?.expressions ?? site?.expressions ?? true,
     fragments: field?.fragments ?? site?.fragments ?? true,

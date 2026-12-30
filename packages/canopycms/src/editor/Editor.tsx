@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState, useRef } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react'
 
 import {
   ActionIcon,
@@ -14,6 +14,7 @@ import {
   Stack,
   Text,
   Tooltip,
+  VisuallyHidden,
   useTree,
 } from '@mantine/core'
 import {
@@ -29,8 +30,15 @@ import { notifications } from '@mantine/notifications'
 type TreeController = ReturnType<typeof useTree>
 
 const noop = (): void => {}
+const NO_PREVIEW = 'No preview for this entry.'
 
-import type { ContentFormat, EntrySchema, EntryTypeUnavailable, MdxAllowlist } from '../config'
+import type {
+  ContentFormat,
+  EditorPreviewConfig,
+  EntrySchema,
+  EntryTypeUnavailable,
+  MdxAllowlist,
+} from '../config'
 import {
   EntryNavigator,
   type ContentPanelReveal,
@@ -76,6 +84,7 @@ import type { CommentThread } from '../comment-store'
 import {
   buildPreviewRoute,
   buildPreviewSrc,
+  isPreviewOn,
   buildCollectionLabels,
   entryStatusLabel,
   entryTypeLabel,
@@ -128,7 +137,7 @@ import { EDITOR_ACTIONS, NO_EDIT_ACCESS_REASON } from './copy'
 import { EditorHeader, EditorRail, EntryHeader } from './components'
 import { showSaveAllResult } from './components/SaveAllResult'
 import { RenameEntryModal } from './components/RenameEntryModal'
-import { focusIsIdle, rememberOpener, returnTarget } from './utils/focus-return'
+import { focusIfIdle, focusIsIdle, rememberOpener, returnTarget } from './utils/focus-return'
 import { modKeyLabel } from './platform'
 import { EntryCreateModal, type EntryType } from './components/EntryCreateModal'
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal'
@@ -272,6 +281,8 @@ export interface EditorProps {
   previewBaseByCollection?: Record<string, string | false>
   /** `editor.previewPrefix` from config: put in front of every preview iframe `src` (see `buildPreviewSrc`). */
   previewPrefix?: string
+  /** `editor.preview` from config: which entries the preview pane shows (see `isPreviewOn`). */
+  preview?: EditorPreviewConfig
   /** `mdxAllow` from config: what fields checked as MDX accept, so the toolbar writes nothing else. */
   mdxAllow?: MdxAllowlist
   currentUser?: string
@@ -328,6 +339,7 @@ const EditorContent: React.FC<EditorProps> = ({
   operatingMode,
   previewBaseByCollection,
   previewPrefix,
+  preview,
   mdxAllow,
   currentUser = 'current-user',
   canResolveComments = true,
@@ -635,6 +647,11 @@ const EditorContent: React.FC<EditorProps> = ({
   const reloadChangesRef = useRef<(branch: string) => Promise<void>>(async () => {})
   const rereadChangesRef = useRef<() => Promise<void>>(async () => {})
 
+  const previewContext = useMemo(
+    () => ({ previewBaseByCollection, preview, contentRoot }),
+    [previewBaseByCollection, preview, contentRoot],
+  )
+
   // 2. Entry manager (depends on branchNameState, owns selectedPath)
   const {
     selectedPath,
@@ -673,14 +690,12 @@ const EditorContent: React.FC<EditorProps> = ({
     collections,
     resolvePreviewSrc: (entry) =>
       buildPreviewSrc(entry, {
+        ...previewContext,
         branchName: urlBranchName(branchNameState),
-        previewBaseByCollection,
         previewPrefix,
-        contentRoot,
         basePath,
       }),
-    resolvePreviewRoute: (entry) =>
-      buildPreviewRoute(entry, { previewBaseByCollection, contentRoot }),
+    resolvePreviewRoute: (entry) => buildPreviewRoute(entry, previewContext),
     setBusy: setEntriesLoading,
     branchBarState,
     switchBranch: (branch, superseded) => switchBranchRef.current(branch, superseded),
@@ -781,7 +796,7 @@ const EditorContent: React.FC<EditorProps> = ({
     collectionName?: string
     slug: string
     entryType?: string
-  }): string | undefined => buildPreviewRoute(entry, { previewBaseByCollection, contentRoot })
+  }): string | undefined => buildPreviewRoute(entry, previewContext)
 
   // Use collections from API (falls back to props if not loaded yet)
   const activeCollections = collectionsFromApi.length > 0 ? collectionsFromApi : collections
@@ -1759,7 +1774,7 @@ const EditorContent: React.FC<EditorProps> = ({
         title: entry.title,
         slug: entry.slug,
         status: entryStatusLabel(activeCollections, entry),
-        route: buildPreviewRoute(entry, { previewBaseByCollection, contentRoot }),
+        route: buildPreviewRoute(entry, previewContext),
         missing: entry.status === 'missing' || undefined,
         noPage: !entry.previewSrc || undefined,
         contentId: entry.contentId,
@@ -1838,7 +1853,7 @@ const EditorContent: React.FC<EditorProps> = ({
     onCreateEntry,
     handleCreateEntry,
     contentRoot,
-    previewBaseByCollection,
+    previewContext,
     currentBranch,
     schemaUnavailableKeys,
     userIsAdmin,
@@ -2586,13 +2601,30 @@ const EditorContent: React.FC<EditorProps> = ({
     </div>
   )
 
+  // A page that says it has nothing to show is asked again the next time its entry opens.
+  const [noViewSrc, setNoViewSrc] = useState<string | undefined>()
+  const entrySrc = currentEntry?.previewSrc
+  if (noViewSrc !== undefined && noViewSrc !== entrySrc) setNoViewSrc(undefined)
+  // Once the pane has unmounted with its focus, the entry's menu takes it, where Back lands too.
+  const noViewTookFocusRef = useRef(false)
+  useLayoutEffect(() => {
+    if (noViewSrc !== undefined && noViewTookFocusRef.current) {
+      focusIfIdle(navigatorToggleRef.current)
+    }
+    noViewTookFocusRef.current = false
+  }, [noViewSrc])
+  const shownPreviewSrc =
+    currentEntry && entrySrc !== noViewSrc && isPreviewOn(currentEntry, previewContext)
+      ? entrySrc
+      : undefined
+
   const {
     onMarks: onPreviewMarks,
     clearMarks: clearPreviewMarks,
     marksNothing: previewMarksNothing,
     inexactMarks: previewInexactMarks,
   } = usePreviewMarks({
-    src: currentEntry?.previewSrc,
+    src: shownPreviewSrc,
     highlightEnabled,
     fields: schema,
     data: displayValue,
@@ -2601,8 +2633,7 @@ const EditorContent: React.FC<EditorProps> = ({
   // Only the default preview has the toolbar that maximizes and restores it. It stays maximized
   // while an entry loads. With no value after a failed load and no draft, the form shows instead,
   // and the choice reapplies once a value arrives.
-  const previewCanMaximize =
-    !renderPreview && Boolean(currentEntry?.previewSrc) && !currentEntryUnavailable
+  const previewCanMaximize = !renderPreview && Boolean(shownPreviewSrc) && !currentEntryUnavailable
   // The open entry's data is loading, not failed: the preview keeps its last page, dimmed.
   const previewPending =
     previewCanMaximize &&
@@ -2667,9 +2698,13 @@ const EditorContent: React.FC<EditorProps> = ({
   // otherwise mount the frame at a page that answers not-found. The pane stays mounted while an
   // entry loads, so its toolbar never leaves on a switch.
   const defaultPreview =
-    currentEntry?.previewSrc && (previewFrameData || previewPending) && !currentEntryUnavailable ? (
+    shownPreviewSrc && (previewFrameData || previewPending) && !currentEntryUnavailable ? (
       <PreviewPane
-        src={currentEntry.previewSrc}
+        src={shownPreviewSrc}
+        onNoView={(src, hasFocus) => {
+          setNoViewSrc(src)
+          noViewTookFocusRef.current = hasFocus && src === entrySrc
+        }}
         pending={previewPending}
         data={previewFrameData}
         isLoading={previewLoadingState}
@@ -2749,8 +2784,8 @@ const EditorContent: React.FC<EditorProps> = ({
               ? 'Setting up your branch workspace…'
               : entriesInitializing
                 ? 'Loading content…'
-                : currentEntry && !currentEntry.previewSrc
-                  ? 'No preview for this entry.'
+                : currentEntry && !shownPreviewSrc
+                  ? NO_PREVIEW
                   : 'Select an item to start editing.'}
           </Text>
         )}
@@ -2893,7 +2928,7 @@ const EditorContent: React.FC<EditorProps> = ({
                   title: e.title,
                   slug: e.slug,
                   status: entryStatusLabel(activeCollections, e),
-                  route: buildPreviewRoute(e, { previewBaseByCollection, contentRoot }),
+                  route: buildPreviewRoute(e, previewContext),
                   missing: e.status === 'missing' || undefined,
                   noPage: !e.previewSrc || undefined,
                   readOnly: e.canEdit === false || undefined,
@@ -3315,6 +3350,10 @@ const EditorContent: React.FC<EditorProps> = ({
                   }
                 />
               </Box>
+              {/* Always mounted, so screen readers hear a preview give way after the entry opened. */}
+              <VisuallyHidden role="status" data-testid="no-view-status">
+                {noViewSrc !== undefined && noViewSrc === entrySrc && NO_PREVIEW}
+              </VisuallyHidden>
             </Box>
           }
           overlays={
