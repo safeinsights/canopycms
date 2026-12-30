@@ -21,7 +21,7 @@ A schema-driven, branch-aware content management system for git-backed, statical
 
 `next dev --turbopack` can keep starting processes from the first page load, until the machine runs out of memory. We reproduced the start of it on Next 16.1.7 and 16.2.4; [upstream reports](https://github.com/vercel/next.js/issues/92978) name later 16.2 releases too. In our runs `.next` held a cache from an earlier session, and the project root Next infers had changed since: a lockfile had appeared in a directory above the project. Upstream also describes it with a stale cache alone.
 
-Stop the server and delete `.next`. Upstream reports that `next dev --webpack` avoids it. Next 16.4.5 is not shown to be fixed: it stayed healthy in our runs, but had saved no cache when the root changed.
+Stop the server and delete `.next`. Upstream reports that `next dev --webpack` avoids it. Next 16.4.5 and 16.5.3 are not shown to be fixed. In three tries each, neither ran away, but only one try each loaded the page; the others answered `Could not parse module … file not found`. Try deleting `.next` for that too (untested).
 
 ## Table of Contents
 
