@@ -299,7 +299,7 @@ describe('rebase vs. content write exclusion', () => {
     const [entry] = (await setup.branchGit.status()).conflicted
     await fs.writeFile(path.join(setup.branchPath, entry), 'saved by the new holder')
     await runRebase(makeWorker(tmpDir))
-    const [copy] = await listRecoveredCopies(setup.branchPath)
+    const [copy] = await listRecoveredCopies(setup.branchPath, setup.branchGit)
     expect(copy.changed).toEqual([entry])
     expect(await setup.branchGit.raw(['show', `${copy.ref}:${entry}`])).toBe(
       'saved by the new holder',

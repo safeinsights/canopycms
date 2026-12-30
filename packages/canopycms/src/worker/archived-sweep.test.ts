@@ -134,12 +134,17 @@ describe('sweepArchivedBranches', () => {
     const files = { at: 'x', changed: ['a.json'], deleted: [], unclear: [], matched: 0 }
     const tree = (await inClone('write-tree')).trim()
     const copy = await inClone('commit-tree', '-m', recoveredCopyMessage(files), tree)
-    await inClone('update-ref', `${RECOVERED_REFS}1`, copy.trim())
+    await inClone('update-ref', `${RECOVERED_REFS}1-a-b`, copy.trim())
 
-    expect((await sweepArchivedBranches(ctxWith(), NOW))?.deleted).toEqual([])
+    // Kept ones take no place among the oldest that one cycle deletes.
+    for (let i = 0; i < MAX_ARCHIVED_SWEEP_PER_CYCLE; i++) {
+      await addBranch(`newer-${i}`, expired)
+    }
+    const report = await sweepArchivedBranches(ctxWith(), NOW)
+    expect([report?.deleted.length, report?.deferred]).toEqual([MAX_ARCHIVED_SWEEP_PER_CYCLE, 0])
     expect(await hasWorkspace('expired')).toBe(true)
 
-    await inClone('update-ref', '-d', `${RECOVERED_REFS}1`)
+    await inClone('update-ref', '-d', `${RECOVERED_REFS}1-a-b`)
     expect((await sweepArchivedBranches(ctxWith(), NOW))?.deleted).toEqual(['expired'])
   })
 

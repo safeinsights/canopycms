@@ -9,6 +9,7 @@ import { sanitizeBranchName } from './paths/branch-name'
 import { getErrorMessage, isNodeError, isNotFoundError } from './utils/error'
 import { holdsWork, listRecoveredCopies, type RecoveredCopy } from './recovered-copies'
 import { isRebaseInProgress } from './utils/git'
+import { createGitIn } from './utils/git-client'
 import { canopyLogWarn } from './utils/logger'
 import { branchProvisioningLockName } from './utils/provisioning-lock'
 
@@ -186,7 +187,7 @@ async function scanDuplicateContentIds(
 /** The clone's copies with files to check. Never throws: a clone git cannot read has none to show. */
 async function readCopiesToCheck(branchRoot: string): Promise<RecoveredCopy[]> {
   try {
-    const copies = await listRecoveredCopies(branchRoot)
+    const copies = await listRecoveredCopies(branchRoot, createGitIn(path.join(branchRoot, '.git')))
     return copies.filter((copy) => holdsWork(copy) || copy.unclear.length > 0)
   } catch (err: unknown) {
     canopyLogWarn(

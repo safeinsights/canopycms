@@ -264,7 +264,7 @@ interface RecoveryPlan {
    */
   from: string
   to: string
-  /** Whether that move changes anything. */
+  /** Whether there is anything to move or to list. */
   changes: boolean
   sorted: SortedDifferences
 }
@@ -285,9 +285,19 @@ async function planRecovery(
   const versions = await gitsVersions(git, rebase, indexed)
   const found = await stageDisk(git, branchPath, disk, tip, versions, indexed.length > 0)
 
+  // What git had put on disk of the base's or the replay's, and is gone: the next sync brings it
+  // back, over the deletion.
+  const onDisk = new Set((await disk.git.raw(['ls-files', '-z'])).split('\0'))
+  const inTip = new Set((await git.raw(['ls-tree', '-r', '-z', '--name-only', tip])).split('\0'))
+  const gone = indexed
+    .filter((entry) => entry.slice(0, entry.indexOf('\t')).endsWith(' 0'))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+    .filter((file) => !onDisk.has(file) && !inTip.has(file))
+    .map((file) => ({ file, from: '', to: '' }))
+
   const pathsMissing = (changes: readonly TreeChange[]) =>
     new Set(changes.filter(({ to }) => to === '').map(({ file }) => file))
-  const sorted = sortDifferences(await diffTrees(git, tip, found), {
+  const sorted = sortDifferences([...(await diffTrees(git, tip, found)), ...gone], {
     versions,
     detached: (await readCloneRef(branchPath)) === null,
     inIndex: new Set(indexed.map((entry) => entry.slice(entry.indexOf('\t') + 1))),
@@ -301,7 +311,7 @@ async function planRecovery(
   }
   const from = (await disk.git.raw(['write-tree'])).trim()
   const to = (await wanted.raw(['write-tree'])).trim()
-  return { found, from, to, changes: from !== to, sorted }
+  return { found, from, to, changes: from !== to || gone.length > 0, sorted }
 }
 
 /** What git had done when it stopped. */
@@ -334,7 +344,7 @@ export function sortDifferences(
 ): SortedDifferences {
   const sorted: SortedDifferences = { changed: [], deleted: [], unclear: [], matched: [], kept: [] }
   const ours = differing.filter(({ file }) => !isCanopyInternalPath(file))
-  const missing = ours.filter(({ to }) => to === '')
+  const missing = ours.filter(({ from, to }) => from !== '' && to === '')
   const isInTheWay = (file: string) =>
     missing.some((other) => isInside(other.file, file) || isInside(file, other.file))
 

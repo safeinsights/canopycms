@@ -10,7 +10,7 @@ import {
 import { invalidateBranchContentCaches } from '../content-index-generation'
 import { MergeConflictStore } from '../merge-conflicts'
 import { isSettingsBranchName, sanitizeBranchName } from '../paths/branch-name'
-import { listRecoveredCopies } from '../recovered-copies'
+import { mayHaveCopies } from '../recovered-copies'
 import type { BaseUpdateOutcome, BranchMetadata, PullRequestHold, PullRequestState } from '../types'
 import {
   BASE_UPDATE_CLOCK_SKEW_MS,
@@ -379,8 +379,7 @@ export async function recoverInterruptedRebases(ctx: RebaseContext): Promise<voi
     if (isSettingsBranchName(branchDir, ctx.ensureSettingsBranch())) continue
     const branchPath = path.join(ctx.contentBranchesPath, branchDir)
     try {
-      const copies = await listRecoveredCopies(branchPath)
-      if (copies.length === 0 && !(await isTreeUnfinished(branchPath))) continue
+      if (!(await mayHaveCopies(branchPath)) && !(await isTreeUnfinished(branchPath))) continue
       const hold = await holdProvisionedWorkspace(ctx.contentBranchesPath, branchDir)
       if (hold.kind !== 'held') continue
       try {

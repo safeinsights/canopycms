@@ -3,6 +3,7 @@
 import { Badge, Button, Code, CopyButton, Popover, Stack, Text } from '@mantine/core'
 
 import type { RecoveredCopy } from '../../recovered-copies'
+import { escapeForLog } from '../../utils/escape-text'
 import { absoluteTime, formatRelativeTime } from '../relative-time'
 
 /** The most paths shown in one group; the copy's commit message has them all. */
@@ -11,7 +12,7 @@ const MAX_SHOWN = 20
 const groupsOf = ({ changed, deleted, unclear }: RecoveredCopy) =>
   [
     { label: 'Saved changes, no longer in the branch', paths: changed },
-    { label: 'Deleted, now back', paths: deleted },
+    { label: 'Deletions that were undone', paths: deleted },
     { label: 'Missing, now back (deleted by someone or by the sync)', paths: unclear },
   ].filter(({ paths }) => paths.length > 0)
 
@@ -56,7 +57,7 @@ export function RecoveredFilesBadge({
           <Text size="sm">
             A sync of this branch was interrupted, so the branch went back to its last committed
             version. Changes saved to these files around that time may no longer be in the editor,
-            and deleted ones are back. The editors were not told.
+            and deleted ones are back, or will be with the next sync. The editors were not told.
           </Text>
           <Text size="sm">
             A copy of every file was kept. To read one, give a developer its reference: “Files to
@@ -103,7 +104,7 @@ function CopyDetail({ copy }: { copy: RecoveredCopy }) {
           <ul aria-label={label} style={{ margin: 0, paddingInlineStart: 18 }}>
             {paths.slice(0, MAX_SHOWN).map((file) => (
               <Text key={file} component="li" size="xs" style={{ wordBreak: 'break-all' }}>
-                {file}
+                {escapeForLog(file)}
               </Text>
             ))}
           </ul>

@@ -288,8 +288,8 @@ async function expectRecovered(at = tip): Promise<void> {
   await save(UNTOUCHED, 'saved after')
 }
 
-/** The rebase loop alone, as a cycle that reached GitHub runs it. */
-async function rebaseLoop() {
+/** The rebase loop alone, as a cycle that reached GitHub runs it, with `tip` there if given. */
+async function rebaseLoop(gitHub?: { tip?: string; octokit?: object }) {
   const worker = new CmsWorker({
     workspacePath: tmpDir,
     githubOwner: 'test-owner',
@@ -297,22 +297,26 @@ async function rebaseLoop() {
     githubToken: 'fake-token',
     baseBranch: 'main',
   })
-  return (
-    worker as unknown as {
-      rebaseActiveBranches(): Promise<{
-        failed: { error: string }[]
-        rebased: string[]
-        skippedLocked: string[]
-      }>
-    }
-  ).rebaseActiveBranches()
+  if (gitHub?.octokit) useLocalGitHubGateway(worker, { octokit: gitHub.octokit })
+  const internals = worker as unknown as {
+    rebaseActiveBranches(
+      policy?: undefined,
+      gitHub?: object,
+    ): Promise<{
+      failed: { error: string }[]
+      rebased: string[]
+      skippedLocked: string[]
+    }>
+  }
+  const tips = new Map(gitHub?.tip === undefined ? [] : [[BRANCH, gitHub.tip]])
+  return internals.rebaseActiveBranches(undefined, gitHub && { tips, fetchedAt: Date.now() })
 }
 
 const remotePath = () => path.join(tmpDir, 'remote.git')
 const publish = () => git.raw(['push', '-q', remotePath(), BRANCH])
 const published = async () =>
   (await simpleGit(remotePath()).raw(['rev-parse', `refs/heads/${BRANCH}`])).trim()
-const copies = () => listRecoveredCopies(clone)
+const copies = () => listRecoveredCopies(clone, git)
 async function onlyCopy(): Promise<RecoveredCopy> {
   const all = await copies()
   expect(all).toHaveLength(1)
@@ -410,6 +414,20 @@ describe('recovering from an interrupted rebase', () => {
     expect(await readRebaseMarker(clone)).toBeNull()
   })
 
+  it('still notices a merge on GitHub while a branch in review cannot be recovered', async () => {
+    await stopAtConflict()
+    await fs.writeFile(gitFile('index.lock'), '')
+    await BranchMetadataFileManager.get(clone, path.dirname(clone)).save({
+      branch: { status: 'submitted', pullRequestNumber: 7 },
+    })
+    const data = { node_id: 'PR', state: 'closed', merged: true, merged_at: '2026-01-01T00:00:00Z' }
+    const [head, base] = [BRANCH, 'main'].map((ref) => ({ ref, sha: tip, repo: { id: 1 } }))
+    const get = vi.fn().mockResolvedValue({ data: { ...data, head, base } })
+    await rebaseLoop({ octokit: { pulls: { get } } })
+    expect(await isRebaseInProgress(clone)).toBe(true)
+    expect((await BranchMetadataFileManager.loadOnly(clone))?.branch.status).toBe('archived')
+  })
+
   it('changes nothing for a rebase of another branch', async () => {
     await stopAtConflict()
     await fs.writeFile(gitFile('rebase-merge/head-name'), 'refs/heads/other\n')
@@ -456,6 +474,15 @@ describe('what was saved before the recovery', () => {
       unclear: [],
       matched: 0,
     })
+  })
+
+  it('lists the deletion of an entry only the base has, which the next sync brings back', async () => {
+    await stopAtConflict()
+    await fs.rm(inClone(BASE_ADDED))
+    await save(BASE_ADDED.replace('.json', '-renamed.json'), 'renamed')
+    await cycleWithGitHubDown()
+    expect((await onlyCopy()).deleted).toEqual([BASE_ADDED])
+    expect((await onlyCopy()).changed).toEqual([])
   })
 
   it('lists the deletion of an entry only the branch has', async () => {
@@ -576,6 +603,45 @@ describe('what was saved before the recovery', () => {
     const copy = await onlyCopy()
     expect(copy.changed).toEqual([])
     expect(await git.raw(['ls-tree', '-r', '--name-only', copy.ref, '--', '.canopy-meta'])).toBe('')
+  })
+
+  it('leaves its state alone where both the base and the branch have it committed', async () => {
+    const notes = '.canopy-meta/notes.json'
+    const upstream = path.join(tmpDir, 'upstream')
+    for (const root of [upstream, clone]) {
+      await fs.mkdir(path.join(root, '.canopy-meta'), { recursive: true })
+      await fs.writeFile(path.join(root, notes), 'committed')
+      await simpleGit(root).raw(['add', '-f', notes])
+      await simpleGit(root).commit('an adopter commits its state')
+    }
+    tip = await sha('HEAD')
+    await simpleGit(upstream).raw(['push', '-q', remotePath(), 'main'])
+    await git.fetch('origin')
+    await stopAtConflict()
+    expect(await git.raw(['ls-files', '--', notes])).not.toBe('')
+    await fs.writeFile(inClone(notes), 'live')
+    await cycleWithGitHubDown()
+    expect(await sha('HEAD')).toBe(tip)
+    expect(await read(notes)).toBe('live')
+    const { ref } = await onlyCopy()
+    expect(await git.raw(['ls-tree', '-r', '--name-only', ref, '--', '.canopy-meta'])).toBe('')
+  })
+
+  it('does not keep a file of a commit git was cut off replaying', async () => {
+    const passing = 'content/passing-later.json'
+    await writeAll(clone, { [passing]: 'passing' })
+    await git.add(['.'])
+    await git.commit('adds it')
+    await git.rm([passing])
+    await git.commit('removes it')
+    tip = await sha('HEAD')
+    await stopAtConflict()
+    // Git writes a commit's files before its index: neither that nor HEAD knows of this one yet.
+    await writeAll(clone, { [passing]: 'passing' })
+    await cycleWithGitHubDown()
+    expect(await filePathExists(inClone(passing))).toBe(false)
+    expect((await onlyCopy()).changed).toEqual([])
+    await expectRecovered()
   })
 
   it('stops, naming it, at a path git cannot read', async () => {
@@ -802,6 +868,16 @@ describe('a rebase that finished before its worker died', () => {
     await publish()
   })
 
+  it('does not take back in the commits it replaced, which GitHub still has', async () => {
+    const rebased = await finished()
+    await BranchMetadataFileManager.get(clone, path.dirname(clone)).save({
+      branch: { pushedToGitHubAt: new Date().toISOString(), lastGitHubTip: tip },
+    })
+    await rebaseLoop({ tip })
+    expect(await sha(BRANCH)).toBe(rebased)
+    expect(await published()).toBe(rebased)
+  })
+
   it('is published when an earlier rewrite is still on its way to GitHub', async () => {
     await finished()
     await BranchMetadataFileManager.get(clone, path.dirname(clone)).save({
@@ -954,7 +1030,7 @@ describe('the copies', () => {
   const makeCopy = async (at: string, changed: string[]) => {
     const list = JSON.stringify({ at, changed, deleted: [], unclear: [], matched: 1 })
     const commit = await git.raw(['commit-tree', '-m', `x\n\n${list}`, 'HEAD^{tree}'])
-    await git.raw(['update-ref', `refs/canopy/recovered/${changed.length}-x`, commit.trim()])
+    await git.raw(['update-ref', `refs/canopy/recovered/${changed.length}-a-b`, commit.trim()])
   }
 
   it('go after a month, but for those with files to check', async () => {
@@ -964,6 +1040,35 @@ describe('the copies', () => {
     await git.raw(['pack-refs', '--all'])
     await cycleWithGitHubDown()
     expect((await copies()).map((copy) => copy.changed.length)).toEqual([1, 2])
+  })
+
+  it('run nothing a clone’s config names, though a planted ref calls for it', async () => {
+    const ran = path.join(tmpDir, 'ran')
+    const script = path.join(tmpDir, 'script.sh')
+    await fs.writeFile(script, `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 })
+    await fs.appendFile(
+      gitFile('config'),
+      `[extensions]\npartialClone = origin\n[remote "origin"]\npromisor = true\nuploadpack = ${script}\n`,
+    )
+    await fs.mkdir(gitFile('refs/canopy/recovered'), { recursive: true })
+    await fs.writeFile(gitFile('refs/canopy/recovered/1-a-b'), `${'1'.repeat(40)}\n`)
+    await cycleWithGitHubDown()
+    expect(await filePathExists(ran)).toBe(false)
+  })
+
+  it('are only those named as ours, for an admin pastes the name into a shell', async () => {
+    const list = JSON.stringify({
+      at: MONTH_AGO,
+      changed: ['a'],
+      deleted: [],
+      unclear: [],
+      matched: 0,
+    })
+    const commit = (await git.raw(['commit-tree', '-m', `x\n\n${list}`, 'HEAD^{tree}'])).trim()
+    for (const name of ['1-a-b', '2$(id);id', '3-a-b;x']) {
+      await git.raw(['update-ref', `refs/canopy/recovered/${name}`, commit])
+    }
+    expect((await copies()).map(({ ref }) => ref)).toEqual(['refs/canopy/recovered/1-a-b'])
   })
 
   it('show in System health only with files to check', async () => {

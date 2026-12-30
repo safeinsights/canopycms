@@ -6,12 +6,13 @@ import { deleteBranchWorkspace } from '../branch-delete'
 import { BranchMetadataCorruptError, BranchMetadataFileManager } from '../branch-metadata'
 import { BranchRegistry } from '../branch-registry'
 import { isSettingsBranchName, sanitizeBranchName } from '../paths/branch-name'
-import { holdsWork, listRecoveredCopies } from '../recovered-copies'
+import { holdsWork, listRecoveredCopies, mayHaveCopies } from '../recovered-copies'
 import type { ArchivedSweepReport, BranchMetadata } from '../types'
 import { getErrorMessage, isNotFoundError, sanitizeErrorMessage } from '../utils/error'
 import { escapeForLog } from '../utils/escape-text'
 import { workerLog, workerLogError, workerLogWarn } from './log'
 import { holdProvisionedWorkspace, releaseProvisionedWorkspace } from './provisioned-workspace'
+import { assertSharedRepoConfig, sharedRepoGit } from './shared-repo-git'
 import type { WorkerContext } from './worker-context'
 
 export type ArchivedSweepContext = Pick<
@@ -33,6 +34,21 @@ export const MAX_ARCHIVED_SWEEP_PER_CYCLE = 25
 interface DueBranch {
   dirName: string
   branch: BranchMetadata
+}
+
+/** Whether a person has yet to look at its recovered files, which are nowhere else. */
+async function hasFilesToCheck(ctx: ArchivedSweepContext, dirName: string): Promise<boolean> {
+  const branchPath = path.join(ctx.contentBranchesPath, dirName)
+  try {
+    if (!(await mayHaveCopies(branchPath))) return false
+    await assertSharedRepoConfig(branchPath, 'worktree')
+    const copies = await listRecoveredCopies(branchPath, sharedRepoGit(branchPath, 'worktree'))
+    if (!copies.some(holdsWork)) return false
+    workerLog(`  Keeping archived branch ${escapeForLog(dirName)}: it has recovered files to check`)
+  } catch (err: unknown) {
+    workerLogWarn(`  Keeping archived branch ${escapeForLog(dirName)}: ${getErrorMessage(err)}`)
+  }
+  return true
 }
 
 /** Branches past the cutoff, oldest first. Reads disk: a stale registry must not choose them. */
@@ -62,7 +78,8 @@ async function listDueBranches(ctx: ArchivedSweepContext, cutoff: number): Promi
       branch !== undefined &&
       sanitizeBranchName(branch.name) === dirName &&
       (branch.baseBranch === undefined || sanitizeBranchName(branch.baseBranch) !== dirName) &&
-      deletableByAge(branch, cutoff)
+      deletableByAge(branch, cutoff) &&
+      !(await hasFilesToCheck(ctx, dirName))
     ) {
       due.push({ dirName, branch })
     }
@@ -125,15 +142,6 @@ export async function sweepArchivedBranches(
       try {
         if (hold.isCompromised()) {
           report.skippedLocked.push(name)
-          continue
-        }
-        // Its files to check are nowhere else, and only a person can say they are done with.
-        if (
-          (await listRecoveredCopies(path.join(ctx.contentBranchesPath, dirName))).some(holdsWork)
-        ) {
-          workerLog(
-            `  Keeping archived branch ${escapeForLog(name)}: it has recovered files to check`,
-          )
           continue
         }
         const outcome = await deleteBranchWorkspace({

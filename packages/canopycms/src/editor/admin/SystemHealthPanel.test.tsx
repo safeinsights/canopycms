@@ -1882,9 +1882,9 @@ describe('SystemHealthPanel', () => {
       await userEvent.click(badge)
       const region = await screen.findByRole('region', { name: 'Files to check' })
       expect(region.textContent).toContain('refs/canopy/recovered/1')
-      expect(within(region).getByRole('list', { name: 'Deleted, now back' }).textContent).toBe(
-        'content/gone.json',
-      )
+      expect(
+        within(region).getByRole('list', { name: 'Deletions that were undone' }).textContent,
+      ).toBe('content/gone.json')
       // The panel around it stays open, wherever in the popover the key is pressed.
       const closesAlone = async (inside: HTMLElement) => {
         act(() => inside.focus())
