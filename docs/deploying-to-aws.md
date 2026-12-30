@@ -1278,6 +1278,11 @@ was cut off in. Nobody tells their editors. Run each command as
 5. `update-ref -d <ref>` removes the copy and the badge. Until then an archived branch is not
    deleted by age. A copy with nothing changed or deleted goes after 30 days.
 
+**Never delete a branch clone's `.git/index.lock` by hand**, though git's message in System health
+may say to. A sync killed while merging the base in leaves it beside half of the base's changes,
+and with it gone the next submit commits those as the editor's. First compare: if
+`diff --name-only HEAD` lists files nobody edited, ask a developer to restore the clone.
+
 ### Inspecting EFS: `canopy-inspect`
 
 The Lambda can write git config, hooks and symlinks anywhere on EFS, and git run in a repository
