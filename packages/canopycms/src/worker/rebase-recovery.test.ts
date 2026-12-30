@@ -740,15 +740,22 @@ describe('what was saved before the recovery', () => {
       if (args[0] !== 'commit-tree') return
       gitHook.before = undefined
       const found = args[args.length - 1]
-      // Next time there is a ref of the right name, at another tree, and one no shell should see.
-      for (const time of ['1', '$(id)']) {
-        await git.raw(['update-ref', `refs/canopy/recovered/${time}-${found}-${tip}`, tip])
+      // Next time there are refs of the right name at another tree, one with a list as ours has it,
+      // and one that no shell should see.
+      const at = new Date().toISOString()
+      const list = JSON.stringify({ at, changed: [], deleted: [], unclear: [], matched: 0 })
+      const planted = await git.raw(['commit-tree', '-m', `x\n\n${list}`, `${tip}^{tree}`])
+      for (const [time, commit] of [
+        ['1', planted.trim()],
+        ['$(id)', tip],
+      ]) {
+        await git.raw(['update-ref', `refs/canopy/recovered/${time}-${found}-${tip}`, commit])
       }
       throw new Error('cut off')
     }
     await cycleWithGitHubDown()
     await cycleWithGitHubDown()
-    const copy = await onlyCopy()
+    const [, copy] = await copies()
     expect(await inCopy(copy, UNTOUCHED)).toBe(text('saved'))
     expect(JSON.stringify(consoleSpy.all())).not.toContain('$(id)')
   })
