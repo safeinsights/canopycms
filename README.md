@@ -17,11 +17,9 @@ A schema-driven, branch-aware content management system for git-backed, statical
 - **React**: `^18.0.0` or `^19.0.0`
 - **Node.js**: `>=22.12.0`, both to consume the published packages and to work in this monorepo (`.nvmrc` pins the major). The packages are ESM-only and reach CommonJS consumers through `require(esm)`, which Node unflagged in 22.12.0, so a CommonJS project cannot load them on anything earlier.
 
-### Known-bad version: Next 16.2.x
+### Turbopack dev server starting processes without end
 
-Next 16.2.x, which the range excludes, fork-bombs `next dev --turbopack`: the dev server boots, logs `○ Compiling /`, and the Node process tree self-replicates (255 → 511 → 1023 …) until the machine saturates. It bisects to Turbopack's PostCSS plugin resolution triggering on any imported CSS file — including `@mantine/core/styles.css`, which the CanopyCMS editor depends on, so any adopter using the default editor hits it.
-
-Later versions have not been checked for it. Make your first `next dev --turbopack` after upgrading from 16.1.x in a container with a process limit (`docker run --pids-limit 1024 --memory 6g …`). If it runs away, use `next dev --webpack` and please file an issue.
+On Next 16.1.7 and 16.2.4, `next dev --turbopack` can keep starting PostCSS worker processes from the first page load. It happens when `.next` holds a cache from an earlier session and the project root Next infers has changed since, for example because a lockfile appeared in a directory above the project. Stop the server and delete `.next`. Upstream reports ([vercel/next.js#92978](https://github.com/vercel/next.js/issues/92978)) describe it using up the machine's memory, and `next dev --webpack` avoiding it. Next 16.4.5 did not do it in the same tests, but they do not show that it is fixed there.
 
 ## Table of Contents
 
