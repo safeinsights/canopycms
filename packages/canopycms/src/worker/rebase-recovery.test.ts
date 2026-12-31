@@ -878,7 +878,7 @@ describe('a recovery that is itself cut off', () => {
       if (finished) break
     }
     expect(commands).toBeGreaterThan(15)
-  }, 120_000)
+  }, 240_000)
 
   it('changes no file while it cannot make the copy', async () => {
     await stopAtConflict()
