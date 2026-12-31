@@ -1074,11 +1074,11 @@ describe('sortDifferences', () => {
   const gone = (file: string) => ({ file, from: tipBlob, to: '' })
   const progress = {
     versions,
-    detached: true,
+    checkedOut: true,
     inIndex: new Set(['both', 'indexed']),
-    ontoLacks: new Set(['ours']),
+    mayRemove: new Set(['ours']),
   }
-  const attached = { ...progress, detached: false }
+  const attached = { ...progress, checkedOut: false }
 
   it.each([
     ['an entry saved', { file: 'both', from: tipBlob, to: savedBlob }, progress, 'changed'],
@@ -1103,12 +1103,27 @@ describe('sortDifferences', () => {
       { ...progress, inIndex: new Set<string>() },
       'unclear',
     ],
-    ['a deletion with no known base', gone('both'), { ...progress, ontoLacks: null }, 'unclear'],
+    ['a deletion with no known base', gone('both'), { ...progress, mayRemove: null }, 'unclear'],
   ] as const)('puts %s in one list: %#', (_, change, had, list) => {
     const sorted = sortDifferences([change], had)
     expect(Object.entries(sorted).filter(([, files]) => files.length > 0)).toEqual([
       [list, [change.file]],
     ])
+  })
+
+  it.each([
+    ['a save', { file: 'mine', from: tipBlob, to: savedBlob }, 'kept'],
+    ['a deletion', gone('mine'), 'kept'],
+    ['a file missing outside the cone', gone('outside'), 'unclear'],
+    ['a file there outside the cone', { file: 'outside', from: tipBlob, to: savedBlob }, 'kept'],
+    ['a new entry', { file: 'mine/x', from: '', to: savedBlob }, 'kept'],
+    ['a save where a merge writes', { file: 'both', from: tipBlob, to: savedBlob }, 'changed'],
+  ] as const)('puts %s, beside a merge, in one list: %#', (_, change, list) => {
+    const onlyTouched = {
+      paths: new Set(['both', 'theirs']),
+      isOutsideCone: (file: string) => file === 'outside',
+    }
+    expect(sortDifferences([change], { ...progress, onlyTouched })[list]).toEqual([change.file])
   })
 
   it('lists new files in the way of the branch’s, and leaves out canopycms’s own state', () => {

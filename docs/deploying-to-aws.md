@@ -1278,10 +1278,17 @@ was cut off in. Nobody tells their editors. Run each command as
 5. `update-ref -d <ref>` removes the copy and the badge. Until then an archived branch is not
    deleted by age. A copy with nothing changed or deleted goes after 30 days.
 
-**Never delete a branch clone's `.git/index.lock` by hand**, though git's message in System health
-may say to. A sync killed while merging the base in leaves it beside half of the base's changes,
-and with it gone the next submit commits those as the editor's. First compare: if
-`diff --name-only HEAD` lists files nobody edited, ask a developer to restore the clone.
+**Never delete a branch clone's `.git/index.lock` by hand**, though git's message may say to. A
+sync killed while taking commits in leaves it beside half of their changes, and with it gone the
+next submit commits those as the editor's. The sync recovers such a branch, unless an older version
+was killed: System health then says "Do NOT delete" it. In a `canopy-inspect --interactive` shell
+in the clone:
+
+1. Find the target: `landing.mergeSha` in `.canopy-meta/merge-conflicts.json`, else
+   `git -C /mnt/efs/remote.git rev-parse 'refs/heads/<branch>'`. `git diff --name-only HEAD <target>`
+   must list the files that changed unedited; if not, ask a developer.
+2. `echo '{"branch":"<branch>","tip":"<git rev-parse HEAD>","onto":"<target>"}' > .git/canopy-merge`,
+   with full commit IDs. The next sync recovers the branch.
 
 ### Inspecting EFS: `canopy-inspect`
 

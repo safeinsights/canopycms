@@ -10,7 +10,7 @@ import {
   type ContentWriteLockRelease,
 } from '../utils/content-write-lock'
 import { getErrorMessage, isNodeError } from '../utils/error'
-import { isRebaseInProgress } from '../utils/git'
+import { isTreeMidSync } from '../utils/sync-marker'
 import { workerLog, workerLogWarn } from './log'
 import { holdProvisionedWorkspace, releaseProvisionedWorkspace } from './provisioned-workspace'
 import { assertSharedRepoConfig, sharedRepoGit } from './shared-repo-git'
@@ -21,7 +21,7 @@ export interface SparseConeReport {
 }
 
 /** A clone's cone directories, or null when it is not sparse (or cannot be read). */
-async function currentCone(git: SimpleGit): Promise<string[] | null> {
+export async function currentCone(git: SimpleGit): Promise<string[] | null> {
   try {
     const listed = (await git.raw(['sparse-checkout', 'list'])).trim()
     return listed ? listed.split('\n') : null
@@ -123,7 +123,7 @@ async function reapplyOne(
       throw err
     }
     try {
-      if (await isRebaseInProgress(branchPath)) return 'skipped'
+      if (await isTreeMidSync(branchPath)) return 'skipped'
       const cone = await currentCone(git)
       if (cone === null || sameCone(cone, target)) return 'skipped'
       // A tracked file missing from the working tree is the one edit a cone change loses: leaving

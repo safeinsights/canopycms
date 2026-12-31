@@ -12,6 +12,7 @@ import type { BranchContext } from './types'
 import { NothingToSubmitError, type CanopyServices } from './services'
 import { BranchMetadataFileManager } from './branch-metadata'
 import { ContentWriteLockBusyError, tryAcquireContentWriteLock } from './utils/content-write-lock'
+import { MERGE_MARKER, writeSyncMarker } from './utils/sync-marker'
 import { ContentConflictError, ContentStore } from './content-store'
 import { listEntries } from './content-listing'
 import { flattenSchema } from './config/flatten'
@@ -1146,10 +1147,15 @@ describe('services submitBranch', () => {
       expect(await localSha()).toBe(before)
     })
 
-    it("refuses while a worker's interrupted rebase is still on disk, committing nothing", async () => {
+    it.each(['rebase', 'merge'])("refuses over a worker's interrupted %s", async (kind) => {
       await fs.writeFile(path.join(localPath, 'a.txt'), 'saved', 'utf8')
-      await fs.mkdir(path.join(localPath, '.git', 'rebase-merge'))
       const before = await localSha()
+      if (kind === 'rebase') {
+        await fs.mkdir(path.join(localPath, '.git', 'rebase-merge'))
+      } else {
+        const marker = { branch: context.branch.name, tip: before, onto: 'a'.repeat(40) }
+        await writeSyncMarker(localPath, MERGE_MARKER, marker)
+      }
 
       await expect(services.commitSavedWork({ context, message: 'unused' })).rejects.toBeInstanceOf(
         ContentWriteLockBusyError,

@@ -338,7 +338,7 @@ export function heldContentWriteLease(branchRoot: string): ContentWriteLease {
  *
  * A rebase its worker crashed in holds no lock, so work may run beside one. Aborting it resets the
  * tree, and with it a change made meanwhile to a file it tracks; a commit is refused then
- * (`refuseDuringRebase`, services.ts).
+ * (`refuseMidSync`, services.ts).
  *
  * @throws ContentWriteLockBusyError on contention, or when the lock was lost during the hold: the
  *   work may then not have been exclusive, so it is never reported as a success.

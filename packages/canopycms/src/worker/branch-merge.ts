@@ -502,6 +502,33 @@ export async function commitsApart(
 }
 
 /**
+ * Whether this clone holds `sha`, on git's word for it. A git that exits non-zero in silence
+ * answers nothing at all, which simple-git resolves empty, and that throws. Git says the same of a commit in a pack it
+ * can't read, so a caller that acts on "no" reads the history too, as `rewrittenFrom` does.
+ */
+export async function holdsCommit(git: SimpleGit, sha: string): Promise<boolean> {
+  let found: string
+  try {
+    found = await git.raw(['rev-parse', '--verify', '--end-of-options', `${sha}^{commit}`])
+  } catch (err) {
+    if (/Needed a single revision/.test(getErrorMessage(err))) return false
+    throw err
+  }
+  if (found.trim() === '') throw new Error(`No answer looking for ${sha}`)
+  return true
+}
+
+/**
+ * Whether `commit` contains `ancestor`. A commit this clone does not hold counts as no. Any other
+ * failure throws, since it says nothing about either commit, and the caller's catch retries next
+ * cycle: read as no, it would report a rewrite that never happened.
+ */
+export async function contains(git: SimpleGit, commit: string, ancestor: string): Promise<boolean> {
+  if (!(await holdsCommit(git, commit)) || !(await holdsCommit(git, ancestor))) return false
+  return (await commitsApart(git, ancestor, commit)).onlyA === 0
+}
+
+/**
  * Map the file paths a rebase or merge kept the branch's version of onto the ContentIds the
  * editor shows as conflicted, deduplicated. IDs rather than paths because they are
  * immutable: a later slug rename must not orphan a conflict marker. Paths that

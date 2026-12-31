@@ -14,12 +14,22 @@ import { isUnlinkedWithin, openRegularFile } from '../utils/contained-file'
 import { isNotFoundError } from '../utils/error'
 import { escapeForLog } from '../utils/escape-text'
 import { CANOPY_META_DIR, isCanopyInternalPath, isRebaseInProgress } from '../utils/git'
-import { contains } from './github-commits'
+import {
+  MERGE_MARKER,
+  REBASE_MARKER,
+  clearSyncMarker,
+  isCommitId,
+  readSyncMarker,
+  writeSyncMarker,
+  type SyncMarker,
+} from '../utils/sync-marker'
+import { contains } from './branch-merge'
 import { workerLogWarn } from './log'
-import { sharedRepoGit } from './shared-repo-git'
+import { SHARED_REPO_STATUS_ARGS, assertSharedRepoConfig, sharedRepoGit } from './shared-repo-git'
+import { currentCone } from './sparse-cone'
 
 /**
- * Recovery of a branch clone whose rebase was cut off by its worker's death, at any instant.
+ * Recovery of a branch clone whose rebase or merge was cut off by its worker's death, at any instant.
  *
  * **It never moves the branch.** Git moves the ref only once every commit is replayed, so wherever
  * it stands is right. The working tree is made to match it, once what is on disk is committed under
@@ -28,6 +38,11 @@ import { sharedRepoGit } from './shared-repo-git'
  *
  * `git rebase --abort` cannot do this: it fails on a lock file or a partial state directory, which
  * most kills leave, moves the branch back over later commits, and discards saves unseen.
+ *
+ * A merge moves the clone with `git merge --ff-only`, which writes files, then its index, then the
+ * ref. **It writes only paths that differ between the two commits**, none of which held a save when
+ * it began (github-commits.ts `moveClone`), but for removing what lies outside a sparse clone's
+ * cone. So anything else is a person's, saved before or since, and stays where it is.
  */
 
 /** How old a lock file of git's must be for no running git to own it. @internal For tests. */
@@ -38,7 +53,6 @@ export class FreshGitLockError extends Error {}
 /** How long a copy with nothing for a person to look at is kept. */
 const COPY_RETENTION_MS = 30 * 24 * 60 * 60_000
 
-const MARKER = 'canopy-rebase'
 const STATE_DIRECTORIES = ['rebase-merge', 'rebase-apply']
 /** What a rebase locks under `.git`, besides its branch's own ref. */
 const LOCKED_BY_REBASE = [
@@ -53,51 +67,16 @@ const LOCKED_BY_REBASE = [
 ]
 /** Paths given to one git command, or named on one log line. */
 const PATHS_PER_COMMAND = 200
-const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 
 /**
- * This worker's record of a rebase, in `.git` from just before git starts until its rewrite is
- * recorded. A version that ignores it can leave it stale, so nothing but {@link findRewrite}
- * depends on it alone.
+ * The rebase's marker stays until its rewrite is recorded. A version that ignores it can leave it
+ * stale, so nothing but {@link findRewrite} depends on it alone.
  */
-export interface RebaseMarker {
-  branch: string
-  /** The branch's commit before the rebase. */
-  tip: string
-  /** The commit it goes onto. */
-  onto: string
-}
-
-const markerPath = (branchPath: string) => path.join(branchPath, '.git', MARKER)
-
-export async function readRebaseMarker(branchPath: string): Promise<RebaseMarker | null> {
-  const file = await openRegularFile(markerPath(branchPath))
-  if (file === undefined) return null
-  try {
-    const { branch, tip, onto } = JSON.parse(file.bytes.toString('utf-8')) as Partial<RebaseMarker>
-    if (typeof branch !== 'string' || !isCommitId(tip) || !isCommitId(onto)) return null
-    return { branch, tip, onto }
-  } catch {
-    return null
-  }
-}
-
-export async function writeRebaseMarker(branchPath: string, marker: RebaseMarker): Promise<void> {
-  const staged = `${markerPath(branchPath)}.new`
-  await fs.rm(staged, { force: true })
-  const handle = await fs.open(staged, 'wx')
-  try {
-    await handle.writeFile(JSON.stringify(marker))
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-  await fs.rename(staged, markerPath(branchPath))
-}
-
-export async function clearRebaseMarker(branchPath: string): Promise<void> {
-  await fs.rm(markerPath(branchPath), { force: true })
-}
+export type RebaseMarker = SyncMarker
+export const readRebaseMarker = (branchPath: string) => readSyncMarker(branchPath, REBASE_MARKER)
+export const writeRebaseMarker = (branchPath: string, marker: RebaseMarker) =>
+  writeSyncMarker(branchPath, REBASE_MARKER, marker)
+export const clearRebaseMarker = (branchPath: string) => clearSyncMarker(branchPath, REBASE_MARKER)
 
 /** The ref a clone's HEAD names, or null for a detached or unreadable one. Runs no git. */
 export async function readCloneRef(branchPath: string): Promise<string | null> {
@@ -109,8 +88,14 @@ export async function readCloneRef(branchPath: string): Promise<string | null> {
   }
 }
 
-/** Whether a rebase was cut off in the clone with its working tree still to put right. */
+/** Whether an update was cut off in the clone, its tree or a merge's marker still to put right. */
 export async function isTreeUnfinished(branchPath: string): Promise<boolean> {
+  if ((await readSyncMarker(branchPath, MERGE_MARKER)) !== null) return true
+  return isRebaseUnfinished(branchPath)
+}
+
+/** Whether a rebase was cut off in the clone with its working tree still to put right. */
+async function isRebaseUnfinished(branchPath: string): Promise<boolean> {
   if (await isRebaseInProgress(branchPath)) return true
   return (await readRebaseMarker(branchPath)) !== null && (await readCloneRef(branchPath)) === null
 }
@@ -135,6 +120,64 @@ export async function findRewrite(
 }
 
 /**
+ * Recover the clone from whatever cut-off update it holds. A merge that had moved the ref is
+ * finished: only its marker goes, and the sync records and publishes it as it does any other. So
+ * does a marker the branch has left behind, under a version that ignores it. Conditions as for
+ * {@link recoverWorkingTree}.
+ */
+export async function recoverUpdate(
+  git: SimpleGit,
+  branchPath: string,
+  locksHeld: () => Promise<boolean>,
+): Promise<void> {
+  if (await isRebaseUnfinished(branchPath)) await recoverWorkingTree(git, branchPath, locksHeld)
+  const marker = await readSyncMarker(branchPath, MERGE_MARKER)
+  if (marker === null) return
+  const { branch, onto } = marker
+  if ((await readCloneRef(branchPath)) !== branch) {
+    throw new Error(`the merge is of ${escapeForLog(branch)}, which the clone does not have out`)
+  }
+  const ref = `refs/heads/${branch}`
+  const tip = await objectAt(git, `${ref}^{commit}`)
+  if (tip === null) throw new Error(`git cannot read ${ref}`)
+  if (tip === marker.tip) {
+    const touched = await diffTrees(git, tip, onto)
+    await putTreeBack(git, branchPath, { branch, ref, tip, old: null, onto, touched }, locksHeld)
+  } else if (await contains(git, ref, onto)) {
+    const gitDir = path.join(branchPath, '.git')
+    const gitLocks = await findLeftoverLocks(gitDir, ref)
+    await assertHeld(locksHeld)
+    await deleteLocks(gitDir, gitLocks)
+  }
+  await assertHeld(locksHeld)
+  await clearSyncMarker(branchPath, MERGE_MARKER)
+}
+
+/**
+ * Throw for a clone with changes and an old index lock that no marker explains, as a version that
+ * writes none leaves a killed merge. What was being taken in is not known, so a person has to say.
+ * While the lock is there git refuses every commit.
+ */
+export async function assertNoUnexplainedLock(branchPath: string): Promise<void> {
+  // A rebase that left it deletes it (rebase.ts `finishRewrite`).
+  if ((await readRebaseMarker(branchPath)) !== null) return
+  const lock = await fs.lstat(path.join(branchPath, '.git', 'index.lock')).catch(() => null)
+  if (lock === null || Date.now() - lock.mtimeMs < LEFTOVER_GIT_LOCK_MS) return
+  await assertSharedRepoConfig(branchPath, 'worktree')
+  const status = await sharedRepoGit(branchPath, 'worktree').status([...SHARED_REPO_STATUS_ARGS])
+  if (status.files.every(({ path: file }) => isCanopyInternalPath(file))) return
+  throw new Error(
+    `git was cut off in this clone, perhaps with commits half taken in. Do NOT delete .git/index.lock: ` +
+      `the next submit could commit them as an editor's work. The deployment guide's "Files to check" ` +
+      `section says how to recover the branch`,
+  )
+}
+
+async function assertHeld(locksHeld: () => Promise<boolean>): Promise<void> {
+  if (!(await locksHeld())) throw new Error('a lock it held was lost; the next sync tries again')
+}
+
+/**
  * Put the clone in `branchPath` back on its branch, its working tree as the branch has it but for
  * new files, which stay. See the comment at the top of this file.
  *
@@ -142,21 +185,28 @@ export async function findRewrite(
  * state directory goes last. Throws, with that still there, when it cannot finish. The caller holds
  * both of the branch's locks, has checked the clone's config, and invalidates its content caches
  * however this ends.
+ * @internal Exported for tests.
  */
 export async function recoverWorkingTree(
   git: SimpleGit,
   branchPath: string,
   locksHeld: () => Promise<boolean>,
 ): Promise<void> {
+  await putTreeBack(git, branchPath, await identifyRebase(git, branchPath), locksHeld)
+}
+
+async function putTreeBack(
+  git: SimpleGit,
+  branchPath: string,
+  update: InterruptedUpdate,
+  locksHeld: () => Promise<boolean>,
+): Promise<void> {
   const gitDir = path.join(branchPath, '.git')
-  const assertMayChange = async () => {
-    if (!(await locksHeld())) throw new Error('a lock it held was lost; the next sync tries again')
-  }
-  const rebase = await identifyRebase(git, branchPath)
-  const gitLocks = await findLeftoverLocks(gitDir, rebase.ref)
-  if ((await readRebaseMarker(branchPath)) === null && rebase.old && rebase.onto) {
+  const assertMayChange = () => assertHeld(locksHeld)
+  const gitLocks = await findLeftoverLocks(gitDir, update.ref)
+  if ((await readRebaseMarker(branchPath)) === null && update.old && update.onto) {
     await assertMayChange()
-    const { branch, old, onto } = rebase
+    const { branch, old, onto } = update
     await writeRebaseMarker(branchPath, { branch, tip: old, onto })
   }
 
@@ -171,13 +221,13 @@ export async function recoverWorkingTree(
   }
   const disk = indexed('disk')
   try {
-    const plan = await planRecovery(git, branchPath, rebase, disk, {
+    const plan = await planRecovery(git, branchPath, update, disk, {
       wanted: indexed('wanted').git,
       indexLocked: gitLocks.includes('index.lock'),
     })
     if (plan.changes) {
-      await copyFound(git, branchPath, rebase, plan, path.join(scratch, 'message'))
-      logPutBack(rebase.branch, plan.sorted)
+      await copyFound(git, branchPath, update, plan, path.join(scratch, 'message'))
+      logPutBack(update.branch, plan.sorted)
     }
 
     await assertMayChange()
@@ -188,7 +238,7 @@ export async function recoverWorkingTree(
     // may still expect: the next commit would delete it.
     await disk.git.raw(['read-tree', '-m', '-u', '--no-sparse-checkout', plan.from, plan.to])
     await assertMayChange()
-    await git.raw(['symbolic-ref', 'HEAD', rebase.ref])
+    await git.raw(['symbolic-ref', 'HEAD', update.ref])
     await assertMayChange()
     // Git's own index, and the replay's leftovers (CHERRY_PICK_HEAD, MERGE_MSG), which the next
     // commit would take for its own.
@@ -201,7 +251,7 @@ export async function recoverWorkingTree(
     await git.raw(['rebase', '--quit'])
     if (await isRebaseInProgress(branchPath)) throw new Error('git left its rebase state in place')
   }
-  workerLogWarn(`  ${rebase.branch}: recovered from an interrupted rebase, at ${rebase.tip}`)
+  workerLogWarn(`  ${update.branch}: recovered from an interrupted sync, at ${update.tip}`)
 }
 
 /**
@@ -221,7 +271,7 @@ export async function expireRecoveredCopies(git: SimpleGit, branchPath: string):
   }
 }
 
-interface InterruptedRebase {
+interface InterruptedUpdate {
   branch: string
   ref: string
   /** Where the branch stands, which recovery keeps. */
@@ -229,9 +279,11 @@ interface InterruptedRebase {
   /** The branch's commit before the rebase, and the one it goes onto, where known. */
   old: string | null
   onto: string | null
+  /** The only paths a merge can have changed, as it found them and leaves them. Null for a rebase. */
+  touched: readonly TreeChange[] | null
 }
 
-async function identifyRebase(git: SimpleGit, branchPath: string): Promise<InterruptedRebase> {
+async function identifyRebase(git: SimpleGit, branchPath: string): Promise<InterruptedUpdate> {
   const marker = await readRebaseMarker(branchPath)
   const state = await readStateFile(branchPath, 'head-name')
   const branch =
@@ -254,15 +306,15 @@ async function identifyRebase(git: SimpleGit, branchPath: string): Promise<Inter
     return commit ?? null
   }
   const old = await known('orig-head', marker?.tip)
-  return { branch, ref, tip, old, onto: await known('onto', marker?.onto) }
+  return { branch, ref, tip, old, onto: await known('onto', marker?.onto), touched: null }
 }
 
 interface RecoveryPlan {
   /** The tree of everything on disk. */
   found: string
   /**
-   * The move to make, from what is on disk to the branch's tree. Both leave out the new files that
-   * stay, so git takes them for untracked and leaves them alone.
+   * The move to make, from what is on disk to the branch's tree. Both leave out what stays as it
+   * is, so git takes it for untracked and leaves it alone.
    */
   from: string
   to: string
@@ -278,13 +330,14 @@ interface RecoveryPlan {
 async function planRecovery(
   git: SimpleGit,
   branchPath: string,
-  rebase: InterruptedRebase,
+  update: InterruptedUpdate,
   disk: { file: string; git: SimpleGit },
   { wanted, indexLocked }: { wanted: SimpleGit; indexLocked: boolean },
 ): Promise<RecoveryPlan> {
-  const { tip, onto } = rebase
+  const { tip, onto, touched } = update
+  const touchedPaths = touched && new Set(touched.map(({ file }) => file))
   const indexed = (await git.raw(['ls-files', '-s', '-z'])).split('\0').filter(Boolean)
-  const versions = await gitsVersions(git, rebase, indexed)
+  const versions = await gitsVersions(git, update, indexed)
   const found = await stageDisk(git, branchPath, disk, tip, versions, indexed.length > 0)
 
   // What git had put on disk of the base's or the replay's: the next sync brings a missing one
@@ -297,6 +350,7 @@ async function planRecovery(
     .filter((entry) => /^100\d+ \w+ 0\t|^120000 \w+ 0\t/.test(entry))
     .map((entry) => entry.slice(entry.indexOf('\t') + 1))
     .filter((f) => !inTip.has(f) && !leftOut.has(`S ${f}`) && !isCanopyInternalPath(f))
+    .filter((f) => touchedPaths === null || touchedPaths.has(f))
   const gone = brought.filter((file) => !onDisk.has(file))
   const earlier = await listRecoveredCopies(branchPath, git)
   const ranBefore = earlier.some(({ ref }) => ref.endsWith(`-${tip}`))
@@ -304,11 +358,25 @@ async function planRecovery(
   const pathsMissing = (changes: readonly TreeChange[]) =>
     new Set(changes.filter(({ to }) => to === '').map(({ file }) => file))
   const differing = await diffTrees(git, tip, found)
+  // A merge writes its index once every file is done. Until then, and where an earlier recovery was
+  // cut off too, any path it touches can be missing by git's hand, which removes before it writes.
+  const inGitsIndex = new Set(indexed)
+  const mergeIsWritten = (changes: readonly TreeChange[]) =>
+    !ranBefore &&
+    changes.every(({ file, from, to }) =>
+      to === '' ? !inGitsIndex.has(`${from} 0\t${file}`) : inGitsIndex.has(`${to} 0\t${file}`),
+    )
+  const cone = touched && (await currentCone(git))
   const sorted = sortDifferences(differing, {
     versions,
-    detached: (await readCloneRef(branchPath)) === null,
+    checkedOut: touched ? mergeIsWritten(touched) : (await readCloneRef(branchPath)) === null,
     inIndex: new Set(indexed.map((entry) => entry.slice(entry.indexOf('\t') + 1))),
-    ontoLacks: onto === null ? null : pathsMissing(await diffTrees(git, tip, onto)),
+    mayRemove:
+      touchedPaths ?? (onto === null ? null : pathsMissing(await diffTrees(git, tip, onto))),
+    onlyTouched: touchedPaths && {
+      paths: touchedPaths,
+      isOutsideCone: (file) => cone !== null && !isInCone(file, cone),
+    },
   })
   // An earlier run that got past its tree step left none. One cut off in it, or a git killed under
   // its index's lock, as in an abort, can have removed some.
@@ -325,7 +393,9 @@ async function planRecovery(
   await wanted.raw(['read-tree', tip])
   await removeCanopyState(wanted)
   for (const some of chunked(sorted.kept)) {
-    await disk.git.raw(['update-index', '--force-remove', '--', ...some])
+    for (const index of [disk.git, wanted]) {
+      await index.raw(['update-index', '--force-remove', '--', ...some])
+    }
   }
   const from = (await disk.git.raw(['write-tree'])).trim()
   const to = (await wanted.raw(['write-tree'])).trim()
@@ -336,18 +406,24 @@ async function planRecovery(
 interface GitsProgress {
   /** Each path's mode and blob in every commit and index of the rebase but the branch's own. */
   versions: ReadonlyMap<string, ReadonlySet<string>>
-  /** HEAD is off the branch: git's first checkout is done, and its index written. */
-  detached: boolean
+  /** Its checkout of the base is done and its index written. In a rebase, HEAD is then detached. */
+  checkedOut: boolean
   /** Empty when git's index is gone. */
   inIndex: ReadonlySet<string>
-  /** The branch's paths that the base has none for, which the first checkout removes. Null: unknown. */
-  ontoLacks: ReadonlySet<string> | null
+  /** The branch's paths that git can have removed before then. Null: unknown. */
+  mayRemove: ReadonlySet<string> | null
+  /** For a merge: what it touches, all else being a person's. */
+  onlyTouched?: {
+    paths: ReadonlySet<string>
+    /** Git removes a file there from disk, touched or not. */
+    isOutsideCone: (file: string) => boolean
+  } | null
 }
 
 interface SortedDifferences extends Omit<RecoveredFiles, 'at' | 'matched'> {
   /** As some version git had of them: its own work. */
   matched: string[]
-  /** New files, which stay. */
+  /** New files, and all that a merge does not touch, which stay. */
   kept: string[]
 }
 
@@ -358,17 +434,19 @@ interface SortedDifferences extends Omit<RecoveredFiles, 'at' | 'matched'> {
  */
 export function sortDifferences(
   differing: readonly TreeChange[],
-  { versions, detached, inIndex, ontoLacks }: GitsProgress,
+  { versions, checkedOut, inIndex, mayRemove, onlyTouched }: GitsProgress,
 ): SortedDifferences {
   const sorted: SortedDifferences = { changed: [], deleted: [], unclear: [], matched: [], kept: [] }
   const ours = differing.filter(({ file }) => !isCanopyInternalPath(file))
-  const missing = ours.filter(({ to }) => to === '')
+  const isTouched = (file: string) => !onlyTouched || onlyTouched.paths.has(file)
+  const missing = ours.filter(({ file, to }) => to === '' && isTouched(file))
   const isInTheWay = (file: string) =>
     missing.some((other) => isInside(other.file, file) || isInside(file, other.file))
 
   const sortMissing = (file: string) => {
-    if (inIndex.size === 0 || ontoLacks === null) return sorted.unclear
-    if (!detached) return ontoLacks.has(file) ? sorted.unclear : sorted.deleted
+    if (!isTouched(file)) return onlyTouched?.isOutsideCone(file) ? sorted.unclear : sorted.kept
+    if (inIndex.size === 0 || mayRemove === null) return sorted.unclear
+    if (!checkedOut) return mayRemove.has(file) ? sorted.unclear : sorted.deleted
     // One the index lacks too is of a commit git had yet to replay.
     return inIndex.has(file) ? sorted.deleted : sorted.matched
   }
@@ -377,7 +455,8 @@ export function sortDifferences(
     // A submodule's empty directory is no one's work.
     if (to === '') (from.startsWith('160000 ') ? sorted.matched : sortMissing(file)).push(file)
     else if (had?.has(to)) sorted.matched.push(file)
-    else if (from === '' && had === undefined && !isInTheWay(file)) sorted.kept.push(file)
+    else if ((from === '' || !isTouched(file)) && had === undefined && !isInTheWay(file))
+      sorted.kept.push(file)
     else sorted.changed.push(file)
   }
   return sorted
@@ -385,11 +464,12 @@ export function sortDifferences(
 
 /**
  * Every version git had of a path, as mode and blob, apart from the branch's own: in the base, in
- * each commit being replayed, in what the replay has made so far, and in its index.
+ * each commit being replayed, in what the replay has made so far, and in its index. A merge has the
+ * base's alone.
  */
 async function gitsVersions(
   git: SimpleGit,
-  { tip, old, onto }: InterruptedRebase,
+  { tip, old, onto, touched }: InterruptedUpdate,
   indexed: readonly string[],
 ): Promise<Map<string, Set<string>>> {
   const versions = new Map<string, Set<string>>()
@@ -399,6 +479,8 @@ async function gitsVersions(
     if (known) known.add(version)
     else versions.set(file, new Set([version]))
   }
+  for (const { file, to } of touched ?? []) add(file, to)
+  if (touched !== null) return versions
   for (const rev of [onto, old, 'HEAD', 'AUTO_MERGE']) {
     const tree = rev === null ? null : await objectAt(git, `${rev}^{tree}`)
     if (tree === null) continue
@@ -504,7 +586,7 @@ async function assertNoRepositoryIn(branchPath: string, place: string): Promise<
 async function copyFound(
   git: SimpleGit,
   branchPath: string,
-  { branch, tip }: InterruptedRebase,
+  { branch, tip }: InterruptedUpdate,
   { found, sorted }: RecoveryPlan,
   messageFile: string,
 ): Promise<void> {
@@ -524,7 +606,7 @@ async function copyFound(
     ref = `${RECOVERED_REFS}${at.replace(/\D/g, '')}-${found}-${tip}`
     await git.raw(['update-ref', ref, commit.trim()])
   }
-  workerLogWarn(`  ${branch}: the files as the interrupted rebase left them are in ${ref}`)
+  workerLogWarn(`  ${branch}: the files as the interrupted sync left them are in ${ref}`)
 }
 
 function logPutBack(branch: string, sorted: SortedDifferences): void {
@@ -535,7 +617,7 @@ function logPutBack(branch: string, sorted: SortedDifferences): void {
     }
   }
   log('put back, though they matched no version git had', sorted.changed)
-  log('put back, deleted since the rebase stopped', sorted.deleted)
+  log('put back, deleted since the sync stopped', sorted.deleted)
   log('put back, deleted by git or by a person', sorted.unclear)
   log('put back, as git had left them', sorted.matched)
 }
@@ -585,9 +667,6 @@ async function readStateFile(branchPath: string, name: string): Promise<string> 
   return ''
 }
 
-const isCommitId = (value: unknown): value is string =>
-  typeof value === 'string' && COMMIT_ID.test(value)
-
 /** The object `rev` names, or null. */
 async function objectAt(git: SimpleGit, rev: string): Promise<string | null> {
   const args = ['rev-parse', '--verify', '--quiet', '--end-of-options', rev]
@@ -621,6 +700,15 @@ function parseRawDiff(out: string): TreeChange[] {
     })
   }
   return changes
+}
+
+/** Whether a sparse clone's cone has `file`: under one of its directories, or beside one above it. */
+function isInCone(file: string, cone: readonly string[]): boolean {
+  const directory = path.posix.dirname(file)
+  return (
+    directory === '.' ||
+    cone.some((c) => isInside(file, c) || c === directory || isInside(c, directory))
+  )
 }
 
 const isInside = (file: string, directory: string) => file.startsWith(`${directory}/`)

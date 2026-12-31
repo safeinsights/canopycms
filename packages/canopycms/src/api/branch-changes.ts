@@ -17,7 +17,8 @@ import { branchParamSchema } from './validators'
 import { getBranchProtection } from '../authorization/protected-branch'
 import { isAdmin } from '../authorization/helpers'
 import { baseBranchOf } from '../utils/base-branch'
-import { isCanopyInternalPath, isRebaseInProgress } from '../utils/git'
+import { isCanopyInternalPath } from '../utils/git'
+import { isTreeMidSync } from '../utils/sync-marker'
 import { resolveEntryTitle } from '../utils/title-field'
 import { getErrorMessage, redactCredentials } from '../utils/error'
 import { canopyLogWarn } from '../utils/logger'
@@ -85,10 +86,10 @@ export const readWhileSteady = async <T>(
   git: BranchGit,
   read: () => Promise<T>,
 ): Promise<SteadyRead<T>> => {
-  if (await isRebaseInProgress(branchRoot)) return { steady: false, reason: 'syncing' }
+  if (await isTreeMidSync(branchRoot)) return { steady: false, reason: 'syncing' }
   const head = await git.headSha()
   const value = await read()
-  if (await isRebaseInProgress(branchRoot)) return { steady: false, reason: 'syncing' }
+  if (await isTreeMidSync(branchRoot)) return { steady: false, reason: 'syncing' }
   if ((await git.headSha()) !== head) return { steady: false, reason: 'moved' }
   return { steady: true, value }
 }

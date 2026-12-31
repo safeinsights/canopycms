@@ -258,14 +258,15 @@ waiting on a save:
   synchronous part is one entry at a time, seconds at most, between them.
 
   Two more destructive steps live inside this hold deliberately:
-  - **Interrupted-rebase recovery** (`worker/rebase-recovery.ts`), for a clone a killed worker
-    left mid-rebase, whatever its branch's status: in a pass at the start of each cycle, before
+  - **Interrupted-sync recovery** (`worker/rebase-recovery.ts`), for a clone a killed worker
+    left mid-rebase or mid-merge, whatever its branch's status: in a pass at the start of each cycle, before
     the GitHub fetch, and first in `rebaseOneBranch`. A crashed worker holds no lock, so saves can
     have landed since. It commits what is on disk under `refs/canopy/recovered/`, then makes the
     tree match the branch's ref, wherever that stands: it never moves the ref, so no commit is
-    lost. A save to an existing entry leaves the tree, listed by System health; a new entry stays.
+    lost. A save to an existing entry leaves the tree, listed by System health; a new entry stays,
+    and so does every save where a merge does not write.
     It can itself be killed anywhere and run again. A commit is refused
-    mid-rebase (`refuseDuringRebase`, services.ts). Git's own lock files are deleted once 10
+    until then (`refuseMidSync`, services.ts). Git's own lock files are deleted once 10
     minutes old, which no request or draining worker outlives.
 
   - **The exit guarantee**, in the same `finally` that releases the lock: a `git rebase --abort`,
@@ -273,10 +274,11 @@ waiting on a save:
     save. Once either lock is lost the worker aborts nothing: the next recovery, which copies
     first, deals with the rebase.
 
-  `.git/canopy-rebase`, written before a rebase and removed once its rewrite is recorded, tells a
-  later run of a rebase that finished just before its worker died (`finishRewrite`,
-  worker/rebase.ts). It blocks nothing: `isRebaseInProgress` (`utils/git.ts`), shared with
-  `branch-health.ts`, means git's own state.
+  `.git/canopy-rebase`, written before a rebase and removed once its rewrite is recorded, tells of a
+  rebase that finished just before its worker died (`finishRewrite`,
+  worker/rebase.ts). It blocks nothing. `.git/canopy-merge` stands while `moveClone`
+  (worker/github-commits.ts) moves the clone; one still at its `tip` is half moved, which
+  `isTreeMidSync` (`utils/sync-marker.ts`) reports, as it does git's rebase state.
 
 - **Writers wait, briefly, then fail loudly.** `write`/`delete`/`renameEntry` wrap their
   existing `withLock` critical section in the lock with a short bounded wait
