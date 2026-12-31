@@ -8,7 +8,7 @@ import { ContentIdIndex, type DuplicateContentId } from './content-id-index'
 import { sanitizeBranchName } from './paths/branch-name'
 import { getErrorMessage, isNodeError, isNotFoundError } from './utils/error'
 import { holdsWork, listRecoveredCopies, type RecoveredCopy } from './recovered-copies'
-import { isRebaseInProgress } from './utils/git'
+import { isTreeMidSync } from './utils/sync-marker'
 import { createGitIn } from './utils/git-client'
 import { canopyLogWarn } from './utils/logger'
 import { branchProvisioningLockName } from './utils/provisioning-lock'
@@ -289,7 +289,7 @@ export async function scanBranchHealth(
         duplicateScanBudget === undefined
           ? undefined
           : scanDuplicateContentIds(branchRoot, contentRootName, duplicateScanBudget),
-        isRebaseInProgress(branchRoot),
+        isTreeMidSync(branchRoot),
         readCopiesToCheck(branchRoot),
       ])
       entries.push({

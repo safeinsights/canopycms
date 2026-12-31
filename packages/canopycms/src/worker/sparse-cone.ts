@@ -10,7 +10,7 @@ import {
   type ContentWriteLockRelease,
 } from '../utils/content-write-lock'
 import { getErrorMessage, isNodeError } from '../utils/error'
-import { isRebaseInProgress } from '../utils/git'
+import { isTreeMidSync } from '../utils/sync-marker'
 import { workerLog, workerLogWarn } from './log'
 import { holdProvisionedWorkspace, releaseProvisionedWorkspace } from './provisioned-workspace'
 import { assertSharedRepoConfig, sharedRepoGit } from './shared-repo-git'
@@ -21,10 +21,14 @@ export interface SparseConeReport {
 }
 
 /** A clone's cone directories, or null when it is not sparse (or cannot be read). */
-async function currentCone(git: SimpleGit): Promise<string[] | null> {
+export async function currentCone(git: SimpleGit): Promise<string[] | null> {
   try {
-    const listed = (await git.raw(['sparse-checkout', 'list'])).trim()
-    return listed ? listed.split('\n') : null
+    // Git still quotes a name with a quote, backslash or tab in it, as JSON does.
+    const plain = ['-c', 'core.quotePath=false']
+    const listed = (await git.raw([...plain, 'sparse-checkout', 'list'])).trim()
+    return listed
+      ? listed.split('\n').map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line))
+      : null
   } catch {
     return null
   }
@@ -37,7 +41,7 @@ async function currentCone(git: SimpleGit): Promise<string[] | null> {
  * full. Best-effort per clone, like [SYNC-M2].
  *
  * The cone is compared without a lock, and changed only under the clone's provisioning lock
- * and content-write lock, both zero-retry, outside a rebase: `sparse-checkout set` rewrites the
+ * and content-write lock, both zero-retry, outside a sync: `sparse-checkout set` rewrites the
  * working tree. A clone that is busy, or holds an unpublished deletion, is retried next cycle.
  */
 export async function reapplySparseCones(ctx: {
@@ -123,7 +127,7 @@ async function reapplyOne(
       throw err
     }
     try {
-      if (await isRebaseInProgress(branchPath)) return 'skipped'
+      if (await isTreeMidSync(branchPath)) return 'skipped'
       const cone = await currentCone(git)
       if (cone === null || sameCone(cone, target)) return 'skipped'
       // A tracked file missing from the working tree is the one edit a cone change loses: leaving

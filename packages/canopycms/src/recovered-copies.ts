@@ -35,7 +35,7 @@ export interface RecoveredCopy extends RecoveredFiles {
 }
 
 export const recoveredCopyMessage = (files: RecoveredFiles): string =>
-  `The working tree an interrupted rebase left\n\n${JSON.stringify(files)}\n`
+  `The working tree an interrupted sync left\n\n${JSON.stringify(files)}\n`
 
 /** Whether a person has files to look at in it, so it is kept until they remove it. */
 export const holdsWork = ({ changed, deleted }: RecoveredFiles): boolean =>

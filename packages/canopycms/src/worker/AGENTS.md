@@ -73,7 +73,7 @@ via `ctx.github()`, and `github-auth`, `github-mirror` and `shared-repo-git` sit
   `shared-repo-git.ts`'s module doc.
 - `rebaseOneBranch` never throws; the `rebased` rider on `{ kind: 'failed' }`: `rebase.ts`,
   `BranchRebaseOutcome`.
-- Interrupted-rebase recovery never moves the branch: `rebase-recovery.ts`'s module doc.
+- Interrupted-sync recovery never moves the branch: `rebase-recovery.ts`'s module doc.
 - Rebase only where `planMerge` finds nothing to decide, else merge, recording conflicts first: `rebase.ts` `takeBaseByMerge`, `github-commits.ts` `recordMerge`.
 - What is never merged: `github-commits.ts`, `bringInGitHubCommits`.
 - Commits that write `.canopy-meta` are refused (retired cache aside): `canopy-state.ts`, `readIncomingCanopyState`.

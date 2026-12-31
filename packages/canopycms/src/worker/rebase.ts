@@ -29,6 +29,7 @@ import {
 import { getErrorMessage, isNodeError, isNotFoundError, redactCredentials } from '../utils/error'
 import { escapeForLog } from '../utils/escape-text'
 import { CANOPY_META_DIR, isCanopyInternalPath, isRebaseInProgress } from '../utils/git'
+import { isTreeMidSync } from '../utils/sync-marker'
 import {
   TRACKED_CANOPY_STATE_FIX,
   restoreRetiredSchemaCache,
@@ -45,12 +46,11 @@ import {
   reconcilePendingRewrite,
 } from './history-rewrite'
 import { publishesBranch, type BranchPolicyDescription } from './branch-policy'
-import { commitsApart, mergesAsGitDoes, planMerge } from './branch-merge'
+import { commitsApart, contains, mergesAsGitDoes, planMerge } from './branch-merge'
 import type { GitHubPullRequest } from './github-gateway'
 import {
   bringInGitHubCommits,
   catchUpWithPublished,
-  contains,
   isPublished,
   mergeIntoBranch,
   reconcileMergeConflicts,
@@ -62,6 +62,7 @@ import {
 import { workerLog, workerLogWarn } from './log'
 import {
   FreshGitLockError,
+  assertNoUnexplainedLock,
   clearLeftoverLocks,
   clearRebaseMarker,
   expireRecoveredCopies,
@@ -69,7 +70,7 @@ import {
   isTreeUnfinished,
   readCloneRef,
   readRebaseMarker,
-  recoverWorkingTree,
+  recoverUpdate,
   writeRebaseMarker,
 } from './rebase-recovery'
 import {
@@ -306,10 +307,10 @@ async function abortRebase(git: SimpleGit, branchPath: string): Promise<void> {
 }
 
 /** What starts every recorded failure to recover a clone, so that only that record is cleared. */
-const NOT_RECOVERED = 'could not recover from an interrupted rebase: '
+const NOT_RECOVERED = 'could not recover from an interrupted sync: '
 
 /**
- * {@link recoverWorkingTree} for a clone that needs it. The caller holds the provisioning lock; the
+ * {@link recoverUpdate} for a clone that needs it. The caller holds the provisioning lock; the
  * content-write lock is taken here. Resolves null when there is nothing (left) to recover, else what
  * prevented it, a failure being on the branch's record too. Never throws.
  */
@@ -320,7 +321,10 @@ async function recoverTree(
   isProvisioningLockCompromised: () => boolean,
 ): Promise<BranchRebaseOutcome | null> {
   try {
-    if (!(await isTreeUnfinished(branchPath))) return null
+    if (!(await isTreeUnfinished(branchPath))) {
+      await assertNoUnexplainedLock(branchPath)
+      return null
+    }
     await assertSharedRepoConfig(branchPath, 'worktree')
     const outcome = await withContentLockOrSkip(
       branchDir,
@@ -328,7 +332,7 @@ async function recoverTree(
       isProvisioningLockCompromised,
       async (lockLost) => {
         try {
-          await recoverWorkingTree(
+          await recoverUpdate(
             sharedRepoGit(branchPath, 'worktree'),
             branchPath,
             async () => !(await lockLost()),
@@ -351,6 +355,12 @@ async function recoverTree(
       )
     return null
   } catch (err: unknown) {
+    // A merge that had finished: the lock is often a request's own git, gone in a moment.
+    const attached = (await readCloneRef(branchPath)) !== null
+    if (err instanceof FreshGitLockError && attached && !(await isTreeMidSync(branchPath))) {
+      workerLog(`  Skipping ${branchDir}: ${err.message}`)
+      return { kind: 'skippedLocked' }
+    }
     const remedy = err instanceof UnreadableIndexError ? ` ${err.remedyMidRebase}` : ''
     const error = `${NOT_RECOVERED}${describeForStatus(err)}${redactCredentials(remedy)}`
     workerLogWarn(`  ${branchDir}: ${error}`)
@@ -419,8 +429,12 @@ async function finishRewrite(
     async () => {
       const marker = await readRebaseMarker(branchPath)
       const ours = marker !== null && (await readCloneRef(branchPath)) === marker.branch
+      const rewritten = ours ? await findRewrite(git, branchPath, marker) : null
+      // A stale marker says nothing of a lock: it can stand over a merge cut off since.
+      const isCurrent =
+        ours && (rewritten !== null || (await git.revparse(['HEAD'])).trim() === marker.tip)
       try {
-        if (ours) await clearLeftoverLocks(branchPath, marker)
+        if (isCurrent) await clearLeftoverLocks(branchPath, marker)
       } catch (err: unknown) {
         // Often a request's own git, gone in a moment.
         if (!(err instanceof FreshGitLockError)) throw err
@@ -429,7 +443,6 @@ async function finishRewrite(
       }
       // The run that died may not have told the caches of the tree its rebase moved.
       await invalidateBranchContentCaches(branchPath)
-      const rewritten = ours ? await findRewrite(git, branchPath, marker) : null
       if (ours && rewritten !== null && metaFile?.branch.status !== 'archived') {
         // Unlike `readPublishedSha`, it throws when it cannot read: taken for unpublished, the
         // marker would go and the rewrite with it.
@@ -456,7 +469,10 @@ async function finishRewrite(
       return { kind: 'none' }
     },
   )
-  return outcome.kind === 'none' ? null : outcome
+  if (outcome.kind !== 'none') return outcome
+  // A stale marker has kept this from being looked for.
+  await assertNoUnexplainedLock(branchPath)
+  return null
 }
 
 /** What {@link runRebaseRounds} observed. */

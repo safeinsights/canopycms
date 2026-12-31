@@ -17,7 +17,8 @@ import { branchParamSchema } from './validators'
 import { getBranchProtection } from '../authorization/protected-branch'
 import { isAdmin } from '../authorization/helpers'
 import { baseBranchOf } from '../utils/base-branch'
-import { isCanopyInternalPath, isRebaseInProgress } from '../utils/git'
+import { isCanopyInternalPath } from '../utils/git'
+import { isTreeMidSync } from '../utils/sync-marker'
 import { resolveEntryTitle } from '../utils/title-field'
 import { getErrorMessage, redactCredentials } from '../utils/error'
 import { canopyLogWarn } from '../utils/logger'
@@ -75,8 +76,8 @@ export type UnsteadyRead = 'syncing' | 'moved'
 export type SteadyRead<T> = { steady: true; value: T } | { steady: false; reason: UnsteadyRead }
 
 /**
- * `read`'s result, taken lock-free, or why it can't be trusted: `syncing` while a rebase is
- * under way before or after it, since a half-rebased tree reports the base's own changes as
+ * `read`'s result, taken lock-free, or why it can't be trusted: `syncing` while a sync is
+ * under way before or after it, since a half-moved tree reports the base's own changes as
  * the branch's; `moved` when HEAD moved during it, as a submit's commit does, leaving a mix of
  * two trees.
  */
@@ -85,10 +86,10 @@ export const readWhileSteady = async <T>(
   git: BranchGit,
   read: () => Promise<T>,
 ): Promise<SteadyRead<T>> => {
-  if (await isRebaseInProgress(branchRoot)) return { steady: false, reason: 'syncing' }
+  if (await isTreeMidSync(branchRoot)) return { steady: false, reason: 'syncing' }
   const head = await git.headSha()
   const value = await read()
-  if (await isRebaseInProgress(branchRoot)) return { steady: false, reason: 'syncing' }
+  if (await isTreeMidSync(branchRoot)) return { steady: false, reason: 'syncing' }
   if ((await git.headSha()) !== head) return { steady: false, reason: 'moved' }
   return { steady: true, value }
 }

@@ -24,7 +24,7 @@ import { BaseBranchMissingError } from '../git-manager'
 import { getBranchProtection } from '../authorization/protected-branch'
 import { SchemaOps, SchemaStoreBusyError } from '../schema/schema-store'
 import { canopyLogWarn } from '../utils/logger'
-import { isRebaseInProgress } from '../utils/git'
+import { isTreeMidSync } from '../utils/sync-marker'
 import { baseBranchOf } from '../utils/base-branch'
 import { findBodyFieldName } from '../utils/body-field'
 import { entryAsRead } from '../utils/calendar-day'
@@ -573,7 +573,7 @@ const restoreEntryHandler = async (
         beforeWrite: async () => {
           let moved: boolean
           try {
-            moved = (await isRebaseInProgress(branchRoot)) || (await git.headSha()) !== entry.head
+            moved = (await isTreeMidSync(branchRoot)) || (await git.headSha()) !== entry.head
           } catch (err) {
             throw new HeadReadError(err)
           }
