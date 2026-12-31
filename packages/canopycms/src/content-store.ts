@@ -65,6 +65,7 @@ import { FileMissingError, isUnlinkedWithin, readContainedFile } from './utils/c
 import { filePathExists } from './utils/fs'
 import { asRecord, getFormatExtension } from './utils/format'
 import { parseFrontmatter } from './utils/frontmatter'
+import { ReferenceBudget, ReferenceLimitError, ReferenceReads } from './utils/reference-budget'
 import { parseYaml } from './utils/yaml-parse'
 import {
   entryLogicalPath,
@@ -117,6 +118,8 @@ export type ContentDocument = (MarkdownDocument | JsonDocument | YamlDocument) &
   absolutePath: string
   /** File mtime in ms at the time of read/write. Used as an OCC version token. */
   version?: number
+  /** Set when `data` holds its references as ids because they are over the limit (`keepIdsOverLimit`). */
+  referencesOverLimit?: true
 }
 
 // expectedVersion: undefined = blind write, for direct store callers only (the content API maps
@@ -394,11 +397,10 @@ const isMissingReference = (value: Record<string, unknown>): value is MissingRef
  * pages costs 40 separate `read()`s of one small file in a single `listEntries()` pass. One
  * cache per batch and each distinct target is read once.
  *
- * Values are the in-flight **promise**, so concurrent lookups inside a `Promise.all` collapse
- * onto one read. What is cached is the READ, not the object handed out: every occurrence gets
- * its own deep copy (see `resolveSingleReference`).
+ * What is cached is the READ, not the object handed out: every occurrence gets its own deep copy,
+ * charged to the budget the cache also carries (`utils/reference-budget.ts`).
  *
- * Lifetime is one `listEntries()` / `buildContentTree()` call, with no invalidation -- strictly
+ * Lifetime is one `read()`, `listEntries()` or `buildContentTree()` call, with no invalidation -- strictly
  * shorter than the `ContentStore` whose memoized `idIndex()` it sits on, so it adds no
  * staleness window and is out of scope for the generation-marker protocol in
  * `docs/concurrency.md`. Never make one module-global, persist one, or reuse one across
@@ -410,10 +412,10 @@ const isMissingReference = (value: Record<string, unknown>): value is MissingRef
  * either consistent answer. Each DISTINCT id still gets its full self-healing retry, inside the
  * memo.
  */
-export type ReferenceResolveCache = Map<string, Promise<Record<string, unknown>>>
+export type ReferenceResolveCache = ReferenceReads
 
 /** Create a cache for one batch of reference resolution. See {@link ReferenceResolveCache}. */
-export const createReferenceResolveCache = (): ReferenceResolveCache => new Map()
+export const createReferenceResolveCache = (): ReferenceResolveCache => new ReferenceReads()
 
 /**
  * Whether the reader may see a reference's target in full, given the target's logical path
@@ -437,6 +439,13 @@ export interface ReadOptions {
    * author edits.
    */
   allowUnavailableEntryType?: boolean
+  /**
+   * Return an entry whose references are over the limit with its ids unresolved, marked
+   * `referencesOverLimit`, instead of throwing: for the editor, where it is put right.
+   */
+  keepIdsOverLimit?: boolean
+  /** The entry's file, when the caller holds its path: spares listing the collection's directory. */
+  at?: PhysicalPath
 }
 
 /** A write under its locks: done, or needing its text made again from the file's new bytes. */
@@ -1031,7 +1040,14 @@ export class ContentStore {
       relativePath,
       existed,
       entryTypeName: resolvedEntryTypeName,
-    } = await this.buildPaths(schemaItem, slug)
+    } = options.at
+      ? {
+          absolutePath: path.join(this.root, options.at),
+          relativePath: options.at,
+          existed: true,
+          entryTypeName: extractEntryTypeFromFilename(path.basename(options.at)) ?? undefined,
+        }
+      : await this.buildPaths(schemaItem, slug)
     // A missing entry stays a not-found below, whatever its collection's default type.
     if (existed && !options.allowUnavailableEntryType) {
       this.assertEntryTypeAvailable(schemaItem, resolvedEntryTypeName)
@@ -1104,16 +1120,18 @@ export class ContentStore {
     doc.data = entryAsRead(fields, doc.data)
 
     if (options.resolveReferences !== false) {
-      doc.data = await this.resolveReferencesInData(
-        doc.data,
-        fields,
-        undefined,
-        options.referenceAccess,
-        {
-          entry: slug ? entryLogicalPath(schemaItem.logicalPath, slug) : schemaItem.logicalPath,
-          prefix: '',
-        },
-      )
+      try {
+        doc.data = await this.resolveReferences(
+          doc.data,
+          fields,
+          undefined,
+          options.referenceAccess,
+          slug ? entryLogicalPath(schemaItem.logicalPath, slug) : schemaItem.logicalPath,
+        )
+      } catch (err) {
+        if (!options.keepIdsOverLimit || !(err instanceof ReferenceLimitError)) throw err
+        doc.referencesOverLimit = true
+      }
     }
 
     doc.version = file.mtimeMs
@@ -2082,8 +2100,10 @@ export class ContentStore {
    * surfaces can opt into the same resolution without duplicating the walk: the listing
    * primitives in content-listing.ts and content-tree.ts read entry files straight off disk
    * and never touch this store. Pass one {@link ReferenceResolveCache} across a whole batch so
-   * a target referenced by many entries is read once; omit `cache` for exactly `read()`'s
-   * unmemoized behavior.
+   * a target referenced by many entries is read once.
+   *
+   * Throws {@link ReferenceLimitError} when `data`'s references resolve to more than one entry
+   * may, or the batch's to more than one batch may.
    *
    * `access` applies to every target exactly as in `read()`; see {@link ReferenceTargetAccess}.
    * `origin`, the referring entry's logical path, names it in the dangling-reference warning.
@@ -2091,11 +2111,15 @@ export class ContentStore {
   public async resolveReferences(
     data: Record<string, unknown>,
     fields: EntrySchema,
-    cache?: ReferenceResolveCache,
+    cache: ReferenceResolveCache = createReferenceResolveCache(),
     access?: ReferenceTargetAccess,
     origin?: string,
   ): Promise<Record<string, unknown>> {
-    return this.resolveReferencesInData(data, fields, cache, access, { entry: origin, prefix: '' })
+    return this.resolveReferencesInData(data, fields, cache, access, {
+      entry: origin,
+      prefix: '',
+      budget: new ReferenceBudget(origin, cache.budget),
+    })
   }
 
   /**
@@ -2109,25 +2133,29 @@ export class ContentStore {
     id: string,
     access?: ReferenceTargetAccess,
   ): Promise<Record<string, unknown>> {
-    return this.resolveSingleReference(id, await this.idIndex(), false, undefined, access)
+    return this.resolveSingleReference(id, await this.idIndex(), false, access)
   }
 
   /**
    * `trail` names where `data` sits, for the dangling-reference warning: the referring entry and
    * the field path so far, in `traverseFields`' format (`blocks[2].author`, `reviewers[1]`).
+   * `trail.budget` is that entry's.
    */
   private async resolveReferencesInData(
     data: Record<string, unknown>,
     fields: EntrySchema,
-    cache: ReferenceResolveCache | undefined,
+    cache: ReferenceResolveCache,
     access: ReferenceTargetAccess | undefined,
-    trail: { entry?: string; prefix: string },
+    trail: { entry?: string; prefix: string; budget: ReferenceBudget },
   ): Promise<Record<string, unknown>> {
     const resolved = { ...data }
     const idIndex = await this.idIndex()
     const at = (name: string) => (trail.prefix ? `${trail.prefix}.${name}` : name)
     const resolveAt = async (id: string, includeBody: boolean, fieldPath: string) => {
-      const value = await this.resolveSingleReference(id, idIndex, includeBody, cache, access)
+      // Keyed by `includeBody` too: two fields may want the same target with and without its body.
+      const value = await cache.use(includeBody ? `${id}:body` : id, trail.budget, fieldPath, () =>
+        this.resolveSingleReference(id, idIndex, includeBody, access),
+      )
       if (isMissingReference(value)) {
         warnDanglingReference({ root: this.root, entry: trail.entry, path: fieldPath, id })
       }
@@ -2175,7 +2203,7 @@ export class ContentStore {
             value.map((item, index) =>
               isPlainRecord(item)
                 ? this.resolveReferencesInData(item, objectField.fields, cache, access, {
-                    entry: trail.entry,
+                    ...trail,
                     prefix: `${fieldPath}[${index}]`,
                   })
                 : item,
@@ -2187,7 +2215,7 @@ export class ContentStore {
             objectField.fields,
             cache,
             access,
-            { entry: trail.entry, prefix: fieldPath },
+            { ...trail, prefix: fieldPath },
           )
         }
       } else if (field.type === 'block' && Array.isArray(value)) {
@@ -2207,7 +2235,7 @@ export class ContentStore {
                 template.fields,
                 cache,
                 access,
-                { entry: trail.entry, prefix: `${fieldPath}[${index}]` },
+                { ...trail, prefix: `${fieldPath}[${index}]` },
               ),
             }
           }),
@@ -2216,51 +2244,6 @@ export class ContentStore {
     }
 
     return resolved
-  }
-
-  /**
-   * Resolve a single reference ID to full entry data, memoized when a batch cache is supplied.
-   * Without a cache this is a straight pass-through, so `read()` behaves as it always has.
-   *
-   * Every occurrence gets its OWN deep copy, even on a cache hit. Without that, the memo would
-   * hand one shared object to all 40 entries referencing the same block -- a mutation in one
-   * caller's `extract` would silently rewrite it for every sibling, and both `list: true`
-   * elements of `[id, id]` would be the same instance. The copy is what keeps the cache a pure
-   * performance optimization instead of a semantic change.
-   *
-   * Measured (2000 occurrences of one target, local disk, the friendliest case for NOT
-   * caching): cloning a snippet-sized target is ~63x cheaper than re-reading and parsing it, a
-   * 265KB JSON target ~0.8x -- a wash at the pathological end, never a blow-up, and on the
-   * EFS/NFS this targets the syscall the memo removes dominates both. A target resolves
-   * without its body (an md/mdx target to its frontmatter, a json/yaml one without its `isBody`
-   * field) unless the field sets `includeBody`, which is why `includeBody` is opt-in per
-   * field: an embedded body sits inside the memoized object and is cloned once per referencing
-   * entry.
-   */
-  private resolveSingleReference(
-    id: string,
-    idIndex: ContentIdIndex,
-    includeBody: boolean,
-    cache?: ReferenceResolveCache,
-    access?: ReferenceTargetAccess,
-  ): Promise<Record<string, unknown>> {
-    if (!cache) return this.resolveSingleReferenceUncached(id, idIndex, includeBody, access)
-    // The key carries `includeBody`, not just the id: two fields can reference the SAME target
-    // with different settings, and sharing one entry between them would make the shape depend
-    // on which field the walk reached first.
-    const key = includeBody ? `${id}:body` : id
-    let pending = cache.get(key)
-    if (!pending) {
-      // Store the in-flight promise with no `await` in between, so concurrent lookups from
-      // one Promise.all batch find it and collapse onto a single read. Memoizing the promise
-      // also shares the self-healing retry below rather than repeating it.
-      pending = this.resolveSingleReferenceUncached(id, idIndex, includeBody, access)
-      cache.set(key, pending)
-    }
-    // The cached promise always has this handler attached, so it is never an unhandled
-    // rejection; entry data is plain parsed JSON/YAML/frontmatter and so always cloneable (a
-    // `!!binary` Buffer is the sole shape not preserved exactly: it clones to a Uint8Array).
-    return pending.then((resolved) => structuredClone(resolved))
   }
 
   /**
@@ -2275,9 +2258,10 @@ export class ContentStore {
    * concurrent builds, so a sibling that wins the throttle heals the whole batch.
    *
    * A {@link ReferenceResolveCache} sits ABOVE this, never inside it, so every distinct id
-   * still runs the full refresh-and-retry; a cache only makes repeats of the SAME id share it.
+   * still runs the full refresh-and-retry. The limit is charged there too: an error thrown in here
+   * would read as a missing target.
    */
-  private async resolveSingleReferenceUncached(
+  private async resolveSingleReference(
     id: string,
     idIndex: ContentIdIndex,
     includeBody: boolean,
@@ -2358,6 +2342,7 @@ export class ContentStore {
       const doc = await this.read(location.collection, location.slug, {
         resolveReferences: false,
         allowUnavailableEntryType: true,
+        at: location.relativePath,
       })
       // `urlPath` is what makes a resolved reference linkable without a second listing pass to
       // build a contentId -> url table. Deliberately `computeEntryUrl` (utils/entry-url.ts), the

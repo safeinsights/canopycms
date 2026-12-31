@@ -44,6 +44,7 @@ import { branchNameSchema, logicalPathSchema, slugSchema } from './validators'
 import { entryLogicalPath, parseSlug, type LogicalPath, type Slug } from '../paths'
 import type { BranchContextWithSchema } from '../types'
 import { getErrorMessage, isNotFoundError, sanitizeErrorMessage } from '../utils/error'
+import { ReferenceLimitError } from '../utils/reference-budget'
 import { isDataOnlyFormat } from '../utils/format'
 import { withItemKeys } from '../item-keys'
 import { findBodyFieldName } from '../utils/body-field'
@@ -66,6 +67,8 @@ export type ContentReadResponse = ApiResponse<{
   body?: string
   /** OCC version token: file mtime in ms. Pass back as `expectedVersion` on next write. */
   version?: number
+  /** The references bring in too much to resolve, so `data` holds them as ids. */
+  referencesOverLimit?: true
 }>
 
 export type ContentWriteResponse = ApiResponse<{
@@ -86,6 +89,8 @@ export type ContentWriteResponse = ApiResponse<{
    * here was stale, unless a warning says the choice wasn't recorded.
    */
   resolvedConflicts?: ResolvedFieldConflict[]
+  /** The entry was over the limit on its references and still is. */
+  referencesOverLimit?: true
 }>
 
 export type ReferenceValidationResponse = ApiResponse<{
@@ -243,6 +248,7 @@ const readContentHandler = async (
   try {
     const doc = await store.read(schemaItem.logicalPath, slug, {
       referenceAccess: (targetPath) => checkAccess(targetPath, 'read').allowed,
+      keepIdsOverLimit: true,
     })
     return { ok: true, status: 200, data: doc }
   } catch (err: unknown) {
@@ -272,6 +278,24 @@ const storedReferenceSites = async (
   return new Set(
     collectReferenceIds(fields, doc.data).map((ref) => referenceSite(ref.path, ref.id)),
   )
+}
+
+/** The field that brings in the most, when `data`'s references resolve to more than a read may. */
+const fieldOverReferenceLimit = async (
+  store: ContentStore,
+  fields: EntrySchema,
+  data: Record<string, unknown>,
+  entry: LogicalPath,
+): Promise<string | undefined> => {
+  if (collectReferenceIds(fields, data).length === 0) return undefined
+  try {
+    // With no access rules, as a build reads it.
+    await store.resolveReferences(data, fields, undefined, undefined, entry)
+    return undefined
+  } catch (err) {
+    if (err instanceof ReferenceLimitError) return err.fieldPath
+    throw err
+  }
 }
 
 function withoutKey(record: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -494,6 +518,7 @@ const writeContentHandler = async (
       : `An entry with slug "${slug}" already exists; an update must send the expectedVersion from its last read`
 
   const keptWarnings: EntryValidationIssue[] = []
+  let referencesOverLimit = false
   try {
     // Create guard: a create against a slug that already has content must never silently
     // overwrite it — short-circuit with 409 before field validation runs, so the error names the
@@ -584,7 +609,8 @@ const writeContentHandler = async (
           fields,
           (name) => store.resolveCollectionItem(name)?.logicalPath,
         )
-        const refResult = await refValidator.validate(normalizeReferenceValues(fields, data))
+        const referring = normalizeReferenceValues(fields, data)
+        const refResult = await refValidator.validate(referring)
         // A dangling id the file already holds in that field is kept with a warning, so an entry
         // whose target was deleted stays saveable and the id survives; the production build is
         // what fails on it. A dangling id this save introduces, or moves to a field of another name, is
@@ -602,6 +628,39 @@ const writeContentHandler = async (
             })
           } else {
             fieldErrors.push({ fieldPath: e.fieldPath, message: e.error })
+          }
+        }
+
+        // An entry stored over the limit can be put right in steps, but not given more references.
+        const entry = entryLogicalPath(schemaItem.logicalPath, slug)
+        const overField =
+          fieldErrors.length === 0
+            ? await fieldOverReferenceLimit(store, fields, referring, entry)
+            : undefined
+        if (overField !== undefined) {
+          const doc = await store
+            .read(schemaItem.logicalPath, slug, { resolveReferences: false })
+            .catch(() => undefined)
+          const stored = doc?.data ?? {}
+          const count = (record: Record<string, unknown>) =>
+            collectReferenceIds(fields, record).length
+          const wasOver =
+            count(referring) <= count(stored) &&
+            (await fieldOverReferenceLimit(store, fields, stored, entry)) !== undefined
+          if (wasOver) {
+            referencesOverLimit = true
+            keptWarnings.push({
+              level: 'warning',
+              fieldPath: overField,
+              message:
+                'still brings in more content than its page can load. Remove more of these references.',
+            })
+          } else {
+            fieldErrors.push({
+              fieldPath: overField,
+              message:
+                'These references bring in more content than a page can load. Remove some of them.',
+            })
           }
         }
       }
@@ -790,7 +849,12 @@ const writeContentHandler = async (
     return {
       ok: true,
       status: 200,
-      data: { ...result, validationWarnings, ...(resolvedConflicts && { resolvedConflicts }) },
+      data: {
+        ...result,
+        validationWarnings,
+        ...(resolvedConflicts && { resolvedConflicts }),
+        ...(referencesOverLimit && { referencesOverLimit }),
+      },
     }
   } catch (err) {
     if (err instanceof ContentConflictError) {

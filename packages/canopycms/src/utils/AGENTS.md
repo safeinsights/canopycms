@@ -1,6 +1,6 @@
 # `utils/` — Shared utilities
 
-Cross-cutting helpers, several of them consolidating two call sites that had drifted apart.
+Cross-cutting helpers.
 The code comment at the point of a rule is authoritative; this file maps only the rules that
 span files.
 
@@ -29,12 +29,12 @@ span files.
 - `occ-json-write.ts` (module header): OCC JSON writes for comment-store.ts and
   branch-metadata.ts.
 - `provisioning-lock.ts` (`provisioningLockOptions`): every lock anchors proper-lockfile on its
-  own marker path, so two locks never alias one registry entry.
+  own marker path, so no two alias one registry entry.
+- `reference-budget.ts` (header): limits on references.
 - `sanitize-href.ts` (`declaresScheme`): the one statement of the WHATWG backslash-equals-slash
   rule; every off-site check routes through it.
 - `contained-file.ts` (header), `sibling-file.ts`: file reads below a branch root.
-- `title-field.ts` (`resolveEntryTitle`): client-safe; exported from both `canopycms/server`
-  and the root entry.
+- `title-field.ts` (`resolveEntryTitle`): client-safe; exported from `canopycms/server` and the root.
 - `typed-filename.ts` (`parseTypedFilename`): lives here so url-collision.ts can reach it
   without a cycle; re-exported by content-listing.ts and `canopycms/server`.
 - `url-prefix.ts` (`joinUrlPrefix`, `withTrailingSlash`, `matchTrailingSlash`, `readTrailingSlashEnv`):

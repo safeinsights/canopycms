@@ -147,6 +147,7 @@ import { NoEditPermissionNotice } from './components/NoEditPermissionNotice'
 import { BranchNotAvailableNotice } from './components/BranchNotAvailableNotice'
 import { BranchesLoadFailedNotice } from './components/BranchesLoadFailedNotice'
 import { ReadOnlyDraftNotice } from './components/ReadOnlyDraftNotice'
+import { ReferenceLimitNotice } from './components/ReferenceLimitNotice'
 import { UnavailableEntryNotice } from './components/UnavailableEntryNotice'
 import { unavailableSchemaRefs } from './unavailable-entry-type'
 import { EditorCrashBoundary } from './components/EditorCrashScreen'
@@ -672,6 +673,7 @@ const EditorContent: React.FC<EditorProps> = ({
     loadEntry,
     readEntryValue,
     saveEntry,
+    isOverReferenceLimit,
     getEntryVersion,
     adoptEntryVersion,
     followMovedEntry,
@@ -3253,13 +3255,18 @@ const EditorContent: React.FC<EditorProps> = ({
                           <PreviewFollowContext.Provider value={followInPreview ?? null}>
                             <FormRenderer
                               notice={
-                                (latestWait !== 'none' || hiddenDraftNotice) && (
+                                (latestWait !== 'none' ||
+                                  hiddenDraftNotice ||
+                                  isOverReferenceLimit(currentEntry.contentId)) && (
                                   <>
                                     {latestWait !== 'none' && (
                                       <BaseUpdateNotice
                                         wait={latestWait}
                                         hidesDraft={draftHidden && latestWaiting}
                                       />
+                                    )}
+                                    {isOverReferenceLimit(currentEntry.contentId) && (
+                                      <ReferenceLimitNotice readOnly={contentReadOnly} />
                                     )}
                                     {hiddenDraftNotice && (
                                       <ReadOnlyDraftNotice

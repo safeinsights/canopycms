@@ -269,6 +269,8 @@ export interface UseEntryManagerReturn {
    * server's conflict check and revert whoever wrote that newer version).
    */
   getEntryVersion: (contentId: string) => number | undefined
+  /** Whether an entry of this branch, as last loaded or saved, has references over the limit. */
+  isOverReferenceLimit: (contentId: string) => boolean
   /** Holds `version` as the token for `contentId`, for a change the server made itself. */
   adoptEntryVersion: (contentId: string, version: number) => void
   /**
@@ -432,6 +434,19 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
   // Keyed as `entryVersionsRef`.
   const storedEntriesRef = useRef<Map<string, StoredEntry>>(new Map())
   const versionKey = (branch: string, contentId: string) => `${branch}:${contentId}`
+  // Keyed as `entryVersionsRef`.
+  const [overLimit, setOverLimit] = useState<ReadonlySet<string>>(new Set())
+  const noteOverLimit = (branch: string, contentId: string | undefined, over = false) => {
+    if (!contentId) return
+    const key = versionKey(branch, contentId)
+    setOverLimit((prev) => {
+      if (prev.has(key) === over) return prev
+      const next = new Set(prev)
+      if (over) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }
   // PER-BRANCH monotonic tokens guarding every commit of the fetched
   // `BranchView` record above, shared by BOTH the automatic SWR-backed load
   // (below) and explicit `refreshEntries()` calls. `claimed` bumps the
@@ -593,6 +608,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
       entryVersionsRef.current.set(key, data.version)
       storedEntriesRef.current.set(key, storedEntryOf(data))
     }
+    if (isCurrent()) noteOverLimit(requestBranch, entry.contentId, data?.referencesOverLimit)
     return normalizeContentPayload(data, entry.schema)
   }
 
@@ -665,6 +681,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
       entryVersionsRef.current.set(key, result.data.version)
       storedEntriesRef.current.set(key, storedEntryOf(result.data))
     }
+    noteOverLimit(requestBranch, entry.contentId, result.data?.referencesOverLimit)
     // Warning-level issues from the adopter's validateEntry hook: saved, but surface them
     const validationWarnings = result.data?.validationWarnings
     if (mountedRef.current && validationWarnings && validationWarnings.length > 0) {
@@ -1257,6 +1274,7 @@ export function useEntryManager(options: UseEntryManagerOptions): UseEntryManage
     readEntryValue,
     saveEntry,
     getEntryVersion,
+    isOverReferenceLimit: (contentId) => overLimit.has(versionKey(options.branchName, contentId)),
     adoptEntryVersion,
     followMovedEntry,
     recreateEntry,

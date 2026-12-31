@@ -18,6 +18,7 @@ import { computeEntryUrl, isIndexSlug } from '../utils/entry-url'
 import { titleFieldPath } from '../utils/title-field'
 import { findBodyFieldName } from '../utils/body-field'
 import { isDataOnlyFormat } from '../utils/format'
+import { normalizeReferenceValues } from '../validation/entry-validator'
 import {
   isAbsoluteUrl,
   joinUrlPrefix,
@@ -255,12 +256,16 @@ export const normalizeContentPayload = (
   return (data as FormValue) ?? {}
 }
 
-/** What a save sends for a form value: `normalizeContentPayload`'s inverse. */
+/**
+ * What a save sends for a form value: `normalizeContentPayload`'s inverse, each reference sent as
+ * its id, since the targets a read resolved can outweigh what a save may send.
+ */
 export const buildWritePayload = (
   entry: { format?: ContentFormat; schema: readonly FieldConfig[] },
-  value: FormValue,
+  formValue: FormValue,
 ) => {
-  if (!entry.format) return value
+  if (!entry.format) return formValue
+  const value = normalizeReferenceValues(entry.schema, formValue)
   if (isDataOnlyFormat(entry.format)) {
     return {
       format: entry.format,

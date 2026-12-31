@@ -746,3 +746,48 @@ describe('a list reference in a form', () => {
     )
   })
 })
+
+// By text and with a long limit: a role lookup over this many rows takes jsdom seconds.
+describe('a list too long to show', { timeout: 60_000 }, () => {
+  const LONG = Array.from({ length: 1_200 }, (_, i) => `id-${i}`)
+  const valueNow = () => JSON.parse(screen.getByTestId('value').textContent ?? '') as string[]
+
+  it('shows its first rows, and removes the others at once with an Undo', () => {
+    render(<Harness initial={LONG} />)
+    expect(screen.getByText('Showing the first 300 of 1,200.')).toBeTruthy()
+    expect(screen.getAllByTestId('item-row')).toHaveLength(300)
+
+    fireEvent.click(screen.getByText('Remove the other 900'))
+    expect(valueNow()).toEqual(LONG.slice(0, 300))
+    expect(screen.queryByTestId('reference-list-unshown')).toBeNull()
+
+    const undo = screen.getByText('Undo')
+    expect(document.activeElement).toBe(undo.closest('button'))
+    fireEvent.click(undo)
+    expect(valueNow()).toEqual(LONG)
+    expect(document.activeElement?.textContent).toBe('Remove the other 900')
+  })
+
+  it('shows more on request, and ends the Undo at the next edit', async () => {
+    render(<Harness initial={LONG.slice(0, 400)} />)
+    fireEvent.click(screen.getByText('Show 100 more'))
+    expect(screen.getAllByTestId('item-row')).toHaveLength(400)
+    expect(document.activeElement).toBe(screen.getAllByTestId('item-row-toggle')[300])
+    expect(screen.queryByTestId('reference-list-unshown')).toBeNull()
+    cleanup()
+
+    render(<Harness initial={LONG.slice(0, 400)} />)
+    fireEvent.click(screen.getByText('Remove the other 100'))
+    expect(screen.getByText('Undo')).toBeTruthy()
+    fireEvent.click(screen.getAllByTestId('item-row-menu')[0])
+    fireEvent.click(await screen.findByTestId('item-row-remove'))
+    expect(valueNow()).toEqual(LONG.slice(1, 300))
+    expect(screen.queryByText('Undo')).toBeNull()
+  })
+
+  it('offers no removal when it cannot be edited', () => {
+    render(<Harness initial={LONG} readOnly />)
+    expect(screen.getByText('Showing the first 300 of 1,200.')).toBeTruthy()
+    expect(screen.queryByText(/^Remove the other/)).toBeNull()
+  })
+})
