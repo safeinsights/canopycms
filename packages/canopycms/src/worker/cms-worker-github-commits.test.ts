@@ -1952,22 +1952,6 @@ describe('bringing commits made on GitHub into a branch clone', () => {
     expect(await read()).not.toBe(midRebase)
   })
 
-  it('moves the schema marker before the clone, so no lost write leaves it behind the tree', async () => {
-    const read = async () => {
-      const result = await readResourceGeneration(s.branchPath, SCHEMA_GENERATION_RESOURCE)
-      return result.ok ? result.token : undefined
-    }
-    await s.commitOnGitHub({ 'editor.txt': 'github\n' })
-    await s.save({ 'editor.txt': 'saved\n' })
-    const before = await read()
-    const head = await s.head()
-
-    await cycle(s)
-
-    expect(await s.head()).toBe(head)
-    expect(await read()).not.toBe(before)
-  })
-
   it('fast-forwards past a last-seen commit a rebase of its own replaced', async () => {
     // A tip that contains the clone restores nothing, wherever the record points.
     const fix = await s.commitOnGitHub({ 'fix.txt': 'fix\n' })

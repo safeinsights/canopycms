@@ -12,7 +12,9 @@ import { simpleGit, type SimpleGit } from 'simple-git'
 
 import { BranchMetadataFileManager } from '../branch-metadata'
 import { scanBranchHealth } from '../branch-health'
+import { SCHEMA_GENERATION_RESOURCE } from '../branch-schema-cache'
 import { listRecoveredCopies, type RecoveredCopy } from '../recovered-copies'
+import { readResourceGeneration } from '../resource-generation'
 import { initTestRepo, mockConsole, useLocalGitHubGateway, type MockConsole } from '../test-utils'
 import { filePathExists } from '../utils/fs'
 import { MERGE_MARKER, isTreeMidSync, readSyncMarker, writeSyncMarker } from '../utils/sync-marker'
@@ -396,13 +398,21 @@ describe('the sync’s own merge', () => {
     }
   }
 
-  it('is marked while it runs, and leaves no marker', async () => {
+  it('is marked while it runs, the caches told first, and leaves no marker', async () => {
+    const schema = async () => {
+      const read = await readResourceGeneration(clone, SCHEMA_GENERATION_RESOURCE)
+      return read.ok ? read.token : 'unreadable'
+    }
+    const before = await schema()
     let seen: unknown
+    let during: string | null = null
     atMerge(async () => {
       seen = await marker()
+      during = await schema()
     })
     expect((await syncBranch()).rebased).toEqual([BRANCH])
     expect(seen).toEqual({ branch: BRANCH, tip, onto: await sha(BRANCH) })
+    expect(during).not.toBe(before)
     expect(await marker()).toBeNull()
   })
 
