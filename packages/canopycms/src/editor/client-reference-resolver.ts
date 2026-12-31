@@ -38,6 +38,9 @@ interface ReferenceCacheEntry {
 /** Resolved targets keyed by `${branch}:${id}`. */
 export type ReferenceCache = Map<string, ReferenceCacheEntry>
 
+/** What {@link fetchReferences} gives for an id the endpoint left out for its size. */
+const TOO_LARGE = Symbol('too large')
+
 interface ReferenceSlot {
   path: DataPath
   value: unknown
@@ -84,15 +87,26 @@ function slotIds(slot: ReferenceSlot): string[] {
   return ids.filter(isValidContentId)
 }
 
+const isExpired = ({ expiresAt }: ReferenceCacheEntry, now?: number): boolean =>
+  now !== undefined && expiresAt !== undefined && expiresAt <= now
+
 /**
  * Whether the draft's ids resolve to more than the server would for one entry, each target counted
  * at every place that uses it. Such a draft gets no targets: the preview would hold them all.
+ * With `now`, an expired target counts as an unknown one, since it may have changed.
  */
-function isOverLimit(slots: readonly ReferenceSlot[], branch: string, cache: ReferenceCache) {
+function isOverLimit(
+  slots: readonly ReferenceSlot[],
+  branch: string,
+  cache: ReferenceCache,
+  now?: number,
+): boolean {
   const uncached = referenceCost(undefined)
   let total = 0
-  for (const id of slots.flatMap(slotIds))
-    total += cache.get(cacheKey(branch, id))?.cost ?? uncached
+  for (const id of slots.flatMap(slotIds)) {
+    const entry = cache.get(cacheKey(branch, id))
+    total += entry && !isExpired(entry, now) ? entry.cost : uncached
+  }
   return total > MAX_ENTRY_REFERENCE_COST
 }
 
@@ -109,11 +123,11 @@ export function idsToFetch(
 ): string[] {
   const ids = new Set<string>()
   const slots = referenceSlots(fields, value)
-  if (isOverLimit(slots, branch, cache)) return []
+  if (isOverLimit(slots, branch, cache, now)) return []
   for (const slot of slots) {
     for (const id of slotIds(slot)) {
       const entry = cache.get(cacheKey(branch, id))
-      if (!entry || (entry.expiresAt !== undefined && entry.expiresAt <= now)) ids.add(id)
+      if (!entry || isExpired(entry, now)) ids.add(id)
     }
   }
   return [...ids]
@@ -139,11 +153,15 @@ export async function fetchReferences(
     if (!response.ok || !response.data) {
       throw new Error(`Resolving references failed with status ${response.status}`)
     }
-    const { resolved } = response.data
+    const { resolved, overLimit } = response.data
     for (const id of batch) {
       const value = Object.prototype.hasOwnProperty.call(resolved, id) ? resolved[id] : null
       total += referenceCost(value)
       found.set(id, value)
+    }
+    for (const id of overLimit ?? []) {
+      total = Infinity
+      found.set(id, TOO_LARGE)
     }
   }
   return found
@@ -157,6 +175,10 @@ export function storeReferences(
   now: number,
 ): void {
   for (const [id, value] of found) {
+    if (value === TOO_LARGE) {
+      cache.set(cacheKey(branch, id), { value: null, cost: Infinity })
+      continue
+    }
     const cost = referenceCost(value)
     cache.set(
       cacheKey(branch, id),

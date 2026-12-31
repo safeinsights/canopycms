@@ -825,7 +825,7 @@ Path rules decide it at request time, exactly as for a direct `read()` of the ta
 
 **A reference to a deleted entry resolves to its id only**, `{ id, unavailable: true, reason: 'missing' }`, so check `reason` before reading a title or URL. Saving keeps the id.
 
-**One entry's references may bring in about 2 MB in all**, counting a target at each use. A save over that is refused. One over it, as when a target grew, still opens in the editor, but resolving reads, listings and builds throw, naming it.
+**One entry's references may bring in about 2 MB in all**, counting a target at each use. A save passing it is refused. One over it, as when a target grew, still opens in the editor, but resolving reads, listings and builds throw, naming it.
 
 Pass `resolveReferences: false` to get the bare ids instead. Declare `resolvedSchema` on the field to have the inferred type match the resolved shape (see [Typed References with `resolvedSchema`](#typed-references-with-resolvedschema)). A **listing** is the opposite default — it resolves nothing unless asked; see [Resolving References in a Listing](#resolving-references-in-a-listing).
 

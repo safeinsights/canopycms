@@ -259,6 +259,41 @@ describe('a save that would put an entry over the limit', () => {
 })
 
 describe('a target', () => {
+  const targetNow = async (reader: ContentStore) =>
+    (await reader.read(PAGES, unsafeAsSlug('home'))).data.author
+
+  /** A reader whose index is built, then a change to the target by another process. */
+  const afterChange = async (change: (dir: string) => Promise<void>) => {
+    await storePage([])
+    const reader = store()
+    expect(await targetNow(reader)).toMatchObject({ id: small, slug: 'small' })
+    await change(path.join(root, 'content/parts'))
+    return targetNow(reader)
+  }
+
+  it('is still found once another process has renamed it', async () => {
+    const renamed = await afterChange((dir) =>
+      fs.rename(
+        path.join(dir, `part.small.${small}.json`),
+        path.join(dir, `part.new.${small}.json`),
+      ),
+    )
+    expect(renamed).toMatchObject({ id: small, slug: 'new', urlPath: '/parts/new', text: 'Ada' })
+  })
+
+  it('is missing once deleted, even where another entry has taken its slug', async () => {
+    const taken = await afterChange(async (dir) => {
+      await fs.unlink(path.join(dir, `part.small.${small}.json`))
+      await fs.writeFile(path.join(dir, `part.small.${generateId()}.json`), '{"text":"Other"}')
+    })
+    expect(taken).toEqual({ id: small, unavailable: true, reason: 'missing' })
+  })
+
+  it('is still found once its collection has moved to another directory', async () => {
+    const moved = await afterChange((dir) => fs.rename(dir, `${dir}.${generateId()}`))
+    expect(moved).toMatchObject({ id: small, slug: 'small', text: 'Ada' })
+  })
+
   it('is opened by the path the index holds, without listing its directory', async () => {
     await storePage(uses(1))
     const reader = store()
@@ -295,6 +330,7 @@ describe('the resolve-references route', () => {
         { ids: [ids[0], ids[0], ...ids, small] },
       )
       expect(Object.keys(res.data!.resolved).sort()).toEqual([...ids.slice(0, 4), small].sort())
+      expect(res.data!.overLimit).toEqual(ids.slice(4))
     } finally {
       spy.restore()
     }

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EntrySchema } from '../config'
 import {
   applyReferenceCache,
+  expireReferences,
   fetchReferences,
   idsToFetch,
   MISSING_REFERENCE_TTL_MS,
@@ -19,7 +20,7 @@ vi.mock('../api/client', () => ({
   createApiClient: vi.fn(),
 }))
 
-type ResolveResult = ApiResponse<{ resolved: Record<string, unknown> }>
+type ResolveResult = ApiResponse<{ resolved: Record<string, unknown>; overLimit?: string[] }>
 
 /** Every position a reference can sit in, each nested inside the one before where it can be. */
 const schema: EntrySchema = [
@@ -395,6 +396,30 @@ describe('fetchReferences', () => {
 
     expect(mockClient.content.resolveReferences).toHaveBeenCalledTimes(4)
     expect(idsToFetch(schema, { contributors: ids }, 'main', cache, 0)).toEqual([])
+  })
+
+  it('takes the draft as over the limit when the endpoint leaves a target out for its size', async () => {
+    const [fits, tooLarge] = ['idList1AAAAA', 'idList2AAAAA']
+    mockClient.content.resolveReferences.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { resolved: { [fits]: person(fits) }, overLimit: [tooLarge] },
+    } satisfies ResolveResult)
+    const cache: ReferenceCache = new Map()
+    storeReferences(cache, 'main', await fetchReferences([fits, tooLarge], 'main'), 0)
+
+    const both = { contributors: [fits, tooLarge] }
+    expect(applyReferenceCache(schema, both, 'main', cache).resolvedValue).toEqual({
+      contributors: [null, null],
+    })
+    expect(idsToFetch(schema, both, 'main', cache, 0)).toEqual([])
+    expect(
+      applyReferenceCache(schema, { contributors: [fits] }, 'main', cache).resolvedValue,
+    ).toEqual({ contributors: [person(fits)] })
+
+    // Asked again when the entry is next opened, as the target may be smaller by then.
+    expireReferences(cache)
+    expect(idsToFetch(schema, both, 'main', cache, 0)).toEqual([fits, tooLarge])
   })
 
   it('returns an unavailable target as the endpoint sent it, not as missing', async () => {

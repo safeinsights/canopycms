@@ -47,7 +47,7 @@ export class ReferenceLimitError extends ContentStoreError {
 
   constructor(
     message: string,
-    /** The reference field that brings in the most, where one entry is over. */
+    /** The field that brought in the most of what was counted, where one entry is over. */
     readonly fieldPath?: string,
   ) {
     super(message, 'VALIDATION')
@@ -59,6 +59,7 @@ export class ReferenceBudget {
   private total = 0
   /** By field for an entry, by entry for a batch. */
   private readonly shares = new Map<string, number>()
+  private largestUse = { cost: 0, user: '' }
   private over: ReferenceLimitError | undefined
 
   /** For the entry at logical path `entry`, inside `batch`; for a batch itself without one. */
@@ -76,13 +77,14 @@ export class ReferenceBudget {
   charge(cost: number, user: string): void {
     this.batch?.charge(cost, this.entry)
     this.total += cost
+    if (cost > this.largestUse.cost) this.largestUse = { cost, user }
     const share = this.batch ? user.replace(/\[\d+\]$/, '') : user
     this.shares.set(share, (this.shares.get(share) ?? 0) + cost)
     if (this.total <= (this.batch ? MAX_ENTRY_REFERENCE_COST : MAX_BATCH_REFERENCE_COST)) return
     const largest = [...this.shares].sort((x, y) => y[1] - x[1]).map(([name]) => name)
     this.over = this.batch
       ? new ReferenceLimitError(
-          `The references in "${largest[0]}" of ${this.entry} bring in more content than one entry can hold. Remove some of them, or read the entry with its references unresolved.`,
+          `The references in "${largest[0]}" of ${this.entry} bring in more content than one entry can hold. The largest is at "${this.largestUse.user}". Remove some of them, or shorten the entries they point to.`,
           largest[0],
         )
       : new ReferenceLimitError(

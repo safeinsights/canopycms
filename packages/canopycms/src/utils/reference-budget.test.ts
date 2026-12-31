@@ -42,7 +42,9 @@ describe('ReferenceBudget', () => {
   it('names the field that brings in the most, not the one that passed the limit', () => {
     const budget = new ReferenceBudget('content/pages/home', new ReferenceBudget())
     budget.charge(MAX_ENTRY_REFERENCE_COST - 10, 'cards[3]')
-    expect(messageOf(() => budget.charge(20, 'author'))).toMatch(/"cards" of content\/pages\/home/)
+    const message = messageOf(() => budget.charge(20, 'author'))
+    expect(message).toMatch(/"cards" of content\/pages\/home/)
+    expect(message).toMatch(/The largest is at "cards\[3\]"\./)
     expect(() => budget.assertOpen()).toThrow(ReferenceLimitError)
   })
 

@@ -3162,7 +3162,6 @@ describe('ContentStore cross-process index consistency', () => {
       // Both still carry the shared metadata, and both point at the same entry.
       expect(linked.urlPath).toBe('/authors/ada')
       expect(embedded.urlPath).toBe('/authors/ada')
-      // Two distinct shapes means two cache entries, not one shape overwriting the other.
     })
 
     describe('a link-only reference to a json/yaml target', () => {
@@ -3281,7 +3280,7 @@ describe('ContentStore cross-process index consistency', () => {
         })
       })
 
-      it('applies the same rule through read(), which resolves without a cache', async () => {
+      it('applies the same rule through read()', async () => {
         const { store, article } = await makeLinkStore()
         const pages = unsafeAsLogicalPath('content/pages')
         await store.write(pages, unsafeAsSlug('home'), {
