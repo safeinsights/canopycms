@@ -282,11 +282,17 @@ describe('a target', () => {
   })
 
   it('is missing once deleted, even where another entry has taken its slug', async () => {
-    const taken = await afterChange(async (dir) => {
-      await fs.unlink(path.join(dir, `part.small.${small}.json`))
-      await fs.writeFile(path.join(dir, `part.small.${generateId()}.json`), '{"text":"Other"}')
-    })
-    expect(taken).toEqual({ id: small, unavailable: true, reason: 'missing' })
+    const spy = mockConsole()
+    try {
+      const taken = await afterChange(async (dir) => {
+        await fs.unlink(path.join(dir, `part.small.${small}.json`))
+        await fs.writeFile(path.join(dir, `part.small.${generateId()}.json`), '{"text":"Other"}')
+      })
+      expect(taken).toEqual({ id: small, unavailable: true, reason: 'missing' })
+      expect(spy).toHaveWarned(small)
+    } finally {
+      spy.restore()
+    }
   })
 
   it('is still found once its collection has moved to another directory', async () => {
