@@ -9,7 +9,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { createTestServices, defineCanopyTestConfig } from '../config-test'
 import { flattenSchema, type PathPermission, type RootCollectionConfig } from '../config'
@@ -355,6 +355,8 @@ describe('reference resolution applies path ACLs to the referenced entry', () =>
       ['one who may read every target', ['insiders']],
     ])('writes the same file whether %s sends targets or ids', async (_who, groups) => {
       const missing = generateId()
+      const spy = mockConsole()
+      onTestFinished(() => spy.restore())
       const stored = { ...JSON.parse(await fs.readFile(homeFile, 'utf8')), backup: missing }
       const original = JSON.stringify(stored, null, 2)
       const saved = async (sent: (data: Record<string, unknown>) => Record<string, unknown>) => {
