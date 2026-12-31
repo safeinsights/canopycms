@@ -17,7 +17,7 @@ export interface SortedDifferences extends Omit<RecoveredFiles, 'at' | 'matched'
   kept: string[]
 }
 
-/** A path that differs between two trees. */
+/** A path that differs between two trees: here, `from` the branch `to` the disk. */
 export interface TreeChange {
   file: string
   /** Mode and blob on each side, or empty for no file. */
@@ -56,12 +56,12 @@ export function sortAfterRebase(
     return inIndex.has(file) ? sorted.deleted : sorted.matched
   }
   for (const change of ours) {
-    const { file, from, to } = change
+    const { file, from: onBranch, to: onDisk } = change
     const had = versions.get(file)
     if (isSubmoduleDirectory(change)) sorted.matched.push(file)
     else if (isMissing(change)) sortMissing(file).push(file)
-    else if (had?.has(to)) sorted.matched.push(file)
-    else if (from === '' && had === undefined && !isInTheWay(file)) sorted.kept.push(file)
+    else if (had?.has(onDisk)) sorted.matched.push(file)
+    else if (onBranch === '' && had === undefined && !isInTheWay(file)) sorted.kept.push(file)
     else sorted.changed.push(file)
   }
   return sorted
@@ -71,7 +71,10 @@ export function sortAfterRebase(
 export interface MergeProgress {
   /** The paths the merge writes, each with the mode and blob it writes there, or empty to remove it. */
   target: ReadonlyMap<string, string>
-  /** Every file was done, which git's index, written after them all, shows. */
+  /**
+   * Every file was done, which git's index, written after them all, shows, and no earlier recovery
+   * was cut off since: so no file is missing by either's hand, part-way.
+   */
   filesDone: boolean
   /** The paths in git's index, which once every file is done are those it left on disk. */
   inIndex: ReadonlySet<string>
@@ -92,8 +95,8 @@ export function sortAfterMerge(
   const ours = differing.filter(({ file }) => !isCanopyInternalPath(file))
   const isInTheWay = inTheWayOf(ours.filter((c) => isMissing(c) && target.has(c.file)))
 
-  const sortWritten = ({ file, to }: TreeChange, written: string) => {
-    if (to !== '') return to === written ? sorted.matched : sorted.changed
+  const sortWritten = ({ file, to: onDisk }: TreeChange, written: string) => {
+    if (onDisk !== '') return onDisk === written ? sorted.matched : sorted.changed
     // Git removes a file before it writes it anew, so until it is done any can be missing by its hand.
     if (!filesDone) return sorted.unclear
     return inIndex.has(file) ? sorted.deleted : sorted.matched
@@ -109,6 +112,25 @@ export function sortAfterMerge(
     else sortUnwritten(change).push(change.file)
   }
   return sorted
+}
+
+/**
+ * Add to `sorted`, after either kind, the new files git had brought that are gone from disk, which
+ * the branch lacks too: the next sync brings them back, over a person's deletion.
+ */
+export function addBroughtAndGone(
+  sorted: SortedDifferences,
+  brought: readonly string[],
+  onDisk: ReadonlySet<string>,
+  { ranBefore, indexLocked }: { ranBefore: boolean; indexLocked: boolean },
+): void {
+  const gone = brought.filter((file) => !onDisk.has(file))
+  // It took them all away itself.
+  const earlierRunFinished = ranBefore && gone.length === brought.length
+  if (earlierRunFinished) return
+  // One cut off part-way, or a git killed under its index's lock, as in an abort, can have too.
+  const list = indexLocked || ranBefore ? sorted.unclear : sorted.deleted
+  list.push(...gone)
 }
 
 const emptyLists = (): SortedDifferences => ({

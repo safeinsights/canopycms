@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { sortAfterMerge, sortAfterRebase } from './recovery-sorting'
+import { addBroughtAndGone, sortAfterMerge, sortAfterRebase } from './recovery-sorting'
 
 describe('sortAfterRebase', () => {
   const [tipBlob, baseBlob, savedBlob] = ['100644 a', '100644 b', '100644 c']
@@ -111,5 +111,20 @@ describe('sortAfterMerge', () => {
     expect(sorted.changed).toEqual(['edited/x'])
     expect(sorted.kept).toEqual(['mine', 'mine/x'])
     expect(sorted.deleted).toEqual(['edited'])
+  })
+})
+
+describe('addBroughtAndGone', () => {
+  const none = { changed: [], deleted: [], unclear: [], matched: [], kept: [] }
+  it.each([
+    ['a person’s deletion', ['there'], false, false, { deleted: ['gone'] }],
+    ['perhaps git’s, under its lock', ['there'], false, true, { unclear: ['gone'] }],
+    ['perhaps an earlier run’s', ['there'], true, false, { unclear: ['gone'] }],
+    ['all an earlier run’s', [], true, false, {}],
+  ])('lists %s', (_, onDisk, ranBefore, indexLocked, expected) => {
+    const sorted = structuredClone(none)
+    const brought = ['gone', ...onDisk]
+    addBroughtAndGone(sorted, brought, new Set(onDisk), { ranBefore, indexLocked })
+    expect(sorted).toEqual({ ...none, ...expected })
   })
 })

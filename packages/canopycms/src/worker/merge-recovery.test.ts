@@ -296,6 +296,30 @@ describe('a merge cut off before it moved the branch', () => {
     expect(await changes()).toEqual([])
   })
 
+  it('puts back a file git ignores where the merge writes it, and lists a save over it', async () => {
+    await fs.appendFile(gitFile('info/exclude'), '\n/content/sub/\n')
+    await mark()
+    await STEPS['after every file']()
+    await save(ADDED, 'saved since')
+    await recoverOnly()
+    const copy = await onlyCopy()
+    expect(copy.changed).toEqual([ADDED])
+    expect(await inCopy(copy, ADDED)).toBe(text('saved since'))
+    expect(await filePathExists(inClone(ADDED))).toBe(false)
+  })
+
+  it('does not list a new entry of a person’s own that they deleted again', async () => {
+    await save(NEW, 'new before')
+    await git.add([NEW])
+    await mark()
+    await STEPS['after its index']()
+    await fs.rm(inClone(NEW))
+    await recoverOnly()
+    const { deleted, unclear } = await onlyCopy()
+    expect([deleted, unclear]).toEqual([[], []])
+    expect(await changes()).toEqual([])
+  })
+
   it('lists a new entry standing where the branch needs a file back', async () => {
     await mark()
     await STEPS['after every file']()
@@ -604,6 +628,18 @@ describe('with no marker, as an older version leaves it', () => {
     await syncBranch()
     expect(await filePathExists(gitFile('index.lock'))).toBe(true)
     expect(await recordedFailure()).toMatch(/Do NOT delete/)
+  })
+
+  it('the worker’s own status takes no lock, so a kill in one leaves none', async () => {
+    await save(OURS, 'saved')
+    // Times git would want to store.
+    await fs.utimes(inClone(EDITED), new Date(0), new Date(0))
+    const before = await fs.readFile(gitFile('index'))
+    await syncBranch()
+    expect((await fs.readFile(gitFile('index'))).equals(before)).toBe(true)
+    // A git without the setting does store them, so the check above can fail.
+    await git.raw(['status'])
+    expect((await fs.readFile(gitFile('index'))).equals(before)).toBe(false)
   })
 
   it('says nothing of an old lock over a clean tree', async () => {

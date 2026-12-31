@@ -74,7 +74,7 @@ export function gitNetworkChildEnv(): Record<string, string> {
 
 /** The `GIT_*` variables this package gives a child env of its own. None names a program to run. */
 const SUPPLIED_GIT_ENV =
-  /^GIT_((AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|TERMINAL_PROMPT|TRACE[0-9A-Z_]*|SSL_(CAINFO|CAPATH|NO_VERIFY|VERSION)|CEILING_DIRECTORIES|DIR|WORK_TREE|INDEX_FILE|NO_LAZY_FETCH|NO_REPLACE_OBJECTS)$/
+  /^GIT_((AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|TERMINAL_PROMPT|TRACE[0-9A-Z_]*|SSL_(CAINFO|CAPATH|NO_VERIFY|VERSION)|CEILING_DIRECTORIES|DIR|WORK_TREE|INDEX_FILE|NO_LAZY_FETCH|OPTIONAL_LOCKS|NO_REPLACE_OBJECTS)$/
 
 /**
  * The `GIT_*` variables git keeps from the host when an instance has no env of its own: who

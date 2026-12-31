@@ -25,6 +25,7 @@ import {
 import { contains } from './branch-merge'
 import { workerLogWarn } from './log'
 import {
+  addBroughtAndGone,
   isInside,
   sortAfterMerge,
   sortAfterRebase,
@@ -396,12 +397,7 @@ async function planRecovery(
 
   const brought = await broughtByGit(git, update, index)
   const onDisk = new Set((await disk.git.raw(['ls-files', '-z'])).split('\0'))
-  const gone = brought.filter((file) => !onDisk.has(file))
-  // An earlier run that got past its tree step left none. One cut off in it, or a git killed under
-  // its index's lock, as in an abort, can have removed some.
-  if (!ranBefore || gone.length < brought.length) {
-    ;(indexLocked || ranBefore ? sorted.unclear : sorted.deleted).push(...gone)
-  }
+  addBroughtAndGone(sorted, brought, onDisk, { ranBefore, indexLocked })
   assertNoneIsRepository(differing, sorted.changed)
 
   await wanted.raw(['read-tree', tip])
@@ -413,7 +409,13 @@ async function planRecovery(
   }
   const from = (await disk.git.raw(['write-tree'])).trim()
   const to = (await wanted.raw(['write-tree'])).trim()
-  return { found, from, to, changes: from !== to || gone.length > 0, sorted }
+  return {
+    found,
+    from,
+    to,
+    changes: from !== to || brought.some((file) => !onDisk.has(file)),
+    sorted,
+  }
 }
 
 /** What git had done of a merge. `ranBefore`: an earlier recovery can have removed files too. */
@@ -476,7 +478,7 @@ function assertNoneIsRepository(differing: readonly TreeChange[], paths: readonl
 /**
  * Every version git had of a path, as mode and blob, apart from the branch's own: in the base, in
  * each commit being replayed, in what the replay has made so far, and in its index. For a merge, what
- * it writes.
+ * it writes, which only {@link stageDisk} needs.
  */
 async function gitsVersions(
   git: SimpleGit,

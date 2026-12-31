@@ -222,6 +222,10 @@ function sharedRepoEnv(absolute: string, kind: SharedRepoKind): Record<string, s
     // A missing object would otherwise be fetched from a promisor remote the config names, by
     // that remote's own upload-pack command (git 2.45+; older git ignores it).
     GIT_NO_LAZY_FETCH: '1',
+    // `git status` would lock the index to store the file times it read, and a worker killed then
+    // leaves a lock that a cut-off merge's can't be told from. Without it git reads again, each time,
+    // the files as new as the index: those written in the second it was.
+    GIT_OPTIONAL_LOCKS: '0',
   })
 }
 
