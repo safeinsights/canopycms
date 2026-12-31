@@ -17,6 +17,7 @@ import { extractEntryLinkIds, type EntryLinkUrlResolver } from '../entry-link-re
 import { trimSlashes } from '../paths/normalize'
 import { getErrorMessage } from '../utils/error'
 import { flattenGroupFields } from '../utils/flatten-group-fields'
+import { ReferenceBudget, ReferenceReads } from '../utils/reference-budget'
 import { resolveEntryTitle } from '../utils/title-field'
 import { traverseFields } from '../validation/field-traversal'
 import type { ReferenceRendering } from './json-to-markdown'
@@ -28,26 +29,29 @@ import type {
   AIReferenceValue,
 } from './types'
 
-export type ReferenceTargetResolver = (id: string) => Promise<AIReferenceValue>
+/** Resolves an id for the field `fieldPath` of the entry it was made for. */
+export type ReferenceTargetResolver = (id: string, fieldPath: string) => Promise<AIReferenceValue>
 
 /**
- * Resolve reference ids to their targets, reading each target once.
+ * What makes each entry's resolver, reading each target once across them all and holding each entry,
+ * and all of them, to the limits in `utils/reference-budget.ts`.
  *
  * Create one per `generateAIContent` call and never keep it: the route handler is long-lived in
  * prod, and a memo held across calls would serve a target as it was when first read.
  * `resolveReferenceTarget` embeds no body, which keeps the target's content out of the export,
  * and resolves an id naming no readable entry to a `MissingReference`, which keeps the id.
  */
-export function createReferenceTargetResolver(store: ContentStore): ReferenceTargetResolver {
-  const reads = new Map<string, Promise<Record<string, unknown>>>()
-  return async (id) => {
-    let read = reads.get(id)
-    if (!read) {
-      read = store.resolveReferenceTarget(id)
-      reads.set(id, read)
-    }
+export function createReferenceTargetResolver(
+  store: ContentStore,
+): (entry: string) => ReferenceTargetResolver {
+  const reads = new ReferenceReads()
+  return (entry) => {
+    const budget = new ReferenceBudget(entry, reads.budget)
     // Each occurrence gets its own copy, since masking and adopter transforms may mutate it.
-    return structuredClone(await read) as AIReferenceValue
+    return async (id, fieldPath) =>
+      (await reads.use(id, budget, fieldPath, () =>
+        store.resolveReferenceTarget(id),
+      )) as AIReferenceValue
   }
 }
 
@@ -84,10 +88,10 @@ export async function resolveReferenceFields(
     referenceSlots(fields, resolved).map(async ({ record, field }) => {
       const value = record[field.name]
       if (typeof value === 'string' && value) {
-        record[field.name] = await resolveTarget(value)
+        record[field.name] = await resolveTarget(value, field.name)
       } else if (field.list && Array.isArray(value)) {
         record[field.name] = await Promise.all(
-          value.map((id) => (typeof id === 'string' && id ? resolveTarget(id) : id)),
+          value.map((id) => (typeof id === 'string' && id ? resolveTarget(id, field.name) : id)),
         )
       }
     }),

@@ -5,6 +5,7 @@ import type { BranchContextWithSchema } from '../types'
 import { ContentStore } from '../content-store'
 import { defineEndpoint } from './route-builder'
 import type { LogicalPath } from '../paths'
+import { MAX_ENTRY_REFERENCE_COST, referenceCost } from '../utils/reference-budget'
 import { branchNameSchema, contentIdSchema } from './validators'
 
 export interface ResolveReferencesBody {
@@ -13,6 +14,8 @@ export interface ResolveReferencesBody {
 
 export type ResolveReferencesResponse = ApiResponse<{
   resolved: Record<string, unknown>
+  /** Ids left out because the targets asked for are together over the limit for one entry. */
+  overLimit?: string[]
 }>
 
 /**
@@ -59,9 +62,18 @@ const resolveReferencesHandler = async (
   // or a `MissingReference` for an id naming no entry. The target's own references stay ids, as
   // in `read()`.
   const resolved: Record<string, unknown> = {}
-  for (const id of ids) {
+  const overLimit: string[] = []
+  let total = 0
+  for (const id of new Set(ids)) {
     try {
-      resolved[id] = await store.resolveReferenceTarget(id, access)
+      const target = await store.resolveReferenceTarget(id, access)
+      const cost = referenceCost(target)
+      if (total + cost > MAX_ENTRY_REFERENCE_COST) {
+        overLimit.push(id)
+        continue
+      }
+      total += cost
+      resolved[id] = target
     } catch (error) {
       // An id whose lookup throws is omitted rather than failing the whole request.
       console.error(`Failed to resolve reference ID ${id}:`, error)
@@ -71,7 +83,7 @@ const resolveReferencesHandler = async (
   return {
     ok: true,
     status: 200,
-    data: { resolved },
+    data: { resolved, ...(overLimit.length > 0 && { overLimit }) },
   }
 }
 

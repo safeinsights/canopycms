@@ -3011,7 +3011,6 @@ describe('ContentStore cross-process index consistency', () => {
         // No further index work: the miss is memoized alongside hits, so a shared block
         // cannot resolve to data on one entry and a miss on another within one batch.
         expect(findSpy.mock.calls.length).toBe(afterFirst)
-        expect(cache.size).toBe(1)
       } finally {
         findSpy.mockRestore()
         consoleSpy.restore()
@@ -3163,8 +3162,6 @@ describe('ContentStore cross-process index consistency', () => {
       // Both still carry the shared metadata, and both point at the same entry.
       expect(linked.urlPath).toBe('/authors/ada')
       expect(embedded.urlPath).toBe('/authors/ada')
-      // Two distinct shapes means two cache entries, not one shape overwriting the other.
-      expect(cache.size).toBe(2)
     })
 
     describe('a link-only reference to a json/yaml target', () => {
@@ -3281,10 +3278,9 @@ describe('ContentStore cross-process index consistency', () => {
           title: 'A long read',
           prose: 'THE ARTICLE PROSE',
         })
-        expect(cache.size).toBe(2)
       })
 
-      it('applies the same rule through read(), which resolves without a cache', async () => {
+      it('applies the same rule through read()', async () => {
         const { store, article } = await makeLinkStore()
         const pages = unsafeAsLogicalPath('content/pages')
         await store.write(pages, unsafeAsSlug('home'), {

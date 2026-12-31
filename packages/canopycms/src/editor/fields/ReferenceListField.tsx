@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
-import { Alert, Button, Paper, Select, Skeleton, Stack, Text } from '@mantine/core'
+import { Alert, Button, Group, Paper, Select, Skeleton, Stack, Text } from '@mantine/core'
 import { IconAlertCircle } from '@tabler/icons-react'
 
 import { useFieldCommentControl } from '../comments/field-comment-context'
@@ -56,6 +56,9 @@ export interface ReferenceListFieldProps {
   /** Called after Remove takes item `index` out, so the caller can offer Undo. */
   onRemoved?: (index: number, id: string, title: string) => void
 }
+
+/** Rows shown at first, and added at a time: a browser cannot draw a list of any length. */
+const ROW_BATCH = 300
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many)
 
@@ -112,6 +115,26 @@ export const ReferenceListField: React.FC<ReferenceListFieldProps> = ({
     capNoteRef.current?.focus()
   })
 
+  const [extra, setExtra] = useState({ resetKey, rows: 0 })
+  const shown = ROW_BATCH + (extra.resetKey === resetKey ? extra.rows : 0)
+  const unshown = ids.length - shown
+  // What "Remove the other…" took off the end, for its Undo, which the next edit ends.
+  const [cut, setCut] = useState<{ resetKey: string; left: number; ids: string[] }>()
+  const canUndoCut = cut?.resetKey === resetKey && cut.left === ids.length
+  // The controls at the end unmount when pressed: Remove and Undo hand focus to each other, and
+  // Show more to the first row it adds.
+  const fieldRef = useRef<HTMLDivElement>(null)
+  const endControlRef = useRef<HTMLButtonElement>(null)
+  const focusNextRef = useRef<'end control' | number>()
+  useEffect(() => {
+    const next = focusNextRef.current
+    focusNextRef.current = undefined
+    if (next === 'end control') endControlRef.current?.focus()
+    if (typeof next !== 'number') return
+    const row = fieldRef.current?.querySelectorAll('[data-item-row]')[next]
+    row?.querySelector<HTMLElement>('button[aria-expanded]')?.focus()
+  })
+
   const labels = new Map(options.map((option) => [option.value, option.label]))
   // Until options settle, a title is unknown rather than unlisted, and after a failed load: either
   // way the id is all there is to show (a Remove's Undo toast names it).
@@ -155,7 +178,9 @@ export const ReferenceListField: React.FC<ReferenceListFieldProps> = ({
   }
 
   const emit = (next: string[]) => {
-    if (!readOnly) onChange(next)
+    if (readOnly) return
+    setCut(undefined)
+    onChange(next)
   }
 
   const add = (pick: string) => {
@@ -178,6 +203,7 @@ export const ReferenceListField: React.FC<ReferenceListFieldProps> = ({
 
   return (
     <Paper
+      ref={fieldRef}
       withBorder
       p="md"
       shadow="xs"
@@ -215,8 +241,8 @@ export const ReferenceListField: React.FC<ReferenceListFieldProps> = ({
         )}
         <HiddenPicksNote picks={hiddenPicks} />
         <ItemList
-          items={value}
-          itemKeys={itemKeys}
+          items={value.slice(0, shown)}
+          itemKeys={itemKeys.slice(0, shown)}
           path={path}
           readOnly={readOnly}
           expansion={expansion}
@@ -275,6 +301,57 @@ export const ReferenceListField: React.FC<ReferenceListFieldProps> = ({
             )
           }
         />
+        {unshown > 0 && (
+          <Group justify="space-between" gap="xs" data-testid="reference-list-unshown">
+            <Text size="sm">
+              Showing the first {shown.toLocaleString('en')} of {ids.length.toLocaleString('en')}.
+            </Text>
+            <Group gap="xs">
+              <Button
+                variant="subtle"
+                size="xs"
+                onClick={() => {
+                  focusNextRef.current = shown
+                  setExtra({ resetKey, rows: shown })
+                }}
+              >
+                Show {Math.min(ROW_BATCH, unshown).toLocaleString('en')} more
+              </Button>
+              {!readOnly && (
+                <Button
+                  ref={endControlRef}
+                  variant="subtle"
+                  size="xs"
+                  onClick={() => {
+                    focusNextRef.current = 'end control'
+                    emit(ids.slice(0, shown))
+                    setCut({ resetKey, left: shown, ids: ids.slice(shown) })
+                  }}
+                >
+                  Remove the other {unshown.toLocaleString('en')}
+                </Button>
+              )}
+            </Group>
+          </Group>
+        )}
+        {canUndoCut && !readOnly && (
+          <Group justify="space-between" gap="xs">
+            <Text size="sm" role="status">
+              {cut.ids.length.toLocaleString('en')} removed from the end.
+            </Text>
+            <Button
+              ref={endControlRef}
+              variant="subtle"
+              size="xs"
+              onClick={() => {
+                focusNextRef.current = 'end control'
+                emit([...ids, ...cut.ids])
+              }}
+            >
+              Undo
+            </Button>
+          </Group>
+        )}
         {!loading && ids.length === 0 && (
           <Text size="sm" c="dimmed">
             {readOnly ? 'Nothing picked.' : 'Nothing picked yet.'}

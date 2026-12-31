@@ -1664,6 +1664,7 @@ describe('content api', () => {
           documentExists: vi.fn().mockResolvedValue(exists),
           getExistingEntryType: vi.fn().mockResolvedValue(existingEntryType),
           countEntriesOfType: vi.fn().mockResolvedValue(opts.count ?? 0),
+          resolveReferences: vi.fn(async (data: unknown) => data),
           idIndex: vi.fn().mockResolvedValue({ findById }),
           read: vi.fn().mockResolvedValue({ data: opts.storedData ?? {} }),
           write: writeSpy,
@@ -2318,6 +2319,7 @@ describe('unknown content keys', () => {
         documentExists: vi.fn().mockResolvedValue(true),
         getExistingEntryType: vi.fn().mockResolvedValue('post'),
         countEntriesOfType: vi.fn().mockResolvedValue(0),
+        resolveReferences: vi.fn(async (data: unknown) => data),
         resolveCollectionItem: vi.fn().mockReturnValue(undefined),
       } as never
     })
@@ -2440,6 +2442,7 @@ describe('unknown content keys', () => {
         documentExists: vi.fn().mockResolvedValue(true),
         getExistingEntryType: vi.fn().mockResolvedValue('post'),
         countEntriesOfType: vi.fn().mockResolvedValue(0),
+        resolveReferences: vi.fn(async (data: unknown) => data),
         resolveCollectionItem: vi.fn().mockReturnValue({ logicalPath: 'content/authors' }),
       } as never
     })

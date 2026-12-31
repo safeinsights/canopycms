@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EntrySchema } from '../config'
 import {
   applyReferenceCache,
+  expireReferences,
   fetchReferences,
   idsToFetch,
   MISSING_REFERENCE_TTL_MS,
   storeReferences,
   type ReferenceCache,
 } from './client-reference-resolver'
+import { MAX_ENTRY_REFERENCE_COST } from '../utils/reference-budget'
 import { createMockApiClient, type MockApiClient } from '../api/__test__/mock-client'
 import type { ApiResponse } from '../api/types'
 
@@ -18,7 +20,7 @@ vi.mock('../api/client', () => ({
   createApiClient: vi.fn(),
 }))
 
-type ResolveResult = ApiResponse<{ resolved: Record<string, unknown> }>
+type ResolveResult = ApiResponse<{ resolved: Record<string, unknown>; overLimit?: string[] }>
 
 /** Every position a reference can sit in, each nested inside the one before where it can be. */
 const schema: EntrySchema = [
@@ -112,10 +114,13 @@ const ALL_IDS = [
   'idDeep2AAAAA',
 ]
 
+/** A distinct, well-formed id for each `i`. */
+const uncachedId = (i: number) => `id${String(i + 111111).replace(/0/g, 'z')}AAAA`
+
 const person = (id: string) => ({ id, name: `Name of ${id}` })
 
 function cacheOf(ids: string[], branch = 'main'): ReferenceCache {
-  return new Map(ids.map((id) => [`${branch}:${id}`, { value: person(id) }]))
+  return new Map(ids.map((id) => [`${branch}:${id}`, { value: person(id), cost: 0 }]))
 }
 
 describe('idsToFetch', () => {
@@ -226,7 +231,8 @@ describe('applyReferenceCache', () => {
     storeReferences(cache, 'main', new Map([['idTopAAAAAAA', restricted]]), 0)
 
     // A restricted target is an answer that holds; only a missing one expires.
-    expect(cache.get('main:idTopAAAAAAA')).toEqual({ value: restricted })
+    expect(cache.get('main:idTopAAAAAAA')).toMatchObject({ value: restricted })
+    expect(cache.get('main:idTopAAAAAAA')?.expiresAt).toBeUndefined()
     expect(
       applyReferenceCache(schema, { author: 'idTopAAAAAAA' }, 'main', cache).resolvedValue,
     ).toEqual({
@@ -320,6 +326,37 @@ describe('applyReferenceCache', () => {
   })
 })
 
+describe('a draft whose references are over the limit', () => {
+  const id = 'idList1AAAAA'
+  const target = { id, text: 'x'.repeat(MAX_ENTRY_REFERENCE_COST / 4) }
+  const using = (count: number) => ({ contributors: Array.from({ length: count }, () => id) })
+  const cache: ReferenceCache = new Map()
+  storeReferences(cache, 'main', new Map([[id, target]]), 0)
+
+  it('gets no targets, and is not left loading, until enough of them are removed', () => {
+    const over = applyReferenceCache(schema, using(4), 'main', cache)
+    expect(over.resolvedValue.contributors).toEqual([null, null, null, null])
+    expect(over.loadingState.contributors).toEqual([false, false, false, false])
+
+    const within = applyReferenceCache(schema, using(3), 'main', cache)
+    expect(within.resolvedValue.contributors).toEqual([target, target, target])
+  })
+
+  it('is asked for again when the entry is next opened, as its targets may be smaller by then', () => {
+    const reopened: ReferenceCache = new Map([...cache].map(([key, entry]) => [key, { ...entry }]))
+    expect(idsToFetch(schema, using(4), 'main', reopened, 0)).toEqual([])
+    expireReferences(reopened)
+    expect(idsToFetch(schema, using(4), 'main', reopened, 0)).toEqual([id])
+  })
+
+  it('asks for nothing when there are too many to hold, whatever they turn out to be', () => {
+    const many = { contributors: Array.from({ length: 9_000 }, (_, i) => i).map(uncachedId) }
+    expect(idsToFetch(schema, many, 'main', new Map(), 0)).toEqual([])
+    const some = { contributors: many.contributors.slice(0, 500) }
+    expect(idsToFetch(schema, some, 'main', new Map(), 0)).toHaveLength(500)
+  })
+})
+
 describe('fetchReferences', () => {
   let mockClient: MockApiClient
 
@@ -351,6 +388,42 @@ describe('fetchReferences', () => {
         ['idBAAAAAAAAA', null],
       ]),
     )
+  })
+
+  it('stops asking once the targets are more than one entry may hold', async () => {
+    const large = 'x'.repeat(MAX_ENTRY_REFERENCE_COST / 4)
+    mockClient.content.resolveReferences.mockImplementation(async (_params, { ids }) => ({
+      ok: true,
+      status: 200,
+      data: { resolved: { [ids[0]]: { id: ids[0], text: large } } },
+    }))
+    const ids = Array.from({ length: 1_000 }, (_, i) => uncachedId(i))
+    const cache: ReferenceCache = new Map()
+    storeReferences(cache, 'main', await fetchReferences(ids, 'main'), 0)
+
+    expect(mockClient.content.resolveReferences).toHaveBeenCalledTimes(4)
+    expect(idsToFetch(schema, { contributors: ids }, 'main', cache, 0)).toEqual([])
+  })
+
+  it('takes the draft as over the limit when the endpoint leaves a target out for its size', async () => {
+    const [fits, tooLarge] = ['idList1AAAAA', 'idList2AAAAA']
+    mockClient.content.resolveReferences.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { resolved: { [fits]: person(fits) }, overLimit: [tooLarge] },
+    } satisfies ResolveResult)
+    const cache: ReferenceCache = new Map()
+    storeReferences(cache, 'main', await fetchReferences([fits, tooLarge], 'main'), 0)
+
+    const both = { contributors: [fits, tooLarge] }
+    expect(applyReferenceCache(schema, both, 'main', cache).resolvedValue).toEqual({
+      contributors: [null, null],
+    })
+    // The next edit asks for it again, since it may fit once others are gone.
+    expect(idsToFetch(schema, both, 'main', cache, 0)).toEqual([tooLarge])
+    expect(
+      applyReferenceCache(schema, { contributors: [fits] }, 'main', cache).resolvedValue,
+    ).toEqual({ contributors: [person(fits)] })
   })
 
   it('returns an unavailable target as the endpoint sent it, not as missing', async () => {

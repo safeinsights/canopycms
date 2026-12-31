@@ -646,6 +646,34 @@ describe('useEntryManager', () => {
     expect(ids[1]).toBe(ids[2])
   })
 
+  it('knows an entry over its reference limit until a save brings it under', async () => {
+    const id = mockEntry.contentId
+    mockClient.content.read.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: {
+        format: 'md',
+        data: { title: 'Hi' },
+        body: '',
+        version: 1,
+        referencesOverLimit: true,
+      } as any,
+    })
+    const { result } = renderHook(() => useEntryManager(defaultOptions), { wrapper })
+    expect(result.current.isOverReferenceLimit(id)).toBe(false)
+    await act(() => result.current.loadEntry(mockEntry))
+    expect(result.current.isOverReferenceLimit(id)).toBe(true)
+
+    const save = (data: object) => {
+      mockClient.content.write.mockResolvedValueOnce({ ok: true, status: 200, data: data as any })
+      return act(() => result.current.saveEntry(mockEntry, { title: 'Hi', body: '' }))
+    }
+    await save({ referencesOverLimit: true })
+    expect(result.current.isOverReferenceLimit(id)).toBe(true)
+    await save({})
+    expect(result.current.isOverReferenceLimit(id)).toBe(false)
+  })
+
   it('handles save entry error', async () => {
     mockClient.content.write.mockResolvedValueOnce({
       ok: false,

@@ -3,6 +3,7 @@ import { createApiClient } from '../api/client'
 import type { ApiClient } from './context'
 import { flattenGroupFields } from '../utils/flatten-group-fields'
 import { isValidContentId } from '../paths/validation'
+import { MAX_ENTRY_REFERENCE_COST, referenceCost } from '../utils/reference-budget'
 import { referenceValueId, traverseFields } from '../validation/field-traversal'
 
 /**
@@ -28,12 +29,17 @@ export const MISSING_REFERENCE_TTL_MS = 10_000
 interface ReferenceCacheEntry {
   /** What the endpoint returned for the id, or `null` when it omitted the id. */
   value: unknown
+  /** What each use of it counts towards the limit (`referenceCost`). */
+  cost: number
   /** From then on the id is fetched again; set on storing `null`, and by `expireReferences`. */
   expiresAt?: number
 }
 
 /** Resolved targets keyed by `${branch}:${id}`. */
 export type ReferenceCache = Map<string, ReferenceCacheEntry>
+
+/** What {@link fetchReferences} gives for an id the endpoint left out for its size. */
+const TOO_LARGE = Symbol('too large')
 
 interface ReferenceSlot {
   path: DataPath
@@ -81,7 +87,33 @@ function slotIds(slot: ReferenceSlot): string[] {
   return ids.filter(isValidContentId)
 }
 
-/** The ids in the draft with no fresh cache entry: never fetched, or expired. */
+const isExpired = ({ expiresAt }: ReferenceCacheEntry, now?: number): boolean =>
+  now !== undefined && expiresAt !== undefined && expiresAt <= now
+
+/**
+ * Whether the draft's ids resolve to more than the server would for one entry, each target counted
+ * at every place that uses it. Such a draft gets no targets: the preview would hold them all.
+ * With `now`, an expired target counts as an unknown one, since it may have changed.
+ */
+function isOverLimit(
+  slots: readonly ReferenceSlot[],
+  branch: string,
+  cache: ReferenceCache,
+  now?: number,
+): boolean {
+  const uncached = referenceCost(undefined)
+  let total = 0
+  for (const id of slots.flatMap(slotIds)) {
+    const entry = cache.get(cacheKey(branch, id))
+    total += entry && !isExpired(entry, now) ? entry.cost : uncached
+  }
+  return total > MAX_ENTRY_REFERENCE_COST
+}
+
+/**
+ * The ids in the draft with no fresh cache entry: never fetched, or expired. None when what is
+ * cached, and how many there are, put the draft over the limit.
+ */
 export function idsToFetch(
   fields: EntrySchema,
   value: FormValue,
@@ -90,19 +122,22 @@ export function idsToFetch(
   now: number,
 ): string[] {
   const ids = new Set<string>()
-  for (const slot of referenceSlots(fields, value)) {
+  const slots = referenceSlots(fields, value)
+  if (isOverLimit(slots, branch, cache, now)) return []
+  for (const slot of slots) {
     for (const id of slotIds(slot)) {
       const entry = cache.get(cacheKey(branch, id))
-      if (!entry || (entry.expiresAt !== undefined && entry.expiresAt <= now)) ids.add(id)
+      if (!entry || isExpired(entry, now)) ids.add(id)
     }
   }
   return [...ids]
 }
 
 /**
- * Resolve `ids` in batches of the endpoint's cap. Every requested id is in the result: the
- * endpoint's value, or `null` for an id it omitted. Throws when any batch fails, so a transient
- * error caches nothing and the ids stay pending.
+ * Resolve `ids` in batches of the endpoint's cap, one at a time, stopping once they hold more than
+ * one entry may: cached, those put the draft over the limit. Otherwise every requested id is in the
+ * result: the endpoint's value, or `null` for an id it omitted, or `TOO_LARGE`. Throws when any
+ * batch fails, so a transient error caches nothing and the ids stay pending.
  */
 export async function fetchReferences(
   ids: readonly string[],
@@ -110,28 +145,32 @@ export async function fetchReferences(
   apiClient?: ApiClient,
 ): Promise<Map<string, unknown>> {
   const client = apiClient ?? createApiClient()
-  const batches: string[][] = []
-  for (let i = 0; i < ids.length; i += MAX_IDS_PER_REQUEST) {
-    batches.push(ids.slice(i, i + MAX_IDS_PER_REQUEST))
-  }
-  const responses = await Promise.all(
-    batches.map((batch) => client.content.resolveReferences({ branch }, { ids: batch })),
-  )
-
   const found = new Map<string, unknown>()
-  responses.forEach((response, index) => {
+  let total = 0
+  for (let i = 0; i < ids.length && total <= MAX_ENTRY_REFERENCE_COST; i += MAX_IDS_PER_REQUEST) {
+    const batch = ids.slice(i, i + MAX_IDS_PER_REQUEST)
+    const response = await client.content.resolveReferences({ branch }, { ids: batch })
     if (!response.ok || !response.data) {
       throw new Error(`Resolving references failed with status ${response.status}`)
     }
-    const { resolved } = response.data
-    for (const id of batches[index]) {
-      found.set(id, Object.prototype.hasOwnProperty.call(resolved, id) ? resolved[id] : null)
+    const { resolved, overLimit } = response.data
+    for (const id of batch) {
+      const value = Object.prototype.hasOwnProperty.call(resolved, id) ? resolved[id] : null
+      total += referenceCost(value)
+      found.set(id, value)
     }
-  })
+    for (const id of overLimit ?? []) {
+      total = Infinity
+      found.set(id, TOO_LARGE)
+    }
+  }
   return found
 }
 
-/** Cache what {@link fetchReferences} returned; a missing or omitted id expires after the TTL. */
+/**
+ * Cache what {@link fetchReferences} returned. A missing or omitted id expires after the TTL, and one
+ * left out for its size at once.
+ */
 export function storeReferences(
   cache: ReferenceCache,
   branch: string,
@@ -139,11 +178,17 @@ export function storeReferences(
   now: number,
 ): void {
   for (const [id, value] of found) {
+    if (value === TOO_LARGE) {
+      // Expired at once: it may fit after the next edit, which changes what it is asked for with.
+      cache.set(cacheKey(branch, id), { value: null, cost: Infinity, expiresAt: now })
+      continue
+    }
+    const cost = referenceCost(value)
     cache.set(
       cacheKey(branch, id),
       value === null || isMissingReference(value)
-        ? { value, expiresAt: now + MISSING_REFERENCE_TTL_MS }
-        : { value },
+        ? { value, cost, expiresAt: now + MISSING_REFERENCE_TTL_MS }
+        : { value, cost },
     )
   }
 }
@@ -208,7 +253,7 @@ function setCreating(root: FormValue, path: DataPath, leaf: unknown, source: For
  * The draft as the preview sees it, computed synchronously from the cache.
  *
  * Each id becomes its cached value (the target, or an `unavailable` reference), or `null` while it
- * has none (still resolving, a failed lookup, or a malformed id). A reference the form holds as an
+ * has none (still resolving, a failed lookup, a malformed id, or a draft over the limit). A reference the form holds as an
  * object is the target the entry's read resolved, and passes through as it is, alone or in a list.
  * A list field's array maps element by element, any other non-string element to `null`; anything
  * else is left as the form holds it, as on the server.
@@ -224,17 +269,19 @@ export function applyReferenceCache(
   let resolvedValue = value
   const loadingState: FormValue = {}
   const copies = new WeakSet<object>()
+  const slots = referenceSlots(fields, value)
+  const overLimit = isOverLimit(slots, branch, cache)
 
   const lookup = (id: unknown): { value: unknown; loading: boolean } => {
     if (typeof id !== 'string') {
       return { value: referenceValueId(id) === undefined ? null : id, loading: false }
     }
-    if (!isValidContentId(id)) return { value: null, loading: false }
+    if (overLimit || !isValidContentId(id)) return { value: null, loading: false }
     const entry = cache.get(cacheKey(branch, id))
     return entry ? { value: entry.value, loading: false } : { value: null, loading: true }
   }
 
-  for (const slot of referenceSlots(fields, value)) {
+  for (const slot of slots) {
     if (typeof slot.value === 'string' && slot.value) {
       const { value: target, loading } = lookup(slot.value)
       resolvedValue = setCopied(resolvedValue, slot.path, target, copies)

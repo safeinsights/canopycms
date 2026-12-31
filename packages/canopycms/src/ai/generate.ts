@@ -19,8 +19,9 @@ import {
   extractIdFromFilename,
   type ContentIdIndex,
 } from '../content-id-index'
-import { hasTraversalSequence } from '../paths'
+import { entryLogicalPath, hasTraversalSequence } from '../paths'
 import { getErrorMessage } from '../utils/error'
+import { ReferenceLimitError } from '../utils/reference-budget'
 import { buildResolvedReference } from '../entry-schema'
 import { entryToMarkdown, frontmatterTitle, type ReferenceRendering } from './json-to-markdown'
 import {
@@ -105,7 +106,7 @@ export async function generateAIContent(options: GenerateOptions): Promise<Gener
     idIndex,
     entryLinkUrl,
     seo,
-    resolveTarget: createReferenceTargetResolver(store),
+    resolverFor: createReferenceTargetResolver(store),
   }
 
   const collections = flatSchema.filter(
@@ -299,7 +300,8 @@ interface EntryReadContext {
   idIndex: ContentIdIndex
   entryLinkUrl?: EntryLinkUrlResolver
   seo?: SeoFieldLocation
-  resolveTarget: ReferenceTargetResolver
+  /** The entry's own resolver, by its logical path. */
+  resolverFor: (entry: string) => ReferenceTargetResolver
 }
 
 /** An entry that passed every exclusion; `markdown` is set once it renders. */
@@ -361,7 +363,7 @@ async function collectEntries(
   collection: FlatSchemaItem & { type: 'collection' },
   cleanPath: string,
 ): Promise<PendingEntry[]> {
-  const { store, contentRoot, config, idIndex, entryLinkUrl, seo, resolveTarget } = read
+  const { store, contentRoot, config, idIndex, entryLinkUrl, seo, resolverFor } = read
   const skipNoindex = config?.exclude?.noindex !== false
   const pending: PendingEntry[] = []
 
@@ -385,7 +387,11 @@ async function collectEntries(
       // AI content advertises an entry, so `noindex` leaves it out here as it does the sitemap.
       if (skipNoindex && isNoindexEntry(doc.data, seo)) continue
       const storedData = doc.data
-      doc.data = await resolveReferenceFields(doc.data, entryTypeConfig.schema, resolveTarget)
+      doc.data = await resolveReferenceFields(
+        doc.data,
+        entryTypeConfig.schema,
+        resolverFor(entryLogicalPath(listEntry.collection, listEntry.slug)),
+      )
 
       const aiEntry = docToAIEntry(doc, listEntry.slug, entryTypeName, entryTypeConfig, cleanPath)
 
@@ -406,6 +412,8 @@ async function collectEntries(
         filePath: cleanPath ? `${cleanPath}/${listEntry.slug}.md` : `${listEntry.slug}.md`,
       })
     } catch (err) {
+      // Leaving the entry out would be a silent loss, and one an author can put right.
+      if (err instanceof ReferenceLimitError) throw err
       console.warn(
         `AI content: skipping entry "${listEntry.slug}" in ${collection.logicalPath}:`,
         getErrorMessage(err),

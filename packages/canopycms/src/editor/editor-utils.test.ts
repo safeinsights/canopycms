@@ -729,6 +729,25 @@ describe('buildWritePayload', () => {
     })
   })
 
+  it('sends a resolved reference as its id, at every depth', () => {
+    const schema = [
+      { name: 'author', type: 'reference' as const },
+      {
+        name: 'cards',
+        type: 'object' as const,
+        list: true,
+        fields: [{ name: 'links', type: 'reference' as const, list: true }],
+      },
+    ]
+    const target = (id: string) => ({ id, title: 'Target', slug: 'target' })
+    expect(
+      buildWritePayload(
+        { schema, format: 'json' },
+        { author: target('a'), cards: [{ links: [target('b'), 'c'] }] },
+      ),
+    ).toEqual({ format: 'json', data: { author: 'a', cards: [{ links: ['b', 'c'] }] } })
+  })
+
   it('formats markdown-like payloads and splits body from data', () => {
     expect(
       buildWritePayload({ schema: bodyFields, format: 'mdx' }, { title: 'Hi', content: 'Copy' }),

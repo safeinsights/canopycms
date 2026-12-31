@@ -931,6 +931,7 @@ in `server.ts` and `client.ts`. See
 - `sibling-file.ts` — `readEntrySibling`, `readRegularFile`, `SiblingFileError`
 - `sanitize-href.ts` — `sanitizeHref` for content, `isHttpUrlOrSameOriginPath` for config, `neutralizeImplicitOffOrigin`
 - `editor-path.ts` — `isEditorPath`
+- `reference-budget.ts` — `ReferenceBudget`, `ReferenceReads`, `referenceCost`, `ReferenceLimitError`
 - `request-lists.ts` — `stringListSchema`, `MAX_REQUEST_LIST_ITEMS`
 - `url-prefix.ts` — `joinUrlPrefix`, the single render-time prefix join, plus `isAbsoluteUrl`, `stripTrailingSlashes`, `withTrailingSlash`, `matchTrailingSlash` and `readTrailingSlashEnv` (`CANOPY_TRAILING_SLASH` at build time)
 - `async-mutex.ts` — `withLock` / `withLocks`, the FIFO per-key in-process mutex

@@ -9,7 +9,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { createTestServices, defineCanopyTestConfig } from '../config-test'
 import { flattenSchema, type PathPermission, type RootCollectionConfig } from '../config'
@@ -28,6 +28,7 @@ import { CONTENT_ROUTES } from './content'
 import { REFERENCE_OPTIONS_ROUTES } from './reference-options'
 import { RESOLVE_REFERENCES_ROUTES } from './resolve-references'
 import { mockConsole } from '../test-utils/console-spy'
+import { normalizeReferenceValues } from '../validation/entry-validator'
 
 const personSchema = [
   { name: 'heading', type: 'string' as const, isTitle: true },
@@ -347,6 +348,43 @@ describe('reference resolution applies path ACLs to the referenced entry', () =>
 
     it('resolves every target in full for a reader the rule admits', async () => {
       expectAllowedShape((await readHome(['insiders'])).data)
+    })
+
+    it.each([
+      ['a denied editor', []],
+      ['one who may read every target', ['insiders']],
+    ])('writes the same file whether %s sends targets or ids', async (_who, groups) => {
+      const missing = generateId()
+      const spy = mockConsole()
+      onTestFinished(() => spy.restore())
+      const stored = { ...JSON.parse(await fs.readFile(homeFile, 'utf8')), backup: missing }
+      const original = JSON.stringify(stored, null, 2)
+      const saved = async (sent: (data: Record<string, unknown>) => Record<string, unknown>) => {
+        await fs.writeFile(homeFile, original)
+        const read = await readHome(groups)
+        const res = await CONTENT_ROUTES.write.handler(
+          createCtx(),
+          { user: user(groups) },
+          { branch: BRANCH, path: unsafeAsLogicalPath('content/pages/home') },
+          {
+            format: 'json',
+            data: sent({ ...read.data, heading: 'Edited' }),
+            expectedVersion: read.version,
+          },
+        )
+        expect(res.status).toBe(200)
+        return fs.readFile(homeFile, 'utf8')
+      }
+      const whole = await saved((data) => data)
+      const asIds = await saved((data) => normalizeReferenceValues(pageSchema, data))
+
+      expect(asIds).toBe(whole)
+      expect(JSON.parse(asIds)).toMatchObject({
+        author: agent,
+        related: [alice, agent],
+        embed: plan,
+      })
+      expect(JSON.parse(asIds).backup).toBe(missing)
     })
 
     it('leaves every stored reference id intact when a denied editor saves what they read', async () => {
