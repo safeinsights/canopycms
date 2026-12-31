@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,6 +11,7 @@ import { SystemHealthPanel } from './SystemHealthPanel'
 import type { AdminStatusData, AdminTasksData } from '../../api/admin'
 import type { Task } from '../../task-queue'
 import type { BranchHealthEntry, DuplicateIdScan } from '../../branch-health'
+import type { RecoveredCopy } from '../../recovered-copies'
 import type { BranchHealthData } from '../../api/admin-branch-health'
 import type {
   BaseRefreshReport,
@@ -1836,6 +1837,73 @@ describe('SystemHealthPanel', () => {
       const sync = screen.getByText('Sync failed').closest('[aria-describedby]')
       const syncDetail = document.getElementById(sync?.getAttribute('aria-describedby') ?? '')
       expect(syncDetail?.textContent).toBe('Nothing was pushed.')
+    })
+
+    it('lists the files an interrupted sync left to check, with the ref to read them from', async () => {
+      const copy = (paths: Partial<RecoveredCopy>): RecoveredCopy => ({
+        ref: 'refs/canopy/recovered/1',
+        at: '2026-01-01T00:00:00.000Z',
+        changed: [],
+        deleted: [],
+        unclear: [],
+        matched: 0,
+        ...paths,
+      })
+      const branch = (dirName: string, recoveredCopies: RecoveredCopy[]): BranchHealthEntry => ({
+        dirName,
+        kind: 'healthy',
+        branch: {
+          name: dirName,
+          status: 'editing',
+          access: {},
+          createdBy: 'user-1',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
+        recoveredCopies,
+      })
+      const many = Array.from({ length: 22 }, (_, i) => `content/f${i}.json`)
+      mockClient.admin.branchHealth.mockResolvedValue(
+        mockSuccess({
+          entries: [
+            branch('one', [copy({ deleted: ['content/gone.json'] })]),
+            branch('many', [
+              copy({ changed: many, unclear: ['content/unclear.json'] }),
+              copy({ ref: 'refs/canopy/recovered/2', changed: ['content/f0.json'] }),
+            ]),
+          ],
+          generatedAt: '2026-01-01T00:00:00.000Z',
+        }),
+      )
+      const onClose = vi.fn()
+      renderPanel(onClose)
+      await userEvent.click(screen.getByText('Branches'))
+      const badge = await screen.findByRole('button', { name: '1 file to check' })
+      await userEvent.click(badge)
+      const region = await screen.findByRole('region', { name: 'Files to check' })
+      expect(region.textContent).toContain('refs/canopy/recovered/1')
+      expect(
+        within(region).getByRole('list', { name: 'Deletions that were undone' }).textContent,
+      ).toBe('content/gone.json')
+      // The panel around it stays open, wherever in the popover the key is pressed.
+      const closesAlone = async (inside: HTMLElement) => {
+        act(() => inside.focus())
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() =>
+          expect(screen.queryByRole('region', { name: 'Files to check' })).toBeNull(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+        await waitFor(() => expect(document.activeElement).toBe(badge))
+      }
+      await closesAlone(region)
+      await userEvent.click(badge)
+      await closesAlone(await screen.findByRole('button', { name: 'Copy reference' }))
+
+      // One file in two copies is one file, and no group hides another.
+      await userEvent.click(screen.getByRole('button', { name: '23 files to check' }))
+      expect((await screen.findByText(/^and 2 more/)).textContent).toContain('commit message')
+      expect(screen.getByText('content/unclear.json')).toBeTruthy()
+      expect(screen.queryByText('content/f20.json')).toBeNull()
     })
 
     it('reaches the rebase failure by keyboard: a named focusable icon described by the message', async () => {

@@ -29,6 +29,7 @@ import { BASE_UPDATE_GIVE_UP_MS } from '../base-update'
 import { branchProvisioningLockName, tryAcquireProvisioningLock } from '../utils/provisioning-lock'
 import type { BranchPolicyDescription } from './branch-policy'
 import { CmsWorker, createLocalWorker } from './cms-worker'
+import { clearRebaseMarker } from './rebase-recovery'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1298,6 +1299,8 @@ describe('CmsWorker rebaseActiveBranches', () => {
 
       const worker = makeWorker(tmpDir)
       await runRebase(worker) // first cycle: records the failure
+      // Else the next cycle waits for the lock to age, to delete it (rebase-recovery.ts).
+      await clearRebaseMarker(setup.branchPath)
 
       const writeSpy = vi.spyOn(BranchMetadataFileManager.prototype, 'update')
       await runRebase(worker) // second cycle: same failure, well within 1h
@@ -1314,6 +1317,8 @@ describe('CmsWorker rebaseActiveBranches', () => {
 
       const worker = makeWorker(tmpDir)
       await runRebase(worker) // first cycle: records the real failure message
+      // Else the next cycle waits for the lock to age, to delete it (rebase-recovery.ts).
+      await clearRebaseMarker(setup.branchPath)
 
       const firstMeta = await readMeta(setup.branchPath)
       const message = firstMeta?.rebaseFailure?.message

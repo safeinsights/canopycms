@@ -37,7 +37,7 @@ import {
 import { sweepArchivedBranches } from './archived-sweep'
 import { setConflictsStatuses } from './conflicts-status'
 import { hasPendingHistoryRewrite, recordSeenOnGitHub } from './history-rewrite'
-import { runRebaseCycle, type RebaseContext } from './rebase'
+import { recoverInterruptedRebases, runRebaseCycle, type RebaseContext } from './rebase'
 import { describeMove, type GitHubGatewayHealth } from './github-gateway'
 import { fetchGitHubIntoRemoteGit, pushToGitHub } from './github-transfer'
 import { cleanupOldTasks } from '../task-queue/cms-task-queue'
@@ -647,6 +647,12 @@ export async function syncGit(ctx: GitSyncContext): Promise<void> {
       await repairBranchDirResidue(ctx)
     } catch (err) {
       workerLogWarn(`Branch directory residue repair failed: ${getErrorMessage(err)}`)
+    }
+    // Ahead of the cones, which wait for it.
+    try {
+      await recoverInterruptedRebases(ctx)
+    } catch (err) {
+      workerLogWarn(`Interrupted-rebase recovery failed: ${getErrorMessage(err)}`)
     }
     try {
       await reapplySparseCones(ctx)

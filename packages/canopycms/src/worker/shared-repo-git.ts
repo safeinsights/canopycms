@@ -165,19 +165,21 @@ function gitDirOf(repoPath: string, kind: SharedRepoKind): string {
  * tree is named too, which also overrides `core.worktree`.
  *
  * `options` are the caller's own (`timeout`, `abort`), applied under the pins. The child env is
- * `gitChildEnv`'s: every shared-repository operation is local.
+ * `gitChildEnv`'s, every shared-repository operation being local, with `env` for an index apart from
+ * the repository's own.
  */
 export function sharedRepoGit(
   repoPath: string,
   kind: SharedRepoKind,
   options: Pick<GitClientOptions, 'timeout' | 'abort'> = {},
+  env: { GIT_INDEX_FILE?: string } = {},
 ): SimpleGit {
   const absolute = path.resolve(repoPath)
   return createGit({
     ...options,
     ...sharedRepoGitOptions(kind),
     baseDir: absolute,
-    env: sharedRepoEnv(absolute, kind),
+    env: { ...sharedRepoEnv(absolute, kind), ...env },
   })
 }
 
@@ -220,6 +222,11 @@ function sharedRepoEnv(absolute: string, kind: SharedRepoKind): Record<string, s
     // A missing object would otherwise be fetched from a promisor remote the config names, by
     // that remote's own upload-pack command (git 2.45+; older git ignores it).
     GIT_NO_LAZY_FETCH: '1',
+    // `git status` would lock the index to store the file times it read, and a worker killed then
+    // leaves a lock that a cut-off merge's can't be told from. Without it git reads again, each time,
+    // every file as new as the index or with other times than it has, until a commit or merge
+    // stores them.
+    GIT_OPTIONAL_LOCKS: '0',
   })
 }
 
@@ -370,10 +377,24 @@ function unreadableConfig(
 }
 
 /** A clone whose index git could not list. */
-function unreadableIndex(clone: string, err: unknown): SharedRepoRefusalError {
-  return new SharedRepoRefusalError(
-    `Refusing to run git in ${clone}: git could not list its index (${getErrorMessage(err).trim()}).`,
-  )
+export class UnreadableIndexError extends SharedRepoRefusalError {
+  constructor(
+    readonly clone: string,
+    err: unknown,
+  ) {
+    super(
+      `Refusing to run git in ${clone}: git could not list its index (${getErrorMessage(err).trim()}).`,
+    )
+    this.name = 'UnreadableIndexError'
+  }
+
+  /** For a clone whose recovery from an interrupted rebase makes a new index (rebase-recovery.ts). */
+  get remedyMidRebase(): string {
+    return (
+      `To fix it, ${RUN_FIX_AS_THE_WORKER}: rm ${shellQuote(path.join(this.clone, '.git', 'index'))}. ` +
+      `The next sync makes a new one and recovers the branch`
+    )
+  }
 }
 
 async function pathExists(file: string): Promise<boolean> {
@@ -481,7 +502,7 @@ async function assertNoSubmodules(
       '-z',
     ])
   } catch (err: unknown) {
-    throw unreadableIndex(clone, err)
+    throw new UnreadableIndexError(clone, err)
   }
   const gitlinks = listing
     .split('\0')

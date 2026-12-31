@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import type { SimpleGit } from 'simple-git'
 
 import {
@@ -23,12 +25,22 @@ import { SYNC_PR_COMMENTS_ACTION } from '../pr-comments'
 import { enqueueTask } from '../task-queue/cms-task-queue'
 import type { BranchMetadata } from '../types'
 import { getErrorMessage } from '../utils/error'
+import { filePathExists } from '../utils/fs'
 import { isCanopyInternalPath } from '../utils/git'
+import {
+  MERGE_MARKER,
+  clearSyncMarker,
+  readSyncMarker,
+  writeSyncMarker,
+  type SyncMarker,
+} from '../utils/sync-marker'
 import { publishesBranch, type BranchPolicyDescription } from './branch-policy'
 import {
   buildRekey,
   commitMerge,
   commitsApart,
+  contains,
+  holdsCommit,
   isCleanMergeOf,
   planMerge,
   publishPlainToLocalRemote,
@@ -38,6 +50,7 @@ import { listPaths, readIncomingCanopyState, writtenCanopyStateReason } from './
 import { enqueueGitHubPush, readPublishedSha, recordSeenOnGitHub } from './history-rewrite'
 import { workerLog, workerLogWarn } from './log'
 import { decidePublish } from './publish-decision'
+import { FreshGitLockError, recoverUpdate } from './rebase-recovery'
 import {
   SHARED_REPO_STATUS_ARGS,
   assertNoIncomingSubmodules,
@@ -450,7 +463,7 @@ async function fastForward(
   if (await lockLost()) return { kind: 'wait' }
   if (await changesWhatWasReviewed(ctx, args, from, to)) await returnToReview(ctx, args)
   try {
-    await moveClone(git, branchPath, to)
+    await moveClone(args, to)
   } catch (err) {
     if (!overwritesSaves(err)) throw err
     workerLog(`  ${branchDir}: local changes overlap commits from GitHub, which wait for a submit`)
@@ -495,7 +508,7 @@ async function rekeyTakenIn(
   if (built === null) return null
   const { sha } = built
   // A re-key the clone can't move to stays unpublished; the commits come in once the saves do.
-  if (args.dirty && (await savesMeet(git, head, sha))) return null
+  if (args.dirty && (await savesMeet(git, head, sha)).length > 0) return null
   if (published !== null && !(await contains(git, sha, published))) return null
   const refused = await refuseIncoming(args, head, sha)
   if (refused) return refused
@@ -509,7 +522,7 @@ async function rekeyTakenIn(
   await enqueueGitHubPush(ctx, branchRef, gatewayPolicy)
   if (await lockLost()) return { kind: 'wait' }
   try {
-    await moveClone(git, branchPath, sha)
+    await moveClone(args, sha)
   } catch (err) {
     if (!overwritesSaves(err)) throw err
     // Unreached: `savesMeet` looked under the content-write lock this cycle still holds.
@@ -547,57 +560,104 @@ function rekeyOf(
 }
 
 /**
- * Whether the clone's saves (changes, deletions, new files) touch a path `from..to` changes: the
- * clone can't move to `to` until they are committed, and that commit merges against `from`'s keys.
+ * The clone's saves (changes, deletions, new files) at a path `from..to` changes, or above or under
+ * one: the clone can't move to `to` until they are committed, and that commit merges against
+ * `from`'s keys.
  */
-async function savesMeet(git: SimpleGit, from: string, to: string): Promise<boolean> {
+async function savesMeet(git: SimpleGit, from: string, to: string): Promise<string[]> {
   const saved = new Set(
-    (await git.status([...SHARED_REPO_STATUS_ARGS])).files.flatMap((f) =>
-      f.from ? [f.path, f.from] : [f.path],
-    ),
+    (await git.status([...SHARED_REPO_STATUS_ARGS])).files
+      .flatMap((f) => (f.from ? [f.path, f.from] : [f.path]))
+      .filter((file) => !isCanopyInternalPath(file)),
   )
-  const changed = (
-    await git.raw(['diff-tree', '-r', '-z', '--name-only', '--end-of-options', from, to])
+  if (saved.size === 0) return []
+  const changed = new Set(
+    (await git.raw(['diff-tree', '-r', '-z', '--name-only', '--end-of-options', from, to]))
+      .split('\0')
+      .filter(Boolean),
   )
-    .split('\0')
-    .filter(Boolean)
-  return changed.some((file) => saved.has(file))
+  const above = (file: string) =>
+    file.split('/').flatMap((_, i, parts) => (i === 0 ? [] : [parts.slice(0, i).join('/')]))
+  const aboveChanged = new Set([...changed].flatMap(above))
+  return [...saved].filter(
+    (file) =>
+      changed.has(file) || aboveChanged.has(file) || above(file).some((dir) => changed.has(dir)),
+  )
 }
 
-/** A move of the clone refused for saves it would overwrite, as git refuses a changed file. */
+/** A move of the clone refused for saves it would overwrite. */
 class SavesInTheWay extends Error {}
 
-/** Whether `err` is a move refused for the clone's saves: git's own refusal, or {@link moveClone}'s. */
+/** Git's refusals over files in the way, ahead of its first write. */
+const REFUSED_FOR_FILES = /would be overwritten|would lose untracked files|unmerged files/
+/** Its refusal over other work left open, ahead of its first write too: no submit ends that. */
+const REFUSED_FOR_OPEN_WORK = /(MERGE|CHERRY_PICK)_HEAD exists/
+/** Git's message for an index another git has locked, ahead of its first write too. */
+const REFUSED_FOR_LOCK = /index\.lock': File exists/
+
+/** Whether `err` is a move refused for the clone's saves: {@link moveClone}'s refusal, or git's own. */
 const overwritesSaves = (err: unknown): boolean =>
-  err instanceof SavesInTheWay || /would be overwritten/.test(getErrorMessage(err))
+  err instanceof SavesInTheWay || REFUSED_FOR_FILES.test(getErrorMessage(err))
 
 /**
  * Fast-forward the clone to `to`. The caches' markers move after it, as for any bulk mutation, and
  * before it too: nothing repairs a marker lost after the move, as the next cycle sees a clone in
- * step, and the earlier bump leaves only a read racing the move able to stamp the old tree. Git
- * refuses to move over a saved change to a file the commits change, but writes a file deleted in
- * the working tree back: an entry the editor deleted, or a renamed entry's old path. So a move over
- * such a deletion is refused here alike ({@link SavesInTheWay}), until the deletion is submitted.
+ * step, and the earlier bump leaves only a read racing the move able to stamp the old tree.
+ *
+ * Refused while a save meets what the move changes ({@link SavesInTheWay}), until it is submitted.
+ * Git refuses most of these itself, but writes a deleted file back; and the recovery of a move cut
+ * off (rebase-recovery.ts), which the marker written here asks for, takes any such save for one made
+ * since. A git that fails part-way leaves the same half-moved tree, so it is recovered at once.
  */
-async function moveClone(git: SimpleGit, branchPath: string, to: string): Promise<void> {
-  const deleted = (await git.status([...SHARED_REPO_STATUS_ARGS])).files.flatMap((f) => [
-    ...(f.working_dir === 'D' || f.index === 'D' ? [f.path] : []),
-    ...(f.from ? [f.from] : []),
-  ])
-  if (deleted.some((file) => !isCanopyInternalPath(file))) {
-    const changed = new Set(
-      (await git.raw(['diff-tree', '-r', '-z', '--name-only', '--end-of-options', 'HEAD', to]))
-        .split('\0')
-        .filter(Boolean),
+async function moveClone(
+  { git, branchPath, branchDir, branchRef, lockLost }: GitHubCommitsArgs,
+  to: string,
+): Promise<void> {
+  const tip = (await git.revparse(['HEAD'])).trim()
+  const met = await savesMeet(git, tip, to)
+  if (met.length > 0) throw new SavesInTheWay(`saves are in the way: ${listPaths(met)}`)
+  // A marker beside a merge begun by hand would have the recovery end that merge too.
+  if (await filePathExists(path.join(branchPath, '.git', 'MERGE_HEAD'))) {
+    throw new Error(
+      'a merge begun by hand in this clone is unfinished (.git/MERGE_HEAD exists), so no commits can come in. ' +
+        'Finish it, or end it with `git merge --abort`',
     )
-    const lost = deleted.filter((file) => changed.has(file) && !isCanopyInternalPath(file))
-    if (lost.length > 0) {
-      throw new SavesInTheWay(`saved deletions would be brought back: ${listPaths(lost)}`)
-    }
   }
   await invalidateBranchContentCaches(branchPath)
-  await git.raw(['merge', '--ff-only', '--end-of-options', to])
-  await invalidateBranchContentCaches(branchPath)
+  const marker: SyncMarker = { branch: branchRef, tip, onto: to }
+  await writeSyncMarker(branchPath, MERGE_MARKER, marker)
+  try {
+    await git.raw(['merge', '--ff-only', '--end-of-options', to])
+    await clearMergeMarker(branchPath, marker)
+  } catch (err) {
+    const message = getErrorMessage(err)
+    if (REFUSED_FOR_FILES.test(message) || REFUSED_FOR_OPEN_WORK.test(message)) {
+      await clearMergeMarker(branchPath, marker)
+      throw err
+    }
+    // Over a lock git wrote nothing either, but one that a killed git left goes only this way.
+    await recoverUpdate(git, branchPath, async () => !(await lockLost())).catch(
+      async (recoverErr: unknown) => {
+        if (REFUSED_FOR_LOCK.test(message) && recoverErr instanceof FreshGitLockError) {
+          return clearMergeMarker(branchPath, marker)
+        }
+        workerLogWarn(
+          `  ${branchDir}: left half moved for the next sync to recover: ${getErrorMessage(recoverErr)}`,
+        )
+      },
+    )
+    throw err
+  } finally {
+    await invalidateBranchContentCaches(branchPath)
+  }
+}
+
+/** Past a lost lock, the marker can be another run's by now. */
+async function clearMergeMarker(branchPath: string, ours: SyncMarker): Promise<void> {
+  const now = await readSyncMarker(branchPath, MERGE_MARKER)
+  if (now?.tip === ours.tip && now.onto === ours.onto) {
+    await clearSyncMarker(branchPath, MERGE_MARKER)
+  }
 }
 
 /**
@@ -696,7 +756,7 @@ export async function mergeIntoBranch(
   // `catchUpWithPublished`.
   if (await lockLost()) return { kind: 'wait' }
   try {
-    await moveClone(git, branchPath, sha)
+    await moveClone(args, sha)
   } catch (err) {
     if (!overwritesSaves(err)) throw err
     // Callers move a clean tree. Published, the next cycle catches up with it once the saves are
@@ -718,33 +778,6 @@ export async function mergeIntoBranch(
       : `  ${branchDir}: merged ${other.slice(0, 7)}`,
   )
   return { kind: 'merged', keptEntries }
-}
-
-/**
- * Whether this clone holds `sha`, on git's word for it. A git that exits non-zero in silence
- * answers nothing at all, which simple-git resolves empty, and that throws. Git says the same of a commit in a pack it
- * can't read, so a caller that acts on "no" reads the history too, as `rewrittenFrom` does.
- */
-async function holdsCommit(git: SimpleGit, sha: string): Promise<boolean> {
-  let found: string
-  try {
-    found = await git.raw(['rev-parse', '--verify', '--end-of-options', `${sha}^{commit}`])
-  } catch (err) {
-    if (/Needed a single revision/.test(getErrorMessage(err))) return false
-    throw err
-  }
-  if (found.trim() === '') throw new Error(`No answer looking for ${sha}`)
-  return true
-}
-
-/**
- * Whether `commit` contains `ancestor`. A commit this clone does not hold counts as no. Any other
- * failure throws, since it says nothing about either commit, and the caller's catch retries next
- * cycle: read as no, it would report a rewrite that never happened.
- */
-export async function contains(git: SimpleGit, commit: string, ancestor: string): Promise<boolean> {
-  if (!(await holdsCommit(git, commit)) || !(await holdsCommit(git, ancestor))) return false
-  return (await commitsApart(git, ancestor, commit)).onlyA === 0
 }
 
 /**

@@ -23,6 +23,7 @@ import {
   mockConsole,
   type MockConsole,
 } from '../test-utils'
+import { TreeMidSyncError } from '../utils/sync-marker'
 
 const BRANCH = 'content/spring'
 const owner: ApiRequest = { user: { type: 'authenticated', userId: 'u1', groups: [] } }
@@ -286,6 +287,29 @@ describe('POST /:branch/update-from-base', () => {
       expect(runBaseUpdateNow).toHaveBeenCalledTimes(1)
       expect(res.data?.requestedAt).not.toBe(requestedAt)
       expect(res.data?.branch.lastBaseUpdate?.outcome).toBe('conflicts')
+    })
+
+    it('recovers a branch an earlier run died in, where no worker will', async () => {
+      const attempts = (mode: 'dev' | 'prod') => {
+        let recovered = false
+        return {
+          mode,
+          commitSavedWork: async () => {
+            if (!recovered) throw new TreeMidSyncError()
+            return true
+          },
+          runBaseUpdateNow: async (context: BranchContext) => {
+            recovered = true
+            return context.branch.baseUpdateRequestedAt ? answerNow('merged')(context) : 'answered'
+          },
+        }
+      }
+      const inDev = await request(await branchWith(), attempts('dev'))
+      expect(inDev.res.status).toBe(202)
+      expect(inDev.commitSavedWork).toHaveBeenCalledTimes(2)
+      const inProd = await request(await branchWith(), attempts('prod'))
+      expect(inProd.res.status).toBe(409)
+      expect(inProd.runBaseUpdateNow).not.toHaveBeenCalled()
     })
 
     it('says to try again in a moment when a lock held the merge back', async () => {
