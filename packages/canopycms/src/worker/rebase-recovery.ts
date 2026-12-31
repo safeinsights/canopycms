@@ -8,7 +8,6 @@ import {
   holdsWork,
   listRecoveredCopies,
   recoveredCopyMessage,
-  type RecoveredFiles,
 } from '../recovered-copies'
 import { isUnlinkedWithin, openRegularFile } from '../utils/contained-file'
 import { isNotFoundError } from '../utils/error'
@@ -25,6 +24,14 @@ import {
 } from '../utils/sync-marker'
 import { contains } from './branch-merge'
 import { workerLogWarn } from './log'
+import {
+  isInside,
+  sortAfterMerge,
+  sortAfterRebase,
+  type MergeProgress,
+  type SortedDifferences,
+  type TreeChange,
+} from './recovery-sorting'
 import { SHARED_REPO_STATUS_ARGS, assertSharedRepoConfig, sharedRepoGit } from './shared-repo-git'
 import { currentCone } from './sparse-cone'
 
@@ -43,6 +50,8 @@ import { currentCone } from './sparse-cone'
  * ref. **It writes only paths that differ between the two commits**, none of which held a save when
  * it began (github-commits.ts `moveClone`), but for removing what lies outside a sparse clone's
  * cone. So anything else is a person's, saved before or since, and stays where it is.
+ *
+ * Which files are put back, kept or listed: recovery-sorting.ts, a function for each kind of update.
  */
 
 /** How old a lock file of git's must be for no running git to own it. @internal For tests. */
@@ -141,8 +150,8 @@ export async function recoverUpdate(
   const tip = await objectAt(git, `${ref}^{commit}`)
   if (tip === null) throw new Error(`git cannot read ${ref}`)
   if (tip === marker.tip) {
-    const touched = await diffTrees(git, tip, onto)
-    await putTreeBack(git, branchPath, { branch, ref, tip, old: null, onto, touched }, locksHeld)
+    const writes = await diffTrees(git, tip, onto)
+    await putTreeBack(git, branchPath, { kind: 'merge', branch, ref, tip, writes }, locksHeld)
   } else if (await contains(git, ref, onto)) {
     const gitDir = path.join(branchPath, '.git')
     const gitLocks = await findLeftoverLocks(gitDir, ref)
@@ -204,10 +213,12 @@ async function putTreeBack(
   const gitDir = path.join(branchPath, '.git')
   const assertMayChange = () => assertHeld(locksHeld)
   const gitLocks = await findLeftoverLocks(gitDir, update.ref)
-  if ((await readRebaseMarker(branchPath)) === null && update.old && update.onto) {
-    await assertMayChange()
+  if (update.kind === 'rebase' && (await readRebaseMarker(branchPath)) === null) {
     const { branch, old, onto } = update
-    await writeRebaseMarker(branchPath, { branch, tip: old, onto })
+    if (old && onto) {
+      await assertMayChange()
+      await writeRebaseMarker(branchPath, { branch, tip: old, onto })
+    }
   }
 
   // A killed run can leave it behind.
@@ -271,19 +282,29 @@ export async function expireRecoveredCopies(git: SimpleGit, branchPath: string):
   }
 }
 
-interface InterruptedUpdate {
+interface OnBranch {
   branch: string
   ref: string
   /** Where the branch stands, which recovery keeps. */
   tip: string
+}
+
+interface InterruptedRebase extends OnBranch {
+  kind: 'rebase'
   /** The branch's commit before the rebase, and the one it goes onto, where known. */
   old: string | null
   onto: string | null
-  /** The only paths a merge can have changed, as it found them and leaves them. Null for a rebase. */
-  touched: readonly TreeChange[] | null
 }
 
-async function identifyRebase(git: SimpleGit, branchPath: string): Promise<InterruptedUpdate> {
+interface InterruptedMerge extends OnBranch {
+  kind: 'merge'
+  /** What it writes: each path that differs between the branch and where it was going. */
+  writes: readonly TreeChange[]
+}
+
+type InterruptedUpdate = InterruptedRebase | InterruptedMerge
+
+async function identifyRebase(git: SimpleGit, branchPath: string): Promise<InterruptedRebase> {
   const marker = await readRebaseMarker(branchPath)
   const state = await readStateFile(branchPath, 'head-name')
   const branch =
@@ -306,7 +327,7 @@ async function identifyRebase(git: SimpleGit, branchPath: string): Promise<Inter
     return commit ?? null
   }
   const old = await known('orig-head', marker?.tip)
-  return { branch, ref, tip, old, onto: await known('onto', marker?.onto), touched: null }
+  return { kind: 'rebase', branch, ref, tip, old, onto: await known('onto', marker?.onto) }
 }
 
 interface RecoveryPlan {
@@ -323,9 +344,30 @@ interface RecoveryPlan {
   sorted: SortedDifferences
 }
 
+/** Git's own index as it left it. */
+interface GitsIndex {
+  /** Each `mode blob stage`, tab, path. */
+  entries: readonly string[]
+  /** The paths left out of a sparse clone, so never on disk. */
+  leftOut: ReadonlySet<string>
+}
+
+async function readGitsIndex(git: SimpleGit): Promise<GitsIndex> {
+  const entries = (await git.raw(['ls-files', '-s', '-z'])).split('\0').filter(Boolean)
+  // `S`, a space, path.
+  const tagged = (await git.raw(['ls-files', '-t', '-z'])).split('\0')
+  return {
+    entries,
+    leftOut: new Set(tagged.filter((l) => l.startsWith('S ')).map((l) => l.slice(2))),
+  }
+}
+
+const pathOf = (entry: string) => entry.slice(entry.indexOf('\t') + 1)
+
 /**
  * Compare what is on disk with the branch, through two indexes of its own: git's stays as it is, the
- * record of what git had done.
+ * record of what git had done. In steps: stage the disk, sort how it differs from the branch, add
+ * the files git had brought that are gone, and leave what is kept out of the move.
  */
 async function planRecovery(
   git: SimpleGit,
@@ -334,67 +376,39 @@ async function planRecovery(
   disk: { file: string; git: SimpleGit },
   { wanted, indexLocked }: { wanted: SimpleGit; indexLocked: boolean },
 ): Promise<RecoveryPlan> {
-  const { tip, onto, touched } = update
-  const touchedPaths = touched && new Set(touched.map(({ file }) => file))
-  const indexed = (await git.raw(['ls-files', '-s', '-z'])).split('\0').filter(Boolean)
-  const versions = await gitsVersions(git, update, indexed)
-  const found = await stageDisk(git, branchPath, disk, tip, versions, indexed.length > 0)
-
-  // What git had put on disk of the base's or the replay's: the next sync brings a missing one
-  // back, over its deletion.
-  const onDisk = new Set((await disk.git.raw(['ls-files', '-z'])).split('\0'))
-  // `S`, a space, path: left out of a sparse clone, so never on disk.
-  const leftOut = new Set((await git.raw(['ls-files', '-t', '-z'])).split('\0'))
-  const inTip = new Set((await git.raw(['ls-tree', '-r', '-z', '--name-only', tip])).split('\0'))
-  const brought = indexed
-    .filter((entry) => /^100\d+ \w+ 0\t|^120000 \w+ 0\t/.test(entry))
-    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
-    .filter((f) => !inTip.has(f) && !leftOut.has(`S ${f}`) && !isCanopyInternalPath(f))
-    .filter((f) => touchedPaths === null || touchedPaths.has(f))
-  const gone = brought.filter((file) => !onDisk.has(file))
+  const { tip } = update
+  const index = await readGitsIndex(git)
+  const versions = await gitsVersions(git, update, index)
+  const found = await stageDisk(git, branchPath, disk, tip, versions, index.entries.length > 0)
+  const differing = await diffTrees(git, tip, found)
   const earlier = await listRecoveredCopies(branchPath, git)
   const ranBefore = earlier.some(({ ref }) => ref.endsWith(`-${tip}`))
 
-  const pathsMissing = (changes: readonly TreeChange[]) =>
-    new Set(changes.filter(({ to }) => to === '').map(({ file }) => file))
-  const differing = await diffTrees(git, tip, found)
-  // A merge writes its index once every file is done. Until then, and where an earlier recovery was
-  // cut off too, any path it touches can be missing by git's hand, which removes before it writes.
-  const inGitsIndex = new Set(indexed)
-  const mergeIsWritten = (changes: readonly TreeChange[]) =>
-    !ranBefore &&
-    changes.every(({ file, from, to }) =>
-      to === '' ? !inGitsIndex.has(`${from} 0\t${file}`) : inGitsIndex.has(`${to} 0\t${file}`),
-    )
-  const cone = touched && (await currentCone(git))
-  const sorted = sortDifferences(differing, {
-    versions,
-    checkedOut: touched ? mergeIsWritten(touched) : (await readCloneRef(branchPath)) === null,
-    inIndex: new Set(indexed.map((entry) => entry.slice(entry.indexOf('\t') + 1))),
-    mayRemove:
-      touchedPaths ?? (onto === null ? null : pathsMissing(await diffTrees(git, tip, onto))),
-    onlyTouched: touchedPaths && {
-      paths: touchedPaths,
-      isOutsideCone: (file) => cone !== null && !isInCone(file, cone),
-    },
-  })
+  const sorted =
+    update.kind === 'merge'
+      ? sortAfterMerge(differing, await mergeProgress(git, update, index, ranBefore))
+      : sortAfterRebase(differing, {
+          versions,
+          detached: (await readCloneRef(branchPath)) === null,
+          inIndex: new Set(index.entries.map(pathOf)),
+          ontoLacks: await pathsOntoLacks(git, update),
+        })
+
+  const brought = await broughtByGit(git, update, index)
+  const onDisk = new Set((await disk.git.raw(['ls-files', '-z'])).split('\0'))
+  const gone = brought.filter((file) => !onDisk.has(file))
   // An earlier run that got past its tree step left none. One cut off in it, or a git killed under
   // its index's lock, as in an abort, can have removed some.
   if (!ranBefore || gone.length < brought.length) {
     ;(indexLocked || ranBefore ? sorted.unclear : sorted.deleted).push(...gone)
   }
-  // The copy holds only the commit a nested repository is at, none of its files.
-  const changed = new Set(sorted.changed)
-  const nested = differing.find(({ file, to }) => to.startsWith('160000 ') && changed.has(file))
-  if (nested !== undefined) {
-    throw new Error(`${escapeForLog(nested.file)} is a git repository of its own; move it away`)
-  }
+  assertNoneIsRepository(differing, sorted.changed)
 
   await wanted.raw(['read-tree', tip])
   await removeCanopyState(wanted)
   for (const some of chunked(sorted.kept)) {
-    for (const index of [disk.git, wanted]) {
-      await index.raw(['update-index', '--force-remove', '--', ...some])
+    for (const either of [disk.git, wanted]) {
+      await either.raw(['update-index', '--force-remove', '--', ...some])
     }
   }
   const from = (await disk.git.raw(['write-tree'])).trim()
@@ -402,75 +416,72 @@ async function planRecovery(
   return { found, from, to, changes: from !== to || gone.length > 0, sorted }
 }
 
-/** What git had done when it stopped. */
-interface GitsProgress {
-  /** Each path's mode and blob in every commit and index of the rebase but the branch's own. */
-  versions: ReadonlyMap<string, ReadonlySet<string>>
-  /** Its checkout of the base is done and its index written. In a rebase, HEAD is then detached. */
-  checkedOut: boolean
-  /** Empty when git's index is gone. */
-  inIndex: ReadonlySet<string>
-  /** The branch's paths that git can have removed before then. Null: unknown. */
-  mayRemove: ReadonlySet<string> | null
-  /** For a merge: what it touches, all else being a person's. */
-  onlyTouched?: {
-    paths: ReadonlySet<string>
-    /** Git removes a file there from disk, touched or not. */
-    isOutsideCone: (file: string) => boolean
-  } | null
+/** What git had done of a merge. `ranBefore`: an earlier recovery can have removed files too. */
+async function mergeProgress(
+  git: SimpleGit,
+  { writes }: InterruptedMerge,
+  { entries }: GitsIndex,
+  ranBefore: boolean,
+): Promise<MergeProgress> {
+  const indexed = new Set(entries)
+  const isWritten = ({ file, from, to }: TreeChange) =>
+    to === '' ? !indexed.has(`${from} 0\t${file}`) : indexed.has(`${to} 0\t${file}`)
+  const cone = await currentCone(git)
+  return {
+    target: new Map(writes.map(({ file, to }) => [file, to])),
+    filesDone: !ranBefore && entries.length > 0 && writes.every(isWritten),
+    inIndex: new Set(entries.map(pathOf)),
+    isOutsideCone: (file) => cone !== null && !isInCone(file, cone),
+  }
 }
 
-interface SortedDifferences extends Omit<RecoveredFiles, 'at' | 'matched'> {
-  /** As some version git had of them: its own work. */
-  matched: string[]
-  /** New files, and all that a merge does not touch, which stay. */
-  kept: string[]
+/** The branch's paths that the base of a rebase has none for. Null: the base is not known. */
+async function pathsOntoLacks(
+  git: SimpleGit,
+  { tip, onto }: InterruptedRebase,
+): Promise<ReadonlySet<string> | null> {
+  if (onto === null) return null
+  const changes = await diffTrees(git, tip, onto)
+  return new Set(changes.filter(({ to }) => to === '').map(({ file }) => file))
 }
 
 /**
- * Sort how the disk differs from the branch by what a person may have to look at. Pure. Everything
- * but `kept` goes back to the branch's version.
- * @internal Exported for tests.
+ * The new files git had put on disk, of the base's or the replay's. The next sync brings a missing
+ * one back, over its deletion.
  */
-export function sortDifferences(
-  differing: readonly TreeChange[],
-  { versions, checkedOut, inIndex, mayRemove, onlyTouched }: GitsProgress,
-): SortedDifferences {
-  const sorted: SortedDifferences = { changed: [], deleted: [], unclear: [], matched: [], kept: [] }
-  const ours = differing.filter(({ file }) => !isCanopyInternalPath(file))
-  const isTouched = (file: string) => !onlyTouched || onlyTouched.paths.has(file)
-  const missing = ours.filter(({ file, to }) => to === '' && isTouched(file))
-  const isInTheWay = (file: string) =>
-    missing.some((other) => isInside(other.file, file) || isInside(file, other.file))
+async function broughtByGit(
+  git: SimpleGit,
+  update: InterruptedUpdate,
+  { entries, leftOut }: GitsIndex,
+): Promise<string[]> {
+  const listed = await git.raw(['ls-tree', '-r', '-z', '--name-only', update.tip])
+  const inTip = new Set(listed.split('\0'))
+  const written = update.kind === 'merge' && new Set(update.writes.map(({ file }) => file))
+  return entries
+    .filter((entry) => /^100\d+ \w+ 0\t|^120000 \w+ 0\t/.test(entry))
+    .map(pathOf)
+    .filter((f) => !inTip.has(f) && !leftOut.has(f) && !isCanopyInternalPath(f))
+    .filter((f) => !written || written.has(f))
+}
 
-  const sortMissing = (file: string) => {
-    if (!isTouched(file)) return onlyTouched?.isOutsideCone(file) ? sorted.unclear : sorted.kept
-    if (inIndex.size === 0 || mayRemove === null) return sorted.unclear
-    if (!checkedOut) return mayRemove.has(file) ? sorted.unclear : sorted.deleted
-    // One the index lacks too is of a commit git had yet to replay.
-    return inIndex.has(file) ? sorted.deleted : sorted.matched
+/** The copy holds only the commit a nested repository is at, none of its files. */
+function assertNoneIsRepository(differing: readonly TreeChange[], paths: readonly string[]): void {
+  const changed = new Set(paths)
+  const nested = differing.find(({ file, to }) => to.startsWith('160000 ') && changed.has(file))
+  if (nested !== undefined) {
+    throw new Error(`${escapeForLog(nested.file)} is a git repository of its own; move it away`)
   }
-  for (const { file, from, to } of ours) {
-    const had = versions.get(file)
-    // A submodule's empty directory is no one's work.
-    if (to === '') (from.startsWith('160000 ') ? sorted.matched : sortMissing(file)).push(file)
-    else if (had?.has(to)) sorted.matched.push(file)
-    else if ((from === '' || !isTouched(file)) && had === undefined && !isInTheWay(file))
-      sorted.kept.push(file)
-    else sorted.changed.push(file)
-  }
-  return sorted
 }
 
 /**
  * Every version git had of a path, as mode and blob, apart from the branch's own: in the base, in
- * each commit being replayed, in what the replay has made so far, and in its index. A merge has the
- * base's alone.
+ * each commit being replayed, in what the replay has made so far, and in its index. For a merge, what
+ * it writes.
  */
 async function gitsVersions(
   git: SimpleGit,
-  { tip, old, onto, touched }: InterruptedUpdate,
-  indexed: readonly string[],
+  update: InterruptedUpdate,
+  { entries }: GitsIndex,
 ): Promise<Map<string, Set<string>>> {
   const versions = new Map<string, Set<string>>()
   const add = (file: string, version: string) => {
@@ -479,8 +490,11 @@ async function gitsVersions(
     if (known) known.add(version)
     else versions.set(file, new Set([version]))
   }
-  for (const { file, to } of touched ?? []) add(file, to)
-  if (touched !== null) return versions
+  if (update.kind === 'merge') {
+    for (const { file, to } of update.writes) add(file, to)
+    return versions
+  }
+  const { tip, old, onto } = update
   for (const rev of [onto, old, 'HEAD', 'AUTO_MERGE']) {
     const tree = rev === null ? null : await objectAt(git, `${rev}^{tree}`)
     if (tree === null) continue
@@ -495,7 +509,7 @@ async function gitsVersions(
     }
   }
   // Each `mode blob stage`, tab, path.
-  for (const entry of indexed) {
+  for (const entry of entries) {
     const [info, file] = [entry.slice(0, entry.indexOf('\t')), entry.slice(entry.indexOf('\t') + 1)]
     add(file, info.slice(0, info.lastIndexOf(' ')))
   }
@@ -673,13 +687,6 @@ async function objectAt(git: SimpleGit, rev: string): Promise<string | null> {
   return (await git.raw(args).catch(() => '')).trim() || null
 }
 
-interface TreeChange {
-  file: string
-  /** Mode and blob on each side, or empty for no file. */
-  from: string
-  to: string
-}
-
 const diffTrees = async (git: SimpleGit, from: string, to: string): Promise<TreeChange[]> =>
   parseRawDiff(
     await git.raw(['diff-tree', '-r', '-z', '--no-renames', '--end-of-options', from, to]),
@@ -710,8 +717,6 @@ function isInCone(file: string, cone: readonly string[]): boolean {
     cone.some((c) => isInside(file, c) || c === directory || isInside(c, directory))
   )
 }
-
-const isInside = (file: string, directory: string) => file.startsWith(`${directory}/`)
 
 function* chunked<T>(items: readonly T[]): Generator<T[]> {
   for (let i = 0; i < items.length; i += PATHS_PER_COMMAND) {

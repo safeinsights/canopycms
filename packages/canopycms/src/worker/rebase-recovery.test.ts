@@ -25,7 +25,6 @@ import {
   LEFTOVER_GIT_LOCK_MS,
   readRebaseMarker,
   recoverWorkingTree,
-  sortDifferences,
   writeRebaseMarker,
 } from './rebase-recovery'
 import { sharedRepoGit } from './shared-repo-git'
@@ -1062,79 +1061,6 @@ describe('a rebase killed before git recorded that it had begun', () => {
     expect(await read(UNTOUCHED)).toBe(text('saved'))
     expect(await copies()).toEqual([])
     await git.commit('submit', ['-a'])
-  })
-})
-
-describe('sortDifferences', () => {
-  const [tipBlob, baseBlob, savedBlob] = ['100644 a', '100644 b', '100644 c']
-  const versions = new Map([
-    ['theirs', new Set([baseBlob])],
-    ['both', new Set([baseBlob])],
-  ])
-  const gone = (file: string) => ({ file, from: tipBlob, to: '' })
-  const progress = {
-    versions,
-    checkedOut: true,
-    inIndex: new Set(['both', 'indexed']),
-    mayRemove: new Set(['ours']),
-  }
-  const attached = { ...progress, checkedOut: false }
-
-  it.each([
-    ['an entry saved', { file: 'both', from: tipBlob, to: savedBlob }, progress, 'changed'],
-    [
-      'an entry as the base has it',
-      { file: 'both', from: tipBlob, to: baseBlob },
-      progress,
-      'matched',
-    ],
-    ['a file mode changed', { file: 'both', from: tipBlob, to: '100755 a' }, progress, 'changed'],
-    ['a new entry', { file: 'new', from: '', to: savedBlob }, progress, 'kept'],
-    ['a base entry', { file: 'theirs', from: '', to: baseBlob }, progress, 'matched'],
-    ['a base entry saved', { file: 'theirs', from: '', to: savedBlob }, progress, 'changed'],
-    ['a deletion git’s index has', gone('indexed'), progress, 'deleted'],
-    ['a submodule', { file: 'indexed', from: '160000 a', to: '' }, progress, 'matched'],
-    ['a file yet to be replayed', gone('later'), progress, 'matched'],
-    ['a deletion in the first checkout', gone('both'), attached, 'deleted'],
-    ['what the first checkout removes', gone('ours'), attached, 'unclear'],
-    [
-      'a deletion with no index',
-      gone('both'),
-      { ...progress, inIndex: new Set<string>() },
-      'unclear',
-    ],
-    ['a deletion with no known base', gone('both'), { ...progress, mayRemove: null }, 'unclear'],
-  ] as const)('puts %s in one list: %#', (_, change, had, list) => {
-    const sorted = sortDifferences([change], had)
-    expect(Object.entries(sorted).filter(([, files]) => files.length > 0)).toEqual([
-      [list, [change.file]],
-    ])
-  })
-
-  it.each([
-    ['a save', { file: 'mine', from: tipBlob, to: savedBlob }, 'kept'],
-    ['a deletion', gone('mine'), 'kept'],
-    ['a file missing outside the cone', gone('outside'), 'unclear'],
-    ['a file there outside the cone', { file: 'outside', from: tipBlob, to: savedBlob }, 'kept'],
-    ['a new entry', { file: 'mine/x', from: '', to: savedBlob }, 'kept'],
-    ['a save where a merge writes', { file: 'both', from: tipBlob, to: savedBlob }, 'changed'],
-  ] as const)('puts %s, beside a merge, in one list: %#', (_, change, list) => {
-    const onlyTouched = {
-      paths: new Set(['both', 'theirs']),
-      isOutsideCone: (file: string) => file === 'outside',
-    }
-    expect(sortDifferences([change], { ...progress, onlyTouched })[list]).toEqual([change.file])
-  })
-
-  it('lists new files in the way of the branch’s, and leaves out canopycms’s own state', () => {
-    const added = (file: string) => ({ file, from: '', to: savedBlob })
-    const sorted = sortDifferences(
-      [gone('a'), added('a/x'), gone('b/c/d'), added('b/c'), added('ab'), gone('.canopy-meta/x')],
-      progress,
-    )
-    expect(sorted.changed).toEqual(['a/x', 'b/c'])
-    expect(sorted.kept).toEqual(['ab'])
-    expect(sorted.matched).toEqual(['a', 'b/c/d'])
   })
 })
 
