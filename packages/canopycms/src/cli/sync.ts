@@ -478,6 +478,10 @@ async function pullFromWorkspace(
     )
   }
 
+  await refuseMidSync(branchPath).catch((err: unknown) => {
+    throw lockBusyAsSyncError(err, branchName)
+  })
+
   p.log.step(`Pulling content from branch: ${branchName}`)
 
   const destContentDir = path.join(projectDir, contentRoot)

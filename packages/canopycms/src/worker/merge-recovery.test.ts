@@ -478,6 +478,31 @@ describe('the sync’s own merge', () => {
     expect(await marker()).toBeNull()
   })
 
+  it.each(['with', 'without'])('leaves a merge begun by hand, %s MERGE_HEAD', async (kind) => {
+    await git.raw(['push', '-q', remotePath(), `${target}:refs/heads/${BRANCH}`])
+    await BranchMetadataFileManager.get(clone, path.dirname(clone)).save({
+      branch: { pullRequestNumber: 1 },
+    })
+    await git.raw(['checkout', '-q', '-b', 'other', tip])
+    await save(OURS, 'theirs')
+    await git.commit('theirs', ['-a'])
+    await git.raw(['checkout', '-q', BRANCH])
+    await save(OURS, 'ours')
+    await git.commit('ours', ['-a'])
+    await git.raw(['merge', 'other']).catch(() => {})
+    // Back where the incoming commits are a fast-forward, the conflict still open.
+    await git.raw(['update-ref', `refs/heads/${BRANCH}`, tip])
+    if (kind === 'without') await fs.rm(gitFile('MERGE_HEAD'))
+    const before = await changes()
+    expect(before).toEqual([`UU ${OURS}`])
+
+    expect((await syncBranch(target)).failed).toEqual([])
+
+    expect(await changes()).toEqual(before)
+    expect(await filePathExists(gitFile('MERGE_HEAD'))).toBe(kind === 'with')
+    expect(await marker()).toBeNull()
+  })
+
   it('refused over a lock a dead git left deletes it, and is made the next time', async () => {
     await leaveLock()
     await syncBranch()

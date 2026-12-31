@@ -1072,17 +1072,19 @@ describe('canopycms sync', () => {
       },
     )
 
-    it.each(['push', 'both'] as const)(
-      '%s commits nothing over an interrupted sync',
-      async (dir) => {
+    it.each(['push', 'both', 'pull'] as const)(
+      '%s changes nothing over an interrupted sync',
+      async (direction) => {
         const branchPath = await setupDivergedEdits()
-        const before = await workspaceState(branchPath)
-        const marker = { branch: 'test-branch', tip: before.head, onto: 'a'.repeat(40) }
+        const source = () => fs.readFile(path.join(projectDir, 'content', 'index.md'), 'utf-8')
+        const before = [await workspaceState(branchPath), await source()]
+        const tip = (await simpleGit(branchPath).revparse(['HEAD'])).trim()
+        const marker = { branch: 'test-branch', tip, onto: 'a'.repeat(40) }
         await writeSyncMarker(branchPath, MERGE_MARKER, marker)
         await expect(
-          sync({ projectDir, direction: dir, branch: 'test-branch', force: true }),
+          sync({ projectDir, direction, branch: 'test-branch', force: true }),
         ).rejects.toThrow(/busy/i)
-        expect(await workspaceState(branchPath)).toEqual(before)
+        expect([await workspaceState(branchPath), await source()]).toEqual(before)
       },
     )
 

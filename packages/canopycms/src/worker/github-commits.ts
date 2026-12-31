@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import type { SimpleGit } from 'simple-git'
 
 import {
@@ -23,6 +25,7 @@ import { SYNC_PR_COMMENTS_ACTION } from '../pr-comments'
 import { enqueueTask } from '../task-queue/cms-task-queue'
 import type { BranchMetadata } from '../types'
 import { getErrorMessage } from '../utils/error'
+import { filePathExists } from '../utils/fs'
 import { isCanopyInternalPath } from '../utils/git'
 import {
   MERGE_MARKER,
@@ -585,8 +588,9 @@ async function savesMeet(git: SimpleGit, from: string, to: string): Promise<stri
 /** A move of the clone refused for saves it would overwrite. */
 class SavesInTheWay extends Error {}
 
-/** Git's refusals over files in the way, ahead of its first write. */
-const REFUSED_FOR_FILES = /would be overwritten|would lose untracked files/
+/** Git's refusals over files in the way or work of its own left open, ahead of its first write. */
+const REFUSED_FOR_FILES =
+  /would be overwritten|would lose untracked files|unmerged files|(MERGE|CHERRY_PICK)_HEAD exists/
 /** Git's message for an index another git has locked, ahead of its first write too. */
 const REFUSED_FOR_LOCK = /index\.lock': File exists/
 
@@ -611,6 +615,10 @@ async function moveClone(
   const tip = (await git.revparse(['HEAD'])).trim()
   const met = await savesMeet(git, tip, to)
   if (met.length > 0) throw new SavesInTheWay(`saves are in the way: ${listPaths(met)}`)
+  // A marker beside a merge begun by hand would have the recovery end that merge too.
+  if (await filePathExists(path.join(branchPath, '.git', 'MERGE_HEAD'))) {
+    throw new SavesInTheWay('a merge begun by hand in the clone is unfinished')
+  }
   await invalidateBranchContentCaches(branchPath)
   const marker: SyncMarker = { branch: branchRef, tip, onto: to }
   await writeSyncMarker(branchPath, MERGE_MARKER, marker)
