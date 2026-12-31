@@ -1,7 +1,7 @@
 import { Alert, Text } from '@mantine/core'
 import { IconAlertTriangle } from '@tabler/icons-react'
 
-/** Says why an entry's page and preview do not show, until a save brings its references in. */
+/** Says why an entry's page and preview do not show, until a save brings its references under the limit. */
 export function ReferenceLimitNotice({ readOnly }: { readOnly: boolean }) {
   return (
     <Alert

@@ -280,7 +280,7 @@ const storedReferenceSites = async (
   )
 }
 
-/** The field that brings in the most, when `data`'s references resolve to more than a read may. */
+/** The field that had brought in the most when `data`'s references passed what a read may resolve. */
 const fieldOverReferenceLimit = async (
   store: ContentStore,
   fields: EntrySchema,

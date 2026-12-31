@@ -136,8 +136,8 @@ export function idsToFetch(
 /**
  * Resolve `ids` in batches of the endpoint's cap, one at a time, stopping once they hold more than
  * one entry may: cached, those put the draft over the limit. Otherwise every requested id is in the
- * result: the endpoint's value, or `null` for an id it omitted, or `TOO_LARGE`. Throws when any batch fails, so a
- * transient error caches nothing and the ids stay pending.
+ * result: the endpoint's value, or `null` for an id it omitted, or `TOO_LARGE`. Throws when any
+ * batch fails, so a transient error caches nothing and the ids stay pending.
  */
 export async function fetchReferences(
   ids: readonly string[],
@@ -167,7 +167,10 @@ export async function fetchReferences(
   return found
 }
 
-/** Cache what {@link fetchReferences} returned; a missing or omitted id expires after the TTL. */
+/**
+ * Cache what {@link fetchReferences} returned. A missing or omitted id expires after the TTL, and one
+ * left out for its size at once.
+ */
 export function storeReferences(
   cache: ReferenceCache,
   branch: string,

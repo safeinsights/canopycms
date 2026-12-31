@@ -16,6 +16,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simpleGit, type SimpleGit } from 'simple-git'
 
+import { entryDataAsSaved } from '../api/content'
 import { BranchMetadataFileManager } from '../branch-metadata'
 import { SCHEMA_CACHE_VERSION } from '../branch-schema-cache'
 import type { FieldConfig } from '../config'
@@ -30,6 +31,7 @@ import {
 } from '../merge-conflicts'
 import { unsafeAsLogicalPath } from '../paths/test-utils'
 import { openBareRepo, initTestRepo, mockConsole } from '../test-utils'
+import { serializeEntry } from '../utils/content-serialize'
 import { CmsWorker } from './cms-worker'
 
 const compromiseHook = vi.hoisted(() => ({ fire: undefined as ((err: Error) => void) | undefined }))
@@ -348,6 +350,60 @@ describe('the field merge in the rebase loop', () => {
     const meta = await BranchMetadataFileManager.loadOnly(repo.clonePath)
     expect(meta?.branch.historyRewrittenFrom).toBeUndefined()
   })
+
+  it.each([
+    ['base', 'branch'],
+    ['branch', 'base'],
+  ] as const)(
+    'merges references alike whether a save was sent targets (%s) or ids (%s)',
+    async (sentTargets, sentIds) => {
+      const FILE = entry('page', 'home', 'aboutAbc1234', 'json')
+      const fields: FieldConfig[] = [
+        { name: 'title', type: 'string' },
+        { name: 'related', type: 'reference', list: true },
+        {
+          name: 'sections',
+          type: 'block',
+          templates: [{ name: 'card', fields: [{ name: 'link', type: 'reference' }] }],
+        },
+      ]
+      const [a, b, c] = ['TargetAAAAA1', 'TargetBBBBB2', 'TargetCCCCC3']
+      /** A resolved target, as a read gives it and an earlier editor sent it back. */
+      const target = (id: string) => ({
+        title: `About ${id}`,
+        id,
+        slug: 'about',
+        collection: 'content/pages',
+        urlPath: '/about',
+      })
+      const page = <T>(related: T[], link: T, title = 'Home') => ({
+        title,
+        related,
+        sections: [{ _key: 'k1', template: 'card', value: { link } }],
+      })
+      const save = (data: Record<string, unknown>, onto?: string) =>
+        serializeEntry(
+          { format: 'json', data: entryDataAsSaved(fields, 'json', data) },
+          onto,
+          fields,
+        )
+
+      const start = save(page([a, b], a))
+      const repo = await createRepo(tmpDir, { [FILE]: start })
+      await repo.schema([entryType('page', 'json', fields)])
+      // One side adds to the list and retitles; the other repoints the block.
+      await repo[sentTargets]({
+        [FILE]: save(page([a, b, c].map(target), target(a), 'Welcome'), start),
+      })
+      await repo[sentIds]({ [FILE]: save(page([a, b], c), start) })
+
+      const summary = await repo.cycle()
+
+      expect(summary.rebased).toEqual([BRANCH])
+      expect(JSON.parse((await repo.file(FILE)) ?? '')).toEqual(page([a, b, c], c, 'Welcome'))
+      expect(await openConflicts(repo)).toEqual({})
+    },
+  )
 
   it('falls back to a merge when one replayed commit conflicts though the whole merge does not', async () => {
     const FILE = entry('page', 'home', 'aboutAbc1234', 'json')

@@ -3,13 +3,13 @@
  * charged before it is copied; a read that would pass its limit stops with a
  * {@link ReferenceLimitError}.
  *
- * Dependency-free: the editor holds its preview to the same limit (`client-reference-resolver.ts`).
+ * Browser-safe: the editor holds its preview to the same limit (`client-reference-resolver.ts`).
  */
 import { ContentStoreError } from '../content-store-error'
 
 /**
  * For one entry, in {@link referenceCost}'s units, which are roughly bytes. A hosting platform may
- * cap a response at a few megabytes, and the editor's read of an entry must fit in one.
+ * cap a response at a few megabytes, and the editor's read of an entry should fit in one.
  */
 export const MAX_ENTRY_REFERENCE_COST = 2_000_000
 
@@ -100,7 +100,7 @@ interface ResolvedTarget {
   cost: number
 }
 
-/** The targets one call reads, each once, a few at a time, and its budget. */
+/** The targets one call reads, each key once and a few at a time, and its budget. */
 export class ReferenceReads {
   readonly budget = new ReferenceBudget()
   private readonly targets = new Map<string, Promise<ResolvedTarget>>()
