@@ -136,7 +136,7 @@ export function idsToFetch(
 /**
  * Resolve `ids` in batches of the endpoint's cap, one at a time, stopping once they hold more than
  * one entry may: cached, those put the draft over the limit. Otherwise every requested id is in the
- * result: the endpoint's value, or `null` for an id it omitted. Throws when any batch fails, so a
+ * result: the endpoint's value, or `null` for an id it omitted, or `TOO_LARGE`. Throws when any batch fails, so a
  * transient error caches nothing and the ids stay pending.
  */
 export async function fetchReferences(
@@ -176,7 +176,8 @@ export function storeReferences(
 ): void {
   for (const [id, value] of found) {
     if (value === TOO_LARGE) {
-      cache.set(cacheKey(branch, id), { value: null, cost: Infinity })
+      // Expired at once: it may fit after the next edit, which changes what it is asked for with.
+      cache.set(cacheKey(branch, id), { value: null, cost: Infinity, expiresAt: now })
       continue
     }
     const cost = referenceCost(value)

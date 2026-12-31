@@ -342,6 +342,13 @@ describe('a draft whose references are over the limit', () => {
     expect(within.resolvedValue.contributors).toEqual([target, target, target])
   })
 
+  it('is asked for again when the entry is next opened, as its targets may be smaller by then', () => {
+    const reopened: ReferenceCache = new Map([...cache].map(([key, entry]) => [key, { ...entry }]))
+    expect(idsToFetch(schema, using(4), 'main', reopened, 0)).toEqual([])
+    expireReferences(reopened)
+    expect(idsToFetch(schema, using(4), 'main', reopened, 0)).toEqual([id])
+  })
+
   it('asks for nothing when there are too many to hold, whatever they turn out to be', () => {
     const many = { contributors: Array.from({ length: 9_000 }, (_, i) => i).map(uncachedId) }
     expect(idsToFetch(schema, many, 'main', new Map(), 0)).toEqual([])
@@ -412,14 +419,11 @@ describe('fetchReferences', () => {
     expect(applyReferenceCache(schema, both, 'main', cache).resolvedValue).toEqual({
       contributors: [null, null],
     })
-    expect(idsToFetch(schema, both, 'main', cache, 0)).toEqual([])
+    // The next edit asks for it again, since it may fit once others are gone.
+    expect(idsToFetch(schema, both, 'main', cache, 0)).toEqual([tooLarge])
     expect(
       applyReferenceCache(schema, { contributors: [fits] }, 'main', cache).resolvedValue,
     ).toEqual({ contributors: [person(fits)] })
-
-    // Asked again when the entry is next opened, as the target may be smaller by then.
-    expireReferences(cache)
-    expect(idsToFetch(schema, both, 'main', cache, 0)).toEqual([fits, tooLarge])
   })
 
   it('returns an unavailable target as the endpoint sent it, not as missing', async () => {
