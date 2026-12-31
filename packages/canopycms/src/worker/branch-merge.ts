@@ -504,7 +504,7 @@ export async function commitsApart(
 /**
  * Whether this clone holds `sha`, on git's word for it. A git that exits non-zero in silence
  * answers nothing at all, which simple-git resolves empty, and that throws. Git says the same of a commit in a pack it
- * can't read, so a caller that acts on "no" reads the history too, as `rewrittenFrom` does.
+ * can't read, so a caller that acts on "no" reads the history too, as `rewrittenFrom` (github-commits.ts) does.
  */
 export async function holdsCommit(git: SimpleGit, sha: string): Promise<boolean> {
   let found: string

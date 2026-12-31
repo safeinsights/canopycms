@@ -121,7 +121,7 @@ export async function findRewrite(
 
 /**
  * Recover the clone from whatever cut-off update it holds. A merge that had moved the ref is
- * finished: only its marker goes, and the sync records and publishes it as it does any other. So
+ * finished: only its marker and git's old locks go, and the sync records and publishes it as it does any other. So
  * does a marker the branch has left behind, under a version that ignores it. Conditions as for
  * {@link recoverWorkingTree}.
  */
@@ -168,8 +168,8 @@ export async function assertNoUnexplainedLock(branchPath: string): Promise<void>
   if (status.files.every(({ path: file }) => isCanopyInternalPath(file))) return
   throw new Error(
     `git was cut off in this clone, perhaps with commits half taken in. Do NOT delete .git/index.lock: ` +
-      `the next submit could commit them as an editor's work. The deployment guide's "Files to check" ` +
-      `section says how to recover the branch`,
+      `the next submit could commit them as an editor's work. The AWS deployment guide says how to ` +
+      `recover the branch, below "Files to check"`,
   )
 }
 

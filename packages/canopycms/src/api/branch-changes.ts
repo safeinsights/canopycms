@@ -76,8 +76,8 @@ export type UnsteadyRead = 'syncing' | 'moved'
 export type SteadyRead<T> = { steady: true; value: T } | { steady: false; reason: UnsteadyRead }
 
 /**
- * `read`'s result, taken lock-free, or why it can't be trusted: `syncing` while a rebase is
- * under way before or after it, since a half-rebased tree reports the base's own changes as
+ * `read`'s result, taken lock-free, or why it can't be trusted: `syncing` while a sync is
+ * under way before or after it, since a half-moved tree reports the base's own changes as
  * the branch's; `moved` when HEAD moved during it, as a submit's commit does, leaving a mix of
  * two trees.
  */

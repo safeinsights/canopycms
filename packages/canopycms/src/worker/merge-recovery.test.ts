@@ -500,12 +500,23 @@ describe('the sync’s own merge', () => {
     atMerge(() => {
       started = true
     })
-    expect((await syncBranch(target)).failed).toEqual([])
+    // Not a wait for a submit, which over a clean tree would end nothing.
+    const { failed } = await syncBranch(target)
+    expect(failed.map(({ error }) => /begun by hand/.test(error))).toEqual(
+      kind === 'with' ? [true] : [],
+    )
 
     // Not even tried: a kill before git refused would leave a marker beside the other merge.
     if (kind === 'with') expect(started).toBe(false)
     expect(await changes()).toEqual(before)
     expect(await filePathExists(gitFile('MERGE_HEAD'))).toBe(kind === 'with')
+    expect(await marker()).toBeNull()
+  })
+
+  it('says so for a cherry-pick left open, touching nothing', async () => {
+    await fs.writeFile(gitFile('CHERRY_PICK_HEAD'), `${tip}\n`)
+    expect((await syncBranch()).failed[0].error).toMatch(/CHERRY_PICK_HEAD exists/)
+    expect(await filePathExists(gitFile('CHERRY_PICK_HEAD'))).toBe(true)
     expect(await marker()).toBeNull()
   })
 

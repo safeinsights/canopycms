@@ -266,7 +266,7 @@ waiting on a save:
     lost. A save to an existing entry leaves the tree, listed by System health; a new entry stays,
     and so does every save where a merge does not write.
     It can itself be killed anywhere and run again. A commit is refused
-    until then (`refuseMidSync`, services.ts). Git's own lock files are deleted once 10
+    until then (`refuseMidSync`, utils/sync-marker.ts). Git's own lock files are deleted once 10
     minutes old, which no request or draining worker outlives.
 
   - **The exit guarantee**, in the same `finally` that releases the lock: a `git rebase --abort`,

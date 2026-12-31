@@ -41,7 +41,7 @@ export async function currentCone(git: SimpleGit): Promise<string[] | null> {
  * full. Best-effort per clone, like [SYNC-M2].
  *
  * The cone is compared without a lock, and changed only under the clone's provisioning lock
- * and content-write lock, both zero-retry, outside a rebase: `sparse-checkout set` rewrites the
+ * and content-write lock, both zero-retry, outside a sync: `sparse-checkout set` rewrites the
  * working tree. A clone that is busy, or holds an unpublished deletion, is retried next cycle.
  */
 export async function reapplySparseCones(ctx: {

@@ -588,9 +588,10 @@ async function savesMeet(git: SimpleGit, from: string, to: string): Promise<stri
 /** A move of the clone refused for saves it would overwrite. */
 class SavesInTheWay extends Error {}
 
-/** Git's refusals over files in the way or work of its own left open, ahead of its first write. */
-const REFUSED_FOR_FILES =
-  /would be overwritten|would lose untracked files|unmerged files|(MERGE|CHERRY_PICK)_HEAD exists/
+/** Git's refusals over files in the way, ahead of its first write. */
+const REFUSED_FOR_FILES = /would be overwritten|would lose untracked files|unmerged files/
+/** Its refusal over other work left open, ahead of its first write too: no submit ends that. */
+const REFUSED_FOR_OPEN_WORK = /(MERGE|CHERRY_PICK)_HEAD exists/
 /** Git's message for an index another git has locked, ahead of its first write too. */
 const REFUSED_FOR_LOCK = /index\.lock': File exists/
 
@@ -617,7 +618,10 @@ async function moveClone(
   if (met.length > 0) throw new SavesInTheWay(`saves are in the way: ${listPaths(met)}`)
   // A marker beside a merge begun by hand would have the recovery end that merge too.
   if (await filePathExists(path.join(branchPath, '.git', 'MERGE_HEAD'))) {
-    throw new SavesInTheWay('a merge begun by hand in the clone is unfinished')
+    throw new Error(
+      'a merge begun by hand in this clone is unfinished (.git/MERGE_HEAD exists), so no commits can come in. ' +
+        'Finish it, or end it with `git merge --abort`',
+    )
   }
   await invalidateBranchContentCaches(branchPath)
   const marker: SyncMarker = { branch: branchRef, tip, onto: to }
@@ -627,7 +631,7 @@ async function moveClone(
     await clearMergeMarker(branchPath, marker)
   } catch (err) {
     const message = getErrorMessage(err)
-    if (REFUSED_FOR_FILES.test(message)) {
+    if (REFUSED_FOR_FILES.test(message) || REFUSED_FOR_OPEN_WORK.test(message)) {
       await clearMergeMarker(branchPath, marker)
       throw err
     }
