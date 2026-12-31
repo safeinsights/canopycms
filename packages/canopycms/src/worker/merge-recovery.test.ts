@@ -496,8 +496,14 @@ describe('the sync’s own merge', () => {
     const before = await changes()
     expect(before).toEqual([`UU ${OURS}`])
 
+    let started = false
+    atMerge(() => {
+      started = true
+    })
     expect((await syncBranch(target)).failed).toEqual([])
 
+    // Not even tried: a kill before git refused would leave a marker beside the other merge.
+    if (kind === 'with') expect(started).toBe(false)
     expect(await changes()).toEqual(before)
     expect(await filePathExists(gitFile('MERGE_HEAD'))).toBe(kind === 'with')
     expect(await marker()).toBeNull()
@@ -539,7 +545,7 @@ describe('the sync’s own merge', () => {
 })
 
 it.each(['inhalt-ü', 'c"q', 'tab\there'])(
-  'keeps a deletion in a sparse clone of %j, a name git quotes',
+  'knows the cone of a sparse clone of %j, a name git quotes',
   async (folder) => {
     const file = `${folder}/sub/x.json`
     await save(file, 'committed')
@@ -551,9 +557,13 @@ it.each(['inhalt-ü', 'c"q', 'tab\there'])(
     target = await sha('HEAD')
     await git.raw(['reset', '-q', '--hard', tip])
     await git.raw(['sparse-checkout', 'set', '--cone', '--', 'content', folder])
+    await save(OUTSIDE, 'fork')
+    await git.raw(['update-index', '--no-skip-worktree', OUTSIDE])
     await mark()
     await fs.rm(inClone(file))
+    await fs.rm(inClone(OUTSIDE))
     await recoverOnly()
+    expect((await onlyCopy()).unclear).toEqual([OUTSIDE])
     expect(await filePathExists(inClone(file))).toBe(false)
     expect(await marker()).toBeNull()
   },
