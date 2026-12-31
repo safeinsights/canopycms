@@ -7,6 +7,7 @@ import { sync } from './sync'
 import { mockConsole } from '../test-utils/console-spy'
 import { pathWithGitFailingOnce } from '../test-utils/git-helpers'
 import { tryAcquireContentWriteLock } from '../utils/content-write-lock'
+import { MERGE_MARKER, writeSyncMarker } from '../utils/sync-marker'
 import { buildInitialBranchMetadata } from '../branch-metadata'
 
 // Mock @clack/prompts to avoid interactive prompts in tests
@@ -1068,6 +1069,20 @@ describe('canopycms sync', () => {
         const result = await sync({ projectDir, direction, branch: 'test-branch', force: true })
         expect(result.pushed).toBeGreaterThan(0)
         expect(await workspaceState(branchPath)).not.toEqual(before)
+      },
+    )
+
+    it.each(['push', 'both'] as const)(
+      '%s commits nothing over an interrupted sync',
+      async (dir) => {
+        const branchPath = await setupDivergedEdits()
+        const before = await workspaceState(branchPath)
+        const marker = { branch: 'test-branch', tip: before.head, onto: 'a'.repeat(40) }
+        await writeSyncMarker(branchPath, MERGE_MARKER, marker)
+        await expect(
+          sync({ projectDir, direction: dir, branch: 'test-branch', force: true }),
+        ).rejects.toThrow(/busy/i)
+        expect(await workspaceState(branchPath)).toEqual(before)
       },
     )
 

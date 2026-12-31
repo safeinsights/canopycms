@@ -47,7 +47,7 @@ import { listPaths, readIncomingCanopyState, writtenCanopyStateReason } from './
 import { enqueueGitHubPush, readPublishedSha, recordSeenOnGitHub } from './history-rewrite'
 import { workerLog, workerLogWarn } from './log'
 import { decidePublish } from './publish-decision'
-import { recoverUpdate } from './rebase-recovery'
+import { FreshGitLockError, recoverUpdate } from './rebase-recovery'
 import {
   SHARED_REPO_STATUS_ARGS,
   assertNoIncomingSubmodules,
@@ -619,16 +619,21 @@ async function moveClone(
     await clearMergeMarker(branchPath, marker)
   } catch (err) {
     const message = getErrorMessage(err)
-    if (REFUSED_FOR_FILES.test(message) || REFUSED_FOR_LOCK.test(message)) {
+    if (REFUSED_FOR_FILES.test(message)) {
       await clearMergeMarker(branchPath, marker)
-    } else {
-      await recoverUpdate(git, branchPath, async () => !(await lockLost())).catch(
-        (recoverErr: unknown) =>
-          workerLogWarn(
-            `  ${branchDir}: left half moved for the next sync to recover: ${getErrorMessage(recoverErr)}`,
-          ),
-      )
+      throw err
     }
+    // Over a lock git wrote nothing either, but one that a killed git left goes only this way.
+    await recoverUpdate(git, branchPath, async () => !(await lockLost())).catch(
+      async (recoverErr: unknown) => {
+        if (REFUSED_FOR_LOCK.test(message) && recoverErr instanceof FreshGitLockError) {
+          return clearMergeMarker(branchPath, marker)
+        }
+        workerLogWarn(
+          `  ${branchDir}: left half moved for the next sync to recover: ${getErrorMessage(recoverErr)}`,
+        )
+      },
+    )
     throw err
   } finally {
     await invalidateBranchContentCaches(branchPath)

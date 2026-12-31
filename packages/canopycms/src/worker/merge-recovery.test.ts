@@ -478,6 +478,14 @@ describe('the sync’s own merge', () => {
     expect(await marker()).toBeNull()
   })
 
+  it('refused over a lock a dead git left deletes it, and is made the next time', async () => {
+    await leaveLock()
+    await syncBranch()
+    expect(await filePathExists(gitFile('index.lock'))).toBe(false)
+    expect(await marker()).toBeNull()
+    expect((await syncBranch()).rebased).toEqual([BRANCH])
+  })
+
   it.each([
     ['a change', () => save(EDITED, 'saved')],
     ['a deletion', () => fs.rm(inClone(REMOVED))],
@@ -505,6 +513,27 @@ describe('the sync’s own merge', () => {
   })
 })
 
+it.each(['inhalt-ü', 'c"q', 'tab\there'])(
+  'keeps a deletion in a sparse clone of %j, a name git quotes',
+  async (folder) => {
+    const file = `${folder}/sub/x.json`
+    await save(file, 'committed')
+    await git.add(['.'])
+    await git.commit('another content root')
+    tip = await sha('HEAD')
+    await save(EDITED, 'github')
+    await git.commit('on GitHub', ['-a'])
+    target = await sha('HEAD')
+    await git.raw(['reset', '-q', '--hard', tip])
+    await git.raw(['sparse-checkout', 'set', '--cone', '--', 'content', folder])
+    await mark()
+    await fs.rm(inClone(file))
+    await recoverOnly()
+    expect(await filePathExists(inClone(file))).toBe(false)
+    expect(await marker()).toBeNull()
+  },
+)
+
 describe('with no marker, as an older version leaves it', () => {
   it('git commits nothing, System health says why, and a marker by hand recovers it', async () => {
     await STEPS['part-way through its files']()
@@ -528,6 +557,7 @@ describe('with no marker, as an older version leaves it', () => {
     await STEPS['part-way through its files']()
     await syncBranch()
     expect(await filePathExists(gitFile('index.lock'))).toBe(true)
+    expect(await recordedFailure()).toMatch(/Do NOT delete/)
   })
 
   it('says nothing of an old lock over a clean tree', async () => {

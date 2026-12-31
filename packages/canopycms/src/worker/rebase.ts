@@ -469,7 +469,10 @@ async function finishRewrite(
       return { kind: 'none' }
     },
   )
-  return outcome.kind === 'none' ? null : outcome
+  if (outcome.kind !== 'none') return outcome
+  // A stale marker has kept this from being looked for.
+  await assertNoUnexplainedLock(branchPath)
+  return null
 }
 
 /** What {@link runRebaseRounds} observed. */

@@ -43,7 +43,7 @@ import { baseBranchOf } from './utils/base-branch'
 import type { BaseUpdateRun } from './base-update'
 import { shortNameOf } from './branch-param'
 import { detectHeadBranch, isCanopyInternalPath } from './utils/git'
-import { isTreeMidSync } from './utils/sync-marker'
+import { refuseMidSync } from './utils/sync-marker'
 import { readsFromCheckout } from './build-mode'
 import { timeRequestPhase } from './utils/request-timing'
 import {
@@ -57,7 +57,7 @@ import {
 import { getBranchMetadataFileManager, recordBranchEditor } from './branch-metadata'
 import { readBranchMetadataFile } from './branch-metadata-file'
 import { getErrorMessage, redactCredentials } from './utils/error'
-import { ContentWriteLockBusyError, withContentWriteLock } from './utils/content-write-lock'
+import { withContentWriteLock } from './utils/content-write-lock'
 import { assertNoOpenConflicts } from './merge-conflicts'
 import { ContentStore } from './content-store'
 import { entryLogicalPathOfFile } from './content-id-index'
@@ -453,15 +453,6 @@ async function _createCanopyServicesInternal(
       await git.add(options.files)
       await git.commit(options.message)
     })
-  }
-
-  /**
-   * Inside the content-write lock, before a commit: a rebase or merge left by a worker that died holds no
-   * lock, and the tree is then part base and part branch. The worker's next cycle recovers it
-   * (worker/rebase-recovery.ts), or a later one, while a lock file of git's is too new to delete.
-   */
-  const refuseMidSync = async (branchRoot: string): Promise<void> => {
-    if (await isTreeMidSync(branchRoot)) throw new ContentWriteLockBusyError()
   }
 
   /**

@@ -11,6 +11,7 @@ import { withContentWriteLock, type ContentWriteLease } from './utils/content-wr
 import { filePathExists } from './utils/fs'
 import { isCanopyInternalPath, stageAllExceptCanopyState } from './utils/git'
 import { createGit } from './utils/git-client'
+import { refuseMidSync } from './utils/sync-marker'
 
 /** Git tag marking the last known sync point, used as the merge base for `sync both` 3-way merges. */
 export const SYNC_BASE_TAG = 'canopycms-sync-base'
@@ -199,6 +200,7 @@ async function replaceWorkspaceContent(
   lease: ContentWriteLease,
 ): Promise<{ fileCount: number; savedEditorState: boolean }> {
   const { srcContentDir, branchPath, commitMessage, baseTag, saveEditorStateMessage } = options
+  await refuseMidSync(branchPath)
   const wsGit = createGit({ baseDir: branchPath })
 
   let savedEditorState = false

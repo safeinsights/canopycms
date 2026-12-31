@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { openRegularFile } from './contained-file'
+import { ContentWriteLockBusyError } from './content-write-lock'
 import { isRebaseInProgress, readHeadCommitFromFiles } from './git'
 
 /**
@@ -74,4 +75,16 @@ export async function isTreeMidSync(branchPath: string): Promise<boolean> {
   if (merge === null) return false
   const head = await readHeadCommitFromFiles(branchPath)
   return head === null || head === merge.tip
+}
+
+/** A commit refused over an update cut off in the clone, by a caller holding the content-write lock. */
+export class TreeMidSyncError extends ContentWriteLockBusyError {}
+
+/**
+ * Inside the content-write lock, before a commit: an update left by a worker that died holds no
+ * lock, and the tree is then part one commit and part another. The next sync recovers it
+ * (worker/rebase-recovery.ts), or a later one, while a lock file of git's is too new to delete.
+ */
+export async function refuseMidSync(branchPath: string): Promise<void> {
+  if (await isTreeMidSync(branchPath)) throw new TreeMidSyncError()
 }

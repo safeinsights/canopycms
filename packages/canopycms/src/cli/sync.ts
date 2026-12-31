@@ -47,6 +47,7 @@ import {
 import { ensureGitExcludePattern } from '../git-manager'
 import { operatingStrategy } from '../operating-mode'
 import { importSiteServerConfig } from './site-config'
+import { refuseMidSync } from '../utils/sync-marker'
 
 export interface SyncOptions {
   projectDir: string
@@ -628,6 +629,7 @@ async function mergeIntoWorkspace(
   lease: ContentWriteLease,
 ): Promise<{ pushed: number; pulled: number }> {
   const { branchPath, srcContentDir, contentRoot } = ws
+  await refuseMidSync(branchPath)
   const wsGit = createGit({ baseDir: branchPath })
   const status = await wsGit.status()
 

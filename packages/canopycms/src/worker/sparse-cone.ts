@@ -23,8 +23,12 @@ export interface SparseConeReport {
 /** A clone's cone directories, or null when it is not sparse (or cannot be read). */
 export async function currentCone(git: SimpleGit): Promise<string[] | null> {
   try {
-    const listed = (await git.raw(['sparse-checkout', 'list'])).trim()
-    return listed ? listed.split('\n') : null
+    // Git still quotes a name with a quote, backslash or tab in it, as JSON does.
+    const plain = ['-c', 'core.quotePath=false']
+    const listed = (await git.raw([...plain, 'sparse-checkout', 'list'])).trim()
+    return listed
+      ? listed.split('\n').map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line))
+      : null
   } catch {
     return null
   }
