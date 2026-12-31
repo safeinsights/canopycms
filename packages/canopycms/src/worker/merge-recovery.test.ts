@@ -277,6 +277,25 @@ describe('a merge cut off before it moved the branch', () => {
     expect([deleted, unclear.sort()]).toEqual([[], [EDITED, REMOVED, SWAPPED].sort()])
   })
 
+  it('lists as unclear what an earlier recovery, cut off, can have removed', async () => {
+    await mark()
+    await STEPS['after its index']()
+    await save(EDITED, 'saved since')
+    gitHook.before = async (args) => {
+      if (args[0] !== 'read-tree' || args[1] !== '-m') return
+      await fs.rm(inClone(EDITED_LATE))
+      throw new Error('cut off')
+    }
+    await recoverOnly()
+    gitHook.before = undefined
+    await recoverOnly()
+    expect((await copies()).map(({ deleted, unclear }) => [deleted, unclear.sort()])).toEqual([
+      [[], []],
+      [[], [EDITED_LATE, REMOVED, SWAPPED].sort()],
+    ])
+    expect(await changes()).toEqual([])
+  })
+
   it('lists a new entry standing where the branch needs a file back', async () => {
     await mark()
     await STEPS['after every file']()
